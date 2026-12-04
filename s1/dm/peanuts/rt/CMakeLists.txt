@@ -92,6 +92,7 @@ add_library(peanuts_rt STATIC
   shim/shim_readback.cpp
   shim/shim_services.cpp
   shim/stb_impl.cpp
+  shim/vka_bc_dec.cpp
   ${PNRT_THIRD_PARTY}/bc_decoder/bc_decoder.cpp
   ${PNRT_THIRD_PARTY}/astc/video_core/textures/astc.cpp
   peanuts_rt.cpp

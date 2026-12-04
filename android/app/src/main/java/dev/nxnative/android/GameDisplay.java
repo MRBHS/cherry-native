@@ -397,8 +397,10 @@ final class GameDisplay {
     }
 
     /** EVOLVED: 274 §4 — Game settings › Picture of a Switch 1 game: the same four selectors on its implementation (s1Env); no one-tap profiles */
-    static void s1Rows(MainActivity a, Game g, java.util.function.Consumer<Ui.Setting> picture, Runnable done) {
-        String id = g.titleId; SharedPreferences sp = Prefs.of(a);
+    static void s1Rows(MainActivity a, Game g, java.util.function.Consumer<Ui.Setting> picture, Runnable done) { s1Rows((Context) a, g.titleId, picture, done); }
+    /** 315: also the in-game menu's Screen tab of a Switch 1 game, or of a Switch 2 game without Mode rows (SidePanel) */
+    static void s1Rows(Context a, String id, java.util.function.Consumer<Ui.Setting> picture, Runnable done) {
+        SharedPreferences sp = Prefs.of(a);
         int mi = DOCK.equals(s1Mode(sp, id)) ? 1 : 0; String mo = S1_MODES[mi];
         picture.accept(new Ui.Setting(a, "🎮", titleMode(), v -> choose(a, titleMode(), s1ModeNames(), mi, w -> { sp.edit().putString(gk(K_MODE, id), S1_MODES[w]).commit(); done.run(); }))
                 .value(s1ModeNames()[mi]).note(Tx.s(R.string.ui_the_console_mode_the_game_sees)).chevron(a));

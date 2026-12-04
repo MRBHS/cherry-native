@@ -686,7 +686,9 @@ static inline void chunk_check(void) {
     if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
     uint64_t in = g_stat_draws - g_chunk_d0;
     if (g_chunk_draws > 0 && in >= (uint64_t)g_chunk_draws && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end(); chunk(); return; }
-    int cp = VKA_ENV("DM_VK_CHUNK_PASS", VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: the default above
+    // CHERRY 313: on an ARM GPU (vendor 0x13B5: ARM's driver and PanVK) the in-pass split is off by default: each split stores and reloads the pass's targets on
+    // the tiler (peanuts-native-mali's DM_VK_MALI_ARCH_OPT); the split at pass boundaries (DM_VK_CHUNK) stays. DM_VK_CHUNK_PASS still wins; other GPUs unchanged
+    int cp = VKA_ENV("DM_VK_CHUNK_PASS", V.props.vendorID == 0x13B5 ? 0 : VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: the default above
     if (cp > 0 && in >= (uint64_t)cp && vka_rp_open_for(&S.rt, S.has_rt)) {
         uint32_t w = 0, h = 0; int dep = vka_rp_depth(&w, &h);
         if ((uint64_t)w * h >= (16ull << 20)) return;   // a 6400x6400 ink map costs ~400 MB to store and load on a tiler: never split it mid-pass for chunking

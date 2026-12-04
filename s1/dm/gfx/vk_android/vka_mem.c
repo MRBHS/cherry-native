@@ -416,8 +416,38 @@ static void unmap_placed(VkDeviceMemory m) { VkMemoryUnmapInfoKHR ui = {VK_STRUC
 // is the driver's to reuse. Reported in the maps thread's line ("CPU maps kept after vkUnmapMemory K of N")
 static _Atomic uint64_t g_um_n, g_um_kept;
 static void unmap_note(const void *p) { if (!p) return; atomic_fetch_add(&g_um_n, 1); if (!msync((void *)((uintptr_t)p & ~(uintptr_t)4095), 4096, MS_ASYNC)) atomic_fetch_add(&g_um_kept, 1); }
-static void copy_readable(uint8_t *to, uintptr_t lo, const prun *r, int n) {   // the readable runs of [lo, ...) into to; the rest zero
-    for (int i = 0; i < n; i++) { uint8_t *d = to + (r[i].lo - lo); size_t k = r[i].hi - r[i].lo; if (r[i].prot >= 0 && (r[i].prot & PROT_READ)) memcpy(d, (const void *)r[i].lo, k); else memset(d, 0, k); }
+// CHERRY 313 (the Switch 2 engine's 287 item 6b): DM_VK_POOL_SKIP_ZERO (read once; default 1): into new driver memory that reads zero (checked once) the pages of a readable
+// run that /proc/self/pagemap says were never touched (neither present nor swapped: anonymous memory reads them as zero) are not copied. Only with fresh vkMapMemory memory
+// and file-backed pools off (fb_kinds 0: a file-backed page that is not present still holds the file's bytes), else, or when the pagemap cannot be read, every page is copied
+static int fb_kinds(void);
+static int g_sz_pm = -2, g_sz_zero = -1; static _Atomic uint64_t g_sz_skip_b;
+static int sz_zero_check(void) {
+    if (g_sz_zero >= 0) return g_sz_zero;
+    g_sz_zero = 0; VkBuffer b = seg_buffer(65536); VkMemoryRequirements mr; VkDeviceMemory m = VK_NULL_HANDLE; void *p = NULL;
+    if (b) { vk.vkGetBufferMemoryRequirements(V.dev, b, &mr);
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = V.guest_type};
+        if (V.guest_type != UINT32_MAX && !vk.vkAllocateMemory(V.dev, &ai, NULL, &m) && !vk.vkMapMemory(V.dev, m, 0, VK_WHOLE_SIZE, 0, &p) && p) {
+            const uint64_t *w = p; uint64_t o = 0; for (size_t i = 0; i < mr.size / 8; i++) o |= w[i]; g_sz_zero = !o; vk.vkUnmapMemory(V.dev, m); } }
+    if (m) vk.vkFreeMemory(V.dev, m, NULL);
+    if (b) vk.vkDestroyBuffer(V.dev, b, NULL);
+    VLOG("placed memory: new memory of the guest type reads %s: DM_VK_POOL_SKIP_ZERO %s", g_sz_zero ? "zero" : "NOT zero (or could not be checked)", g_sz_zero ? "on" : "off for this run");
+    return g_sz_zero;
+}
+static void copy_readable(uint8_t *to, uintptr_t lo, const prun *r, int n, int fresh) {   // the readable runs of [lo, ...) into to; the rest zero
+    int skip = fresh && fb_kinds() == 0 && VKA_ENV("DM_VK_POOL_SKIP_ZERO", 1) && sz_zero_check();
+    if (skip && g_sz_pm == -2) g_sz_pm = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
+    if (skip && g_sz_pm < 0) skip = 0;
+    const size_t pg = 4096;
+    for (int i = 0; i < n; i++) { uint8_t *d = to + (r[i].lo - lo); size_t k = r[i].hi - r[i].lo;
+        if (!(r[i].prot >= 0 && (r[i].prot & PROT_READ))) { memset(d, 0, k); continue; }
+        if (!skip || ((r[i].lo | k) & (pg - 1))) { memcpy(d, (const void *)r[i].lo, k); continue; }
+        uint64_t e[512], sk = 0;
+        for (size_t p = 0; p < k / pg;) {
+            size_t m = k / pg - p < 512 ? k / pg - p : 512; ssize_t rd = pread(g_sz_pm, e, m * 8, (off_t)((r[i].lo / pg + p) * 8)); int ok = rd == (ssize_t)(m * 8);
+            for (size_t j = 0; j < m; j++) { if (!ok || (e[j] >> 62) != 0) memcpy(d + (p + j) * pg, (const void *)(r[i].lo + (p + j) * pg), pg); else sk += pg; }
+            p += m;
+        }
+        atomic_fetch_add(&g_sz_skip_b, sk); }
 }
 
 // Every page of a new placed map is faulted in at once, while the map is still one mapping. The Adreno 840's kernel driver (kgsl) fills a page of its mapping on the first
@@ -535,7 +565,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     swap_begin(lo, hi);
     prot_readonly(pr, npr);   // writers wait in the fault hook from here
     if ((s.fd_alias ? (p = exported.mapped, 0) : vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &p)) == 0 && p) {
-        copy_readable(p, lo, pr, npr);
+        copy_readable(p, lo, pr, npr, !s.fd_alias);   // (CHERRY 313: new vkMapMemory memory skips untouched pages)
         p3 = mono_ns(); g_ph[2] += p3 - p2; p2 = p3;
         replaced = 1;   // (from here the range's pages are replaced: the placed map, or anonymous pages with the bytes after a failed one)
         if (s.fd_alias) {

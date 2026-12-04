@@ -619,6 +619,11 @@ final class SidePanel extends FrameLayout {
             GameDisplay.s2Rows(act, game(), s -> box.addView(s.view), this::build);
             return;
         }
+        if (game().startsWith("01") || game().startsWith("04")) {   // 315: every other game (Switch 1, and Switch 2 without Mode rows): the same Mode, Resolution, Upscaler and VRS rows (GameDisplay.s1Rows, s1Env at the start)
+            head(Tx.s(R.string.common_resolution));
+            GameDisplay.s1Rows(act, game(), s -> box.addView(s.view), this::build);
+            return;
+        }
         if (p != null && p.renderCfg()) { renderRows(p); return; }
         if (p == null || !p.hasResolution()) return;
         head("Resolution");

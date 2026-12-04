@@ -325,7 +325,27 @@ typedef struct { VkFormat cf[8]; uint32_t n; VkFormat ds; uint32_t d, s, samples
 // shape past any cap never makes a new VkRenderPass per pass (the 256-entry array this was did, and leaked one at each)
 typedef struct { rpkey k; VkRenderPass rp; } rpent;
 static rpent *g_rpc; static int g_nrpc, g_rpcap; static pthread_mutex_t g_rpmu = PTHREAD_MUTEX_INITIALIZER;
-static VkRenderPass rp_obtain(const rpkey *k) {
+// ---------- Fragment shading rate by pass (DM_VK_VRS) ----------
+// With DM_VK_VRS=1 (restart; vka_dev.c) the game's pipelines take the fragment shading rate as dynamic state and each pass sets it as it begins: DM_VK_VRS_RATE (live,
+// default 2: 2x2; 21: 2x1; 4: 4x4) for the passes DM_VK_VRS_PASSES (live) picks, from what the host sees: wide (default), a pass with a colour target and a depth target
+// covering at least half the largest pass area seen (no UI or text, which have no depth; no shadow or depth-only pass); light, those of them with an HDR float colour
+// target (lighting, translucency, post effects); all, every pass with a colour target. Every other pass at 1x1
+static uint64_t g_vrs_n, g_vrs_coarse;
+static void vrs_pass(int n, int depth) {
+    static uint32_t gen; static int kw = 2; static uint64_t big;
+    uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
+    if (g != gen) { char v[16]; gen = g; kw = vka_env_str("DM_VK_VRS_PASSES", v, sizeof v) > 0 ? (!strcmp(v, "light") ? 1 : !strcmp(v, "all") ? 3 : 2) : 2; }
+    uint64_t area = (uint64_t)R.area.extent.width * R.area.extent.height; if (area > big) big = area;
+    int colour = 0, hdr = 0;
+    for (int i = 0; i < n && i < 8; i++) if (R.cf[i] != VK_FORMAT_UNDEFINED) { colour = 1; if (R.cf[i] == VK_FORMAT_R16G16B16A16_SFLOAT || R.cf[i] == VK_FORMAT_B10G11R11_UFLOAT_PACK32) hdr = 1; }
+    int hit = colour && (kw == 3 || (depth && area * 2 >= big && (kw == 2 || hdr)));
+    uint32_t s = 1, t = 1;
+    if (hit) { int r = VKA_ENV("DM_VK_VRS_RATE", 2); if (r == 21) { s = 2; t = 1; } else { s = r >= 4 ? 4 : r >= 2 ? 2 : 1; t = s; } if (s > V.vrs_max) s = V.vrs_max; if (t > V.vrs_max) t = V.vrs_max; }
+    g_vrs_n++; g_vrs_coarse += s * t > 1;
+    VkExtent2D e = {s, t}; VkFragmentShadingRateCombinerOpKHR ops[2] = {VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR, VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR};
+    V.cmd_fsr(g_cb, &e, ops);
+    static _Atomic int nl; if (s * t > 1 && atomic_fetch_add(&nl, 1) < 4) VLOG("DM_VK_VRS: a %ux%u pass shaded at %ux%u (passes %s)", R.area.extent.width, R.area.extent.height, s, t, kw == 1 ? "light" : kw == 3 ? "all" : "wide");
+}static VkRenderPass rp_obtain(const rpkey *k) {
     pthread_mutex_lock(&g_rpmu);
     for (int i = 0; i < g_nrpc; i++) if (!memcmp(&g_rpc[i].k, k, sizeof *k)) { VkRenderPass r = g_rpc[i].rp; pthread_mutex_unlock(&g_rpmu); return r; }
     VkAttachmentDescription at[9]; VkAttachmentReference cr[8], dr; uint32_t na = 0;
@@ -790,6 +810,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         last = cur; lastw = w;
     }
     if (!R.classic) vk.vkCmdBeginRendering(g_cb, &ri);
+    if (V.vrs) vrs_pass(n, (dp || sp) != 0);   // the pass's fragment shading rate (DM_VK_VRS)
     R.on = 1; vka_n_rp++; if (g_dyn_filter == 2) vka_dyn_invalidate();   // DM_VK_DYN_FILTER=2: the dynamic state set again at each pass (bisect)
     else if (VKA_ENV("DM_VK_DS_PASS", 1)) ds_forget();   // PEANUTS(upstream-candidate): the depth / stencil state set again in each pass (ds_forget)
     g_zdir = 0;
