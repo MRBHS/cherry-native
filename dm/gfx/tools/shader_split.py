@@ -4406,11 +4406,11 @@ def main():
         if rd:   # the targeted and the full scan keep their results apart, so a full scan the targeted one fell back to resumes as the full scan
             os.makedirs(rd, exist_ok=True)
             for f in os.listdir(rd):
-                if f not in ('targeted', 'full', 'targeted.failed310'): _remove(os.path.join(rd, f))   # an older split's results, kept in the folder itself
+                if f not in ('targeted', 'full', 'targeted.failed312'): _remove(os.path.join(rd, f))   # an older split's results, kept in the folder itself
         if want is not None:
             big, todo = scan_jobs(files, want, main_v, nros)
             dg = scan_digest(inputs, big + todo + mains)
-            failed = os.path.join(rd, 'targeted.failed310') if rd else None
+            failed = os.path.join(rd, 'targeted.failed312') if rd else None
             if failed and os.path.isfile(failed) and open(failed).read().strip() == dg: why = 'an earlier run on these inputs found the targeted scan\'s tables differ from the profile\'s'
             else:
                 print(f'targeted split: {len(want):,} of {len(files):,} RomFS files hold the shaders of the profile\'s shader_map.tsv (main build {", ".join(build_id(m) for m in main_v)}); only these are scanned', flush=True)
@@ -4471,10 +4471,15 @@ def profile_files(files, main_v):
         b = build_id(p)
         if b not in builds: return None, f'main\'s build {b} is not one the profile was made from ({", ".join(sorted(builds)) or "it has no build rows"})'
     rels, want = {r for _, r in files}, set()
+    several, missing = len(GAME.builds()) > 1, 0
     for s in map_sources():
         r = source_file(s, rels)
-        if r is None: return None, f'the profile\'s shader_map.tsv names /{s}, and the dump has no such file'
+        if r is None:
+            # 311: a profile of several registered builds (Mario Kart World 1.0.0 beside 1.8.0) names files only the other build has: passed over, profile_differs decides
+            if several: missing += 1; continue
+            return None, f'the profile\'s shader_map.tsv names /{s}, and the dump has no such file'
         want.add(r)
+    if missing: print(f'targeted split: {missing:,} map sources are files of another registered build, not in this dump: passed over', flush=True)
     # the files that hold only copies of shaders found earlier name no row's source, but their variations can pair them anew (Donkey Kong Bananza: 42 of its 15,576
     # pairs): the profile's shader_files.tsv (a full split's, DM_SPLIT_FILES) lists every file a shader was found in. One it names that the dump lacks is passed over:
     # the comparison with the profile's tables decides
@@ -4526,9 +4531,15 @@ def profile_differs(t, pairsout, psopairsout):
         if tables_data(want) != tables_data(text):
             # 310: a profile that registers more than one build of a version (Mario Kart World 1.0.0 beside 1.8.0) holds the union of their shaders, so the older
             # build's targeted scan finds a part of it. Every row it made being one of the profile's is what a full scan of that build makes (its files are the rows' sources)
-            if len(GAME.builds()) > 1 and text.strip() and set(tables_data(text)) <= set(tables_data(want)):
-                print(f'targeted split: {name}: {len(tables_data(text)):,} of the profile\'s {len(tables_data(want)):,} rows, all of them the profile\'s (another registered build)', flush=True)
-                continue
+            # 312: another registered build (Mario Kart World 1.0.0 beside 1.8.0) finds the same shaders at other offsets of its own main and numbers them in another
+            # order, so its rows differ from the union's while its keys are the same (checked on a 1.0.0 dump: 11,564 keys, none missing, none extra; only the index and
+            # source columns differ). Its tables are taken when the map holds exactly the profile's keys less the ones this dump lacks (shader_optional.tsv)
+            if len(GAME.builds()) > 1 and t.get('rows') is not None:
+                prof_keys = map_keys(GAME.table('shader_map.tsv')) - absent
+                if have == prof_keys:
+                    print(f'targeted split: {name}: other indexes and sources than the profile\'s, the same {len(have):,} shaders (another registered build): taken', flush=True)
+                    continue
+                return f'made a {name} whose shaders differ from the profile\'s ({len(prof_keys - have)} missing, {len(have - prof_keys)} not in it)'
             return f'made a {name} that differs from the profile\'s'
     if absent: print(f'targeted split: compared with the profile\'s tables less the {len(absent)} shader(s) of shader_optional.tsv this dump does not have ({", ".join(sorted(absent)[:3])})', flush=True)
     return None
