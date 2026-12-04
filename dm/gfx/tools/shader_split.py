@@ -4406,11 +4406,11 @@ def main():
         if rd:   # the targeted and the full scan keep their results apart, so a full scan the targeted one fell back to resumes as the full scan
             os.makedirs(rd, exist_ok=True)
             for f in os.listdir(rd):
-                if f not in ('targeted', 'full', 'targeted.failed'): _remove(os.path.join(rd, f))   # an older split's results, kept in the folder itself
+                if f not in ('targeted', 'full', 'targeted.failed310'): _remove(os.path.join(rd, f))   # an older split's results, kept in the folder itself
         if want is not None:
             big, todo = scan_jobs(files, want, main_v, nros)
             dg = scan_digest(inputs, big + todo + mains)
-            failed = os.path.join(rd, 'targeted.failed') if rd else None
+            failed = os.path.join(rd, 'targeted.failed310') if rd else None
             if failed and os.path.isfile(failed) and open(failed).read().strip() == dg: why = 'an earlier run on these inputs found the targeted scan\'s tables differ from the profile\'s'
             else:
                 print(f'targeted split: {len(want):,} of {len(files):,} RomFS files hold the shaders of the profile\'s shader_map.tsv (main build {", ".join(build_id(m) for m in main_v)}); only these are scanned', flush=True)
@@ -4523,7 +4523,13 @@ def profile_differs(t, pairsout, psopairsout):
         with open(p, encoding='utf-8', newline='') as f: want = absent_tables(name, f.read(), absent)
         # the comment lines are left out: they name the game and the split's wording at the time, which a newer split or a renamed profile changes
         # (Orbitals Deluxe Edition: its map's first line named the title ID, the split now writes the game's name, and every file was scanned in full)
-        if tables_data(want) != tables_data(text): return f'made a {name} that differs from the profile\'s'
+        if tables_data(want) != tables_data(text):
+            # 310: a profile that registers more than one build of a version (Mario Kart World 1.0.0 beside 1.8.0) holds the union of their shaders, so the older
+            # build's targeted scan finds a part of it. Every row it made being one of the profile's is what a full scan of that build makes (its files are the rows' sources)
+            if len(GAME.builds()) > 1 and text.strip() and set(tables_data(text)) <= set(tables_data(want)):
+                print(f'targeted split: {name}: {len(tables_data(text)):,} of the profile\'s {len(tables_data(want)):,} rows, all of them the profile\'s (another registered build)', flush=True)
+                continue
+            return f'made a {name} that differs from the profile\'s'
     if absent: print(f'targeted split: compared with the profile\'s tables less the {len(absent)} shader(s) of shader_optional.tsv this dump does not have ({", ".join(sorted(absent)[:3])})', flush=True)
     return None
 
