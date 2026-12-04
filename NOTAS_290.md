@@ -1,8 +1,0 @@
-# Cherry Native 1.0.12 (290) — notas
-
-1. **Configurações vazias:** o diff Java da parte G da 289 (`b0cc4a27ec`, 49 arquivos) foi revertido. Ele também tinha trocado chaves internas de página, linha e busca. O literal que sobrou em `dev/peanuts/build/ShaderCapture.java` voltou a ser texto. As chaves `jx_*` saíram de todos os `strings.xml`. O pt-BR continua no seletor (`Languages.java`), no `locales_config` e no `values-pt-rBR`. `rg 'Words\.s\("jx_'` no Java dá 0; `i18n_xml.py check` e `test_android_languages` passam. Os textos que eram fixos no código voltam a aparecer em inglês.
-2. **Low End 30:** `DM_VK_GPU_FLOOR_MODE` passou de "2" (sempre desligado) para o padrão do código, Automático (`ZeldaDefaults.java`), o mesmo modo do Fidelity. O texto do preset mudou para "clock floor automatic" / "piso de clock automático" (strings e `GameDisplay.java`). Performance e Fidelity não mudam.
-3. **Reancoragem pelo envio ao present:** nova função `pc30_sub` (`vka_pacing.h`), chamada em `vka_present.c` só no ramo com período > 1,5 refresh e sem frame generation. Quando o envio anterior aconteceu depois do horário pedido para ele, o próximo pedido passa a ser `max(normal, envio arredondado para cima na grade de vsync + período)`. O `actualPresentTime` continua corrigindo como na 289. O ramo de 60 não mudou.
-4. **Folga do 30:** `pb_slack_step` (`vka_pacing.h`) tem teto de 8 ms, sobe +2 ms por janela com slot perdido e desce −1 ms a cada janela calma, até a base (`DM_VK_PACE30_SLACK_MS`, 4). Só atua com cap ≤ 30. A expectativa do teste existente `t_android_pace30` foi ajustada para a nova descida.
-
-Impossibilidades técnicas: nenhuma. Nada foi testado no aparelho (sem adb).
