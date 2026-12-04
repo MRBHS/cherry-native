@@ -96,7 +96,7 @@ public final class PictureActivity extends Activity {
         } else {
             List<String> pics = FirmwarePictures.names(this);
             if (pics.isEmpty()) {
-                TextView t = PUi.body(this, "The console's own pictures come from your firmware. The app reads them from it at its next start, or when you choose the firmware again under Console in Settings.");
+                TextView t = PUi.body(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_console_s_own_pictures_come));
                 PUi.add(content, PUi.card(this), 12).addView(t);
             }
             for (String n : pics) {
@@ -163,7 +163,7 @@ public final class PictureActivity extends Activity {
         ImageView plus = new ImageView(this);
         plus.setImageDrawable(PUi.icon(this, R.drawable.ic_add, R.color.bn_text_2));
         c.addView(plus, new LinearLayout.LayoutParams(PUi.dp(this, 26), PUi.dp(this, 26)));
-        TextView t = PUi.text(this, "New Mii", 13, R.color.bn_text_2, 600);
+        TextView t = PUi.text(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_new_mii), 13, R.color.bn_text_2, 600);
         t.setPadding(0, PUi.dp(this, 6), 0, 0);
         c.addView(t, PUi.wrap());
         c.setOnClickListener(Feel.button(v -> MiiEditor.edit(this, EDIT, null)));
@@ -206,7 +206,7 @@ public final class PictureActivity extends Activity {
         n.setSingleLine(true);
         n.setEllipsize(android.text.TextUtils.TruncateAt.END);
         side.addView(n);
-        PUi.add(side, PUi.small(c, "Background"), 8);
+        PUi.add(side, PUi.small(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_background)), 8);
         GridLayout sw = new GridLayout(c);
         sw.setColumnCount(4);
         for (int k = 0; k < UserPictures.BACKGROUNDS.length; k++) {
@@ -228,12 +228,12 @@ public final class PictureActivity extends Activity {
         side.addView(sw);
         card.addView(side, PUi.weight());
         col.addView(card, PUi.fill());
-        View use = PUi.button(c, "Use this picture", PUi.Kind.PRIMARY, Feel.heavy(v -> use()));
+        View use = PUi.button(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_use_this_picture), PUi.Kind.PRIMARY, Feel.heavy(v -> use()));
         use.setEnabled(!pick.none());
         PUi.add(col, use, 12);
-        View fresh = PUi.button(c, "New Mii", PUi.Kind.TONAL, Feel.button(v -> MiiEditor.edit(this, EDIT, null)));
+        View fresh = PUi.button(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_new_mii), PUi.Kind.TONAL, Feel.button(v -> MiiEditor.edit(this, EDIT, null)));
         if (pick.mii() != null) {
-            View edit = PUi.button(c, "Edit this Mii", PUi.Kind.TONAL, Feel.button(v -> MiiEditor.edit(this, EDIT, pick.mii())));
+            View edit = PUi.button(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_edit_this_mii), PUi.Kind.TONAL, Feel.button(v -> MiiEditor.edit(this, EDIT, pick.mii())));
             PUi.add(col, PUi.pair(c, edit, fresh), 8);
         } else PUi.add(col, fresh, 8);
         return col;
@@ -248,7 +248,7 @@ public final class PictureActivity extends Activity {
 
     private void use() {
         try { UserPictures.set(getFilesDir(), uid, pick); }
-        catch (IOException e) { Toast.makeText(this, "The picture was not saved: the app could not write its files. Try again.", Toast.LENGTH_LONG).show(); return; }
+        catch (IOException e) { Toast.makeText(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_picture_was_not_saved_the), Toast.LENGTH_LONG).show(); return; }
         UserImages.write(this, uid, pick);   // the picture a game asks the console for
         Feel.done(this);
         setResult(RESULT_OK);

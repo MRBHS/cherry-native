@@ -1,0 +1,662 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 296: the text of the Peanuts 0.1.11-1 screens (English; values-pt-rBR has the Portuguese, translated by hand) -->
+<resources>
+    <string name="ui_also_on_the_bottom_screen_the_companion">Também na tela de baixo (o companion)</string>
+    <string name="ui_reading_the_amiibo_you_picked">Lendo o amiibo escolhido.</string>
+    <string name="ui_every_bin_in_it_and_its_folders">Todos os .bin dela e das subpastas</string>
+    <string name="ui_bin_files_or_zip_packs_of_them">Arquivos .bin, ou pacotes ZIP deles</string>
+    <string name="ui_files">Arquivos</string>
+    <string name="ui_your_own_amiibo_from_this_device_peanuts">Seus próprios amiibo, deste aparelho. O app lê qual amiibo é cada arquivo; não precisa de keys e nunca baixa nenhum.</string>
+    <string name="ui_it_was_not_removed_the_app_s">Não foi removido: o armazenamento do app recusou. Tente de novo.</string>
+    <string name="ui_it_leaves_yours_with_every_game_s">Ele sai dos seus com os dados de todos os jogos. O arquivo de onde você o importou continua onde está.</string>
+    <string name="ui_the_game_data_was_not_reset_the">Os dados do jogo não foram zerados: o armazenamento do app recusou. Tente de novo.</string>
+    <string name="ui_game_data_reset">Dados do jogo zerados.</string>
+    <string name="ui_remove_from_yours">Remover dos seus</string>
+    <string name="ui_reset_game_data">Zerar dados do jogo</string>
+    <string name="ui_amiiboapi_lists_no_use_of_it_in">A AmiiboAPI não lista uso dele neste jogo. O jogo ainda pode aceitá-lo.</string>
+    <string name="ui_amiibo_in">amiibo em</string>
+    <string name="ui_amiiboapi_lists_no_amiibo_for_this_game">A AmiiboAPI não lista amiibo para este jogo. Ele procurou um, então qualquer um dos seus pode ser colocado.</string>
+    <string name="ui_this_game_s_build_has_no_amiibo">A build deste jogo ainda não tem a base de amiibo.</string>
+    <string name="ui_unsaved_progress_is_lost_the_log_stays">O progresso não salvo é perdido. O log fica para Compartilhar log.</string>
+    <string name="ui_checking_this_game_s_mods_for_the">Conferindo os mods deste jogo para a sala…</string>
+    <string name="ui_the_game_was_not_started">O jogo não foi iniciado</string>
+    <string name="ui_couldn_t_reach_the_room">Não foi possível chegar à sala</string>
+    <string name="ui_not_saved_open_the_game_s_mods">Não salvo. Abra Mods e Cheats do jogo de novo e salve mais uma vez.</string>
+    <string name="ui_its_files_as_you_added_them_in">Os arquivos como você os adicionou, nas pastas do Atmosphère</string>
+    <string name="ui_save_as_a_zip">Salvar como ZIP</string>
+    <string name="ui_ready_for_game_updates_peanuts_keeps_the">Pronto para atualizações do jogo: o app guarda o código em volta do lugar de cada cheat. Depois de uma atualização, cada cheat roda no novo lugar só onde o código ali é o código para o qual foi feito.</string>
+    <string name="ui_credit_2">Crédito:</string>
+    <string name="ui_made_for">Feito para</string>
+    <string name="ui_from_2">De</string>
+    <string name="ui_the_cheats_and_mods_tabs_in_the">As abas Cheats e Mods no menu rápido</string>
+    <string name="ui_items">Itens</string>
+    <string name="ui_size">Tamanho</string>
+    <string name="ui_add_again">Adicionar de novo</string>
+    <string name="ui_this">Este</string>
+    <string name="ui_add_2">Adicionar</string>
+    <string name="ui_play_without_mods">Jogar sem mods</string>
+    <string name="ui_convert">Converter</string>
+    <string name="ui_convert_2">Converter</string>
+    <string name="ui_the_new_order_applies_from_the_game">A nova ordem vale a partir da próxima abertura do jogo.</string>
+    <string name="ui_could_not_save_the_order">Não foi possível salvar a ordem:</string>
+    <string name="ui_when_two_mods_that_are_on_have">Quando dois mods ligados têm o mesmo arquivo, vale o que está mais acima na lista.</string>
+    <string name="ui_peanuts_native">Cherry Native</string>
+    <string name="ui_game_page">Página do jogo</string>
+    <string name="ui_share_build_log">Compartilhar log da build</string>
+    <string name="ui_open_the_game_page">Abrir a página do jogo</string>
+    <string name="ui_add_a_dlc_folder">Adicionar uma pasta de DLC</string>
+    <string name="ui_the_builds_that_end_on_this_device">As builds que terminam neste aparelho aparecem aqui: quanto tempo cada uma levou, e por que uma parou e o que ajuda.</string>
+    <string name="ui_no_builds_yet">Nenhuma build ainda</string>
+    <string name="ui_all_done_at_about">Tudo pronto por volta de</string>
+    <string name="ui_up_next">A seguir</string>
+    <string name="ui_resume_goes_on_with">Retomar continua com</string>
+    <string name="ui_the_build_queue_is_paused">A fila de builds está pausada</string>
+    <string name="ui_the_build_stops_now_resume_goes_on">A build para agora. Retomar continua de onde parou.</string>
+    <string name="ui_a_game_s_page_builds_it_and">A página de um jogo faz a build dele, e Fazer todas faz a build de cada jogo que precisa, um depois do outro. Histórico mostra as builds que terminaram.</string>
+    <string name="ui_nothing_builds_now">Nenhuma build agora</string>
+    <string name="ui_builds">Builds</string>
+    <string name="ui_delete_all">Apagar tudo</string>
+    <string name="ui_your_game_files_and_the_folders_you">Seus arquivos de jogo e as pastas que você escolheu ficam. Uma configuração que não continua depois de uma atualização precisa da próxima atualização do app, não disto.</string>
+    <string name="ui_your_keys_firmware_gpu_drivers_and_settings">Suas keys, firmware, drivers de GPU e configurações.</string>
+    <string name="ui_the_builds_in_the_app_s_storage">As builds no armazenamento do app,</string>
+    <string name="ui_their_backups">Os backups delas,</string>
+    <string name="ui_your_saves">Seus saves,</string>
+    <string name="ui_this_deletes_what_only_this_app_holds">Isto apaga o que só este app guarda, e não pode ser desfeito.</string>
+    <string name="ui_counting_what_this_app_holds">Contando o que este app guarda.</string>
+    <string name="ui_new">Novo</string>
+    <string name="ui_custom_s_picture_is_no_longer_here">A imagem do tema Personalizado não está mais aqui. Escolha de novo em Configurações › Aplicativo › Visual › Tema.</string>
+    <string name="ui_optional">Opcional</string>
+    <string name="ui_shader_update">Atualização de shaders</string>
+    <string name="ui_no_app_on_this_device_can_pick">Nenhum app deste aparelho consegue escolher uma imagem.</string>
+    <string name="ui_no">Nenhum</string>
+    <string name="ui_banner">Banner</string>
+    <string name="ui_cover">Capa</string>
+    <string name="ui_title_id">Title ID</string>
+    <string name="ui_the_newest_build_of_this_game_for">A build mais recente deste jogo, para relatar um bug</string>
+    <string name="ui_its_files_show_here_once_it_is">Os arquivos aparecem aqui depois da build.</string>
+    <string name="ui_a_shortcut_that_opens_this_game">Um atalho que abre este jogo</string>
+    <string name="ui_a_zip_or_a_pack_folder_made">Um .zip ou uma pasta de pack feita em outro lugar</string>
+    <string name="ui_choose_a_dlc_file_nsp_nsz_xci">Escolha um arquivo de DLC (.nsp, .nsz, .xci ou .xcz). Arquivo não suportado:</string>
+    <string name="ui_building_now_builds_shows_how_far_it">Fazendo a build agora: Builds mostra o andamento.</string>
+    <string name="ui_time">Tempo</string>
+    <string name="ui_destination">Destino</string>
+    <string name="ui_add_a_file">Adicionar um arquivo…</string>
+    <string name="ui_dlc_that_goes_in">DLC que entram</string>
+    <string name="ui_pick_a_file">Escolher um arquivo…</string>
+    <string name="ui_added_by_you">Adicionado por você:</string>
+    <string name="ui_makes_again_what_no_longer_fits_this">Refaz o que não serve mais nesta versão do app e atualiza o companion de duas telas.</string>
+    <string name="ui_rebuild">Refazer a build</string>
+    <string name="ui_they_stay_on_this_device_nothing_is">Ficam neste aparelho. Nada é enviado.</string>
+    <string name="ui_open_builds">Abrir Builds</string>
+    <string name="ui_it_goes_on_with_the_screens_off">Continua com as telas apagadas e quando você sai do app.</string>
+    <string name="ui_starting">Iniciando</string>
+    <string name="ui_no_release_names_this_build_kit_so">Nenhuma versão publicada cita este kit de build, então o app não conseguiu conferir de onde ele vem. Ele não tem código e só muda o</string>
+    <string name="ui_not_checked">Não conferido</string>
+    <string name="ui_build_kit_checked_builds_of_this_game">Kit de build conferido. As builds deste jogo usam ele.</string>
+    <string name="ui_mod_kit">Kit de mod</string>
+    <string name="ui_kit_file_not_used">Arquivo de kit não usado</string>
+    <string name="ui_download_build_kits_is_off_so_nothing">Baixar kits de build está desligado, então nada é baixado.</string>
+    <string name="ui_stopped">Parado.</string>
+    <string name="ui_github_could_not_be_reached_so_nothing">Não foi possível chegar ao GitHub, então nada mais foi baixado. Confira a conexão e tente de novo.</string>
+    <string name="ui_there_is_no_wi_fi_and_use">Não há Wi-Fi, e Usar dados móveis está desligado, então os kits de build esperam o Wi-Fi.</string>
+    <string name="ui_downloading">Baixando</string>
+    <string name="ui_stop_using_kit_files_that_are_not">Parar de usar arquivos de kit não conferidos</string>
+    <string name="ui_a_kit_downloaded_on_another_device_for">Um kit baixado em outro aparelho, para fazer build sem internet</string>
+    <string name="ui_use_a_kit_file">Usar um arquivo de kit…</string>
+    <string name="ui_check_now">Conferir agora</string>
+    <string name="ui_use_mobile_data">Usar dados móveis</string>
+    <string name="ui_a_game_s_build_kit_holds_its">O kit de build de um jogo tem a lista de shaders e as correções dele. Guardado no celular, a build começa na hora e funciona sem internet.</string>
+    <string name="ui_a_mod_kit_downloaded_on_another_device">Um kit de mod baixado em outro aparelho</string>
+    <string name="ui_checking">Conferindo.</string>
+    <string name="ui_a_mod_kit_converts_a_whole_mod">Um kit de mod converte um mod inteiro, como o CTGP Deluxe, para a sua versão do jogo. O app traz kits de mod. Versões mais novas são baixadas</string>
+    <string name="ui_mod_kits">Kits de mod</string>
+    <string name="ui_no_history_for_this_game_s_build">Ainda não há histórico do kit de build deste jogo.</string>
+    <string name="ui_build_kit">Kit de build</string>
+    <string name="ui_build_kits">Kits de build</string>
+    <string name="ui_for_two_screens">Para duas telas</string>
+    <string name="ui_pick_how_the_menus_look_in_a">Escolha a aparência dos menus dentro do jogo. As configurações do próprio menu mudam isso depois.</string>
+    <string name="ui_how_should_the_in_game_menus_look">Como devem ficar os menus dentro do jogo?</string>
+    <string name="ui_screens_off">Telas apagadas</string>
+    <string name="ui_play_now">Jogar agora</string>
+    <string name="ui_rebuild_now">Refazer a build agora</string>
+    <string name="ui_this_device_has_no_browser">Este aparelho não tem navegador.</string>
+    <string name="ui_open_that_page">Abrir essa página</string>
+    <string name="ui_pick_the_file">Escolher o arquivo</string>
+    <string name="ui_download">Baixar</string>
+    <string name="ui_use_a_kit_file_2">Usar um arquivo de kit</string>
+    <string name="ui_allow_build_kit_downloads">Permitir baixar kits de build</string>
+    <string name="ui_no_game_s_name_has">Nenhum nome de jogo tem “</string>
+    <string name="ui_keep_ready_build_needed_and_not_supported">Separar Pronto, Precisa de build e Ainda não suportado</string>
+    <string name="ui_continue">Continuar</string>
+    <string name="ui_dump_folders_need_it_nup_files_do">Pastas de dump precisam disso, arquivos .nup não.</string>
+    <string name="ui_each_step_the_queue_and_what_stopped">Cada etapa, a fila e o que parou.</string>
+    <string name="ui_looking_in">Procurando em</string>
+    <string name="ui_checking_your_built_games">Conferindo seus jogos com build.</string>
+    <string name="ui_pick_another">Escolher outra</string>
+    <string name="ui_this_folder_is_not_there_now_an">Esta pasta não está lá agora (um cartão SD removido, por exemplo). Os jogos dela voltam quando ela voltar.</string>
+    <string name="ui_the_app_needs_all_files_access_to">O app precisa do acesso a todos os arquivos para ler os jogos destas pastas</string>
+    <string name="ui_what_is_in_the_folder">O que há na pasta?</string>
+    <string name="ui_add_folder_2">Adicionar pasta</string>
+    <string name="ui_deleting">Apagando</string>
+    <string name="ui_android_has_no_alarms_reminders_page_here">O Android não tem a página Alarmes e lembretes aqui</string>
+    <string name="ui_overnight_sets_an_alarm_for">Durante a noite define um alarme para</string>
+    <string name="ui_allow_alarms">Permitir alarmes</string>
+    <string name="ui_turning_this_on_downloads_each_amiibo_s">Ligar isto baixa a imagem de cada amiibo da AmiiboAPI no GitHub (raw.githubusercontent.com) quando uma página a mostra. Desligado: o cartão do próprio app, nada é baixado.</string>
+    <string name="ui_amiibo_pictures">Imagens de amiibo</string>
+    <string name="ui_games_find_your_amiibo_on_peanuts_stand">Os jogos encontram seus amiibo na base do app a partir da próxima abertura. Desligado: não encontram nenhum, como antes.</string>
+    <string name="ui_amiibo">amiibo</string>
+    <string name="ui_play_with_other_apps_sound">Jogar com o som de outros apps</string>
+    <string name="ui_graphics_driver_notice">Aviso do driver de gráficos</string>
+    <string name="ui_preparing_graphics_notice">Aviso de preparo dos gráficos</string>
+    <string name="ui_start_screen">Tela de início</string>
+    <string name="ui_smooth_experience">Experiência suave</string>
+    <string name="ui_also_offer_a_new_version_on_its">Oferecer também uma versão nova no primeiro dia, antes de ser uma versão completa</string>
+    <string name="ui_beta_updates">Atualizações beta</string>
+    <string name="ui_what_is_new_in">O que há de novo na</string>
+    <string name="ui_changelog">Novidades</string>
+    <string name="ui_app_update">Atualização do app</string>
+    <string name="ui_quick_menu_button">Botão do menu rápido</string>
+    <string name="ui_cheats_and_mods_in_the_quick_menu">Cheats e mods no menu rápido</string>
+    <string name="ui_make_your_own_miis_for_games">Faça seus próprios Miis para os jogos</string>
+    <string name="ui_companion_beside_the_game">Companion ao lado do jogo</string>
+    <string name="ui_companion_on_a_tv">Companion numa TV</string>
+    <string name="ui_sounds">Sons</string>
+    <string name="ui_home_view">Visualização do início</string>
+    <string name="ui_load_nsp_xci_directly">Carregar NSP / XCI diretamente</string>
+    <string name="ui_builds_start_from">As builds começam a partir de</string>
+    <string name="ui_overnight">Durante a noite</string>
+    <string name="ui_a_new_build_starts_only_while_the">Uma build nova só começa enquanto o celular carrega</string>
+    <string name="ui_only_while_charging">Só carregando</string>
+    <string name="ui_use">Usar</string>
+    <string name="ui_kits_come_from_peanuts_native_s_releases">Os kits vêm das versões do Peanuts Native no GitHub, e Configurações desliga os downloads de novo. O mod em si nunca é baixado.</string>
+    <string name="ui_go_back_to">Voltar para</string>
+    <string name="ui_update_to">Atualizar para</string>
+    <string name="ui_no_notes_for_this_mod_kit_yet">Ainda não há notas para este kit de mod.</string>
+    <string name="ui_use_it_anyway">Usar mesmo assim</string>
+    <string name="ui_while_it_opens_the_quick_menu_the">Enquanto ele abre o menu rápido, o jogo não recebe mais este botão: o que o jogo fazia com ele para de funcionar.</string>
+    <string name="ui_press_the_button_on_your_controller_that">Aperte o botão do controle que deve abrir o menu rápido no jogo. Voltar cancela.</string>
+    <string name="ui_press_a_button">Aperte um botão</string>
+    <string name="ui_quick_menu_button_2">Botão do menu rápido:</string>
+    <string name="ui_choose_a_screen_to_go_to_its">Escolha uma tela para ir às configurações dela.</string>
+    <string name="ui_tv_connected">TV conectada</string>
+    <string name="ui_setting_up_peanuts_native">Configurando o Cherry Native</string>
+    <string name="ui_android_opens_its_page_for_this_app">O Android abre a página dele para este app: ligue a chave e volte aqui.</string>
+    <string name="ui_keys_firmware_and_folders_stay_on_this">Keys, firmware e pastas ficam neste aparelho.</string>
+    <string name="ui_ask_me_when_i_build">Perguntar quando eu fizer a build</string>
+    <string name="ui_download_for_my_games">Baixar para os meus jogos,</string>
+    <string name="ui_downloads_run_on_wi_fi_only_you">Os downloads só rodam no Wi-Fi. Você pode mudar isso em Configurações › Aplicativo › Kits de build.</string>
+    <string name="ui_the_app_is_smaller_now_it_no">O app está menor agora: não carrega mais as listas de shaders de todos os jogos. Uma build nova precisa do kit de build do jogo, um arquivo pequeno das versões do Peanuts Native</string>
+    <string name="ui_share_log_sends_what_happened_so_it">Compartilhar log envia o que aconteceu, para que possa ser analisado.</string>
+    <string name="ui_tip_hold_any_number_to_see_what">Dica: segure qualquer número para ver o que significa. Vale para todos os jogos; um toque acorda uma tela escurecida.</string>
+    <string name="ui_guide">Guia</string>
+    <string name="ui_brightness">Brilho</string>
+    <string name="ui_last_30_s">Últimos 30 s</string>
+    <string name="ui_from_your_picture">Da sua imagem</string>
+    <string name="ui_over_both_screens">Sobre as duas telas</string>
+    <string name="ui_no_app_on_this_device_can_pick_2">Nenhum app deste aparelho consegue escolher um arquivo.</string>
+    <string name="ui_a_tap_uses_the_theme_at_once">Um toque aplica o tema na hora. Cereja é o visual do próprio app.</string>
+    <string name="ui_the_notes_could_not_be_shown_they">Não foi possível mostrar as notas. Elas estão na página da versão.</string>
+    <string name="ui_you_can_leave_this_page_the_download">Você pode sair desta página. O download continua enquanto o app estiver aberto.</string>
+    <string name="ui_a_pre_release_it_becomes_a_full">Uma pré-versão: vira versão completa depois de cerca de um dia sem problemas, e até lá ainda pode ter algum defeito.</string>
+    <string name="ui_beta">Beta</string>
+    <string name="ui_the_update_page_could_not_be_shown">Não foi possível mostrar a página de atualização. A versão mais nova está na página de versões do projeto.</string>
+    <string name="ui_this_device_has_no_app_for_that">Este aparelho não tem um app para isso.</string>
+    <string name="ui296_add_s1_file">Um arquivo de jogo de Switch 1 (.nsp, .nsz, .xci, .xcz, .nup)</string>
+    <string name="ui296_add_s1_folder">Uma pasta de jogos de Switch 1</string>
+    <string name="ui296_add_s1_not_on_storage">Esse arquivo não está no armazenamento do aparelho (um provedor de nuvem, por exemplo). Escolha um no aparelho ou no cartão SD.</string>
+    <string name="ui296_add_s1_not_a_game" formatted="false">%1$s não é um arquivo de jogo de Switch 1 (.nsp, .nsz, .xci, .xcz ou .nup).</string>
+    <string name="ui296_add_s1_missing_title">Faltam keys e firmware</string>
+    <string name="ui296_add_s1_missing_both">Jogos de Switch 1 precisam das suas keys (prod.keys) e do seu firmware instalados no app.</string>
+    <string name="ui296_add_s1_missing_keys">Jogos de Switch 1 precisam das suas keys (prod.keys) instaladas no app.</string>
+    <string name="ui296_add_s1_missing_firmware">Jogos de Switch 1 precisam do seu firmware instalado no app.</string>
+    <string name="ui296_add_s1_install">Instalar keys/firmware</string>
+    <string name="ui296_area_graphics">Gráficos</string>
+    <string name="ui296_area_graphics_line">Como o jogo é desenhado e a que velocidade roda. O que não for definido aqui segue as Configurações.</string>
+    <string name="ui296_area_mods">Mods e Cheats</string>
+    <string name="ui296_area_mods_line">Cheats e mods que você adicionou deste aparelho. Um cheat vale na hora no jogo; um mod, a partir da próxima abertura.</string>
+    <string name="ui296_area_saves">Saves</string>
+    <string name="ui296_area_saves_line">Os saves do jogo: faça backup, restaure um ou passe para outro usuário.</string>
+    <string name="ui296_area_options">Opções do jogo</string>
+    <string name="ui296_area_options_line">As opções próprias do jogo e o idioma. A maioria vale na próxima abertura.</string>
+    <string name="ui296_area_controls">Controles</string>
+    <string name="ui296_area_controls_line">Vibração, botões e movimento para este jogo. O que não for definido aqui segue as Configurações.</string>
+    <string name="ui296_area_amiibo">amiibo</string>
+    <string name="ui296_area_amiibo_line">Seus amiibo e todos que este jogo usa: o que cada um faz aqui, os dados do jogo nele e Importar.</string>
+    <string name="ui296_area_companion">Companion</string>
+    <string name="ui296_area_companion_line">A página da segunda tela feita para este jogo e o que essa tela mostra enquanto ele roda.</string>
+    <string name="ui296_area_build">Build</string>
+    <string name="ui296_area_build_line">Monta o jogo a partir dos seus arquivos: a base, a atualização e as DLCs, onde fica e quanto tempo leva.</string>
+    <string name="ui296_area_files">Arquivos</string>
+    <string name="ui296_area_files_line">Os arquivos do jogo, o pack, as pastas e o atalho.</string>
+    <string name="ui296_area_help">Ajuda</string>
+    <string name="ui296_area_help_line">Seu tempo de jogo, o log mais recente para relatar um bug e os detalhes do jogo.</string>
+    <string name="ui296_area_advanced">Avançado</string>
+    <string name="ui296_area_advanced_line">Para testes e solução de problemas. Cada opção começa em Auto. Também: ambiente extra, driver por jogo, DM_OPT_*, DM_OOT_* e Desempenho ao vivo.</string>
+    <string name="ui296_group_driver">Driver</string>
+    <string name="ui296_group_picture">Imagem</string>
+    <string name="ui296_group_speed">Velocidade</string>
+    <string name="ui296_group_prepare">Preparar</string>
+    <string name="ui296_group_pack">Pack</string>
+    <string name="ui296_group_on_this_device">Neste aparelho</string>
+    <string name="ui296_group_more">Mais</string>
+    <string name="ui296_dd_very_short">Muito curta (40)</string>
+    <string name="ui296_dd_short">Curta (80)</string>
+    <string name="ui296_dd_medium">Média (150)</string>
+    <string name="ui296_dd_long">Longa (300)</string>
+    <string name="ui296_live_draw_distance">Distância de desenho</string>
+    <string name="ui296_live_fog">Névoa no corte</string>
+    <string name="ui296_live_note">Desempenho ao vivo: vale na próxima abertura. Fica só aqui.</string>
+    <string name="ui296_light">Leve</string>
+    <string name="ui296_medium">Média</string>
+    <string name="ui296_strong">Forte</string>
+    <string name="ui296_present_only">O limite controla só a apresentação dos quadros do jogo.</string>
+    <string name="ui296_heat">Segurado mais baixo por causa do calor.</string>
+    <string name="ui_menu_sounds">Sons do menu</string>
+    <string name="ui_vibrate_on_each_step">Vibrar a cada passo</string>
+    <string name="ui_not_backed_up">Sem backup</string>
+    <string name="ui_just_now">Agora mesmo</string>
+    <string name="ui_backing_up">Fazendo backup</string>
+    <string name="ui_no_save_yet">Ainda sem save</string>
+    <string name="ui_this_game_moves_in_whole_frames">"Este jogo anda em quadros inteiros: "</string>
+    <string name="ui_restart_the_game_to_apply_2">"Reinicie o jogo para aplicar "</string>
+    <string name="ui_size_2">"Tamanho "</string>
+    <string name="ui_back_to_the_game">Voltar ao jogo</string>
+    <string name="ui296_tab_performance">Desempenho</string>
+    <string name="ui296_tab_display">Tela</string>
+    <string name="ui296_tab_controls">Controles</string>
+    <string name="ui296_tab_general">Geral</string>
+    <string name="ui296_tab_mods">Mods</string>
+    <string name="ui296_tab_menu_settings">Configurações do menu</string>
+    <string name="ui296_tab_of">Aba %1$s, %2$d de %3$d</string>
+    <string name="ui296_drv_purple">Turnip, o driver aberto do Mesa, num build só para Adreno 6xx, 7xx e 8xx.</string>
+    <string name="ui296_drv_k11">Builds do Turnip e drivers da própria Qualcomm tirados de outros aparelhos.</string>
+    <string name="ui296_drv_whitebelyash">Builds de teste do Turnip para Adreno 8xx. O autor diz que são instáveis.</string>
+    <string name="ui296_drv_weab">Turnip compilado do Mesa a cada duas semanas, com builds para manias de alguns aparelhos.</string>
+    <string name="ui296_drv_crueter">Drivers da Qualcomm tirados do GameHub, para Adreno 8xx (Snapdragon 8 Elite).</string>
+    <string name="ui296_drv_steven">Builds do Turnip e drivers da própria Qualcomm, a maioria para Adreno 8xx.</string>
+    <string name="ui296_drv_bale">Builds do Turnip para Adreno, incluindo uma edição ajustada para o Snapdragon 8 Gen 2.</string>
+    <string name="ui296_drv_jim">Builds do PanVK (Mesa) para GPUs Mali e Immortalis compatíveis, com o driver de kernel kbase da Arm.</string>
+    <string name="ui296_drv_faux">Builds do PanVK para Mali-G57, G77, G610 e G710. A partir da v1.1.5, com mapas de memória posicionados no G57 e no G77.</string>
+    <string name="ui296_top_center">No alto, ao centro</string>
+    <string name="ui296_top_left">No alto, à esquerda</string>
+    <string name="ui296_top_right">No alto, à direita</string>
+    <string name="ui296_bottom_left">Embaixo, à esquerda</string>
+    <string name="ui296_bottom_center">Embaixo, ao centro</string>
+    <string name="ui296_bottom_right">Embaixo, à direita</string>
+    <string name="ui296_small">Pequeno</string>
+    <string name="ui296_normal">Normal</string>
+    <string name="ui296_large">Grande</string>
+    <string name="ui296_up_to_four">Até quatro</string>
+    <string name="ui296_up_to_two">Até dois</string>
+    <string name="ui296_one_at_a_time">Um por vez</string>
+    <string name="ui296_pop_ups">Pop-ups</string>
+    <string name="ui296_short_messages_over_the_game_like">Mensagens curtas sobre o jogo, como quando a segunda tela some ou volta.</string>
+    <string name="ui296_pop_up_place">Posição dos pop-ups</string>
+    <string name="ui296_pop_up_time">Tempo dos pop-ups</string>
+    <string name="ui296_pop_up_size">Tamanho dos pop-ups</string>
+    <string name="ui296_pop_ups_at_once">Pop-ups ao mesmo tempo</string>
+    <string name="ui296_pop_up_sound">Som dos pop-ups</string>
+    <string name="ui296_the_menus_soft_open_sound_when">O som suave de abrir dos menus quando chega um pop-up, com Sons ligado.</string>
+    <string name="ui296_game_folder">Pasta de jogos</string>
+    <string name="ui296_games">Jogos</string>
+    <string name="ui296_nsp_nsz_xci_xcz_nup_files">Arquivos NSP, NSZ, XCI, XCZ, .nup e pastas de dump</string>
+    <string name="ui296_the_app_shows_every_game_inside">O app mostra na Home todos os jogos que estão nela.</string>
+    <string name="ui296_pick_a_folder_with_your_games">Escolha uma pasta com seus jogos</string>
+    <string name="ui296_update_and_dlc_folder">Pasta de atualizações e DLC</string>
+    <string name="ui296_updates_and_dlc">Atualizações e DLC</string>
+    <string name="ui296_matched_to_their_games_by_title">Ligadas aos jogos pelo title ID</string>
+    <string name="ui296_updates_and_dlc_inside_are_matched">As atualizações e DLCs dela são ligadas aos jogos pelo title ID.</string>
+    <string name="ui296_pick_a_folder_with_updates_or">Escolha uma pasta com atualizações ou DLC</string>
+    <string name="ui296_build_folder">Pasta de builds</string>
+    <string name="ui296_builds">Builds</string>
+    <string name="ui296_where_new_builds_go_one_folder">Onde ficam os builds novos, uma pasta para cada jogo</string>
+    <string name="ui296_new_builds_go_to_the_default">Os builds novos vão para a pasta padrão. A página de um jogo pode escolher outra.</string>
+    <string name="ui296_pick_a_build_folder">Escolha uma pasta de builds</string>
+    <string name="ui296_frontend_pictures">Imagens do frontend</string>
+    <string name="ui296_covers_and_banners_from_es_de">Capas e banners do ES-DE, Cocoon e parecidos</string>
+    <string name="ui296_each_game_takes_its_cover_and">Cada jogo pega a capa e o banner das imagens que o seu frontend baixou nesta pasta. O app copia as imagens e não muda nada aqui.</string>
+    <string name="ui296_pick_your_frontend_s_downloaded_media">Escolha a pasta downloaded_media do seu frontend</string>
+    <string name="ui296_no_es_de_or_cocoon_pictures">Sem imagens de Switch do ES-DE ou do Cocoon nela</string>
+    <string name="ui296_allow_all_files_access_to_read">Permita o acesso a todos os arquivos para ler a pasta</string>
+    <string name="ui296_frontend_folder">Pasta do frontend</string>
+    <string name="ui296_frontend">Frontend</string>
+    <string name="ui296_each_game_ready_to_play_gets">Cada jogo pronto ganha aqui um arquivo pequeno que frontends como o Cocoon listam e abrem.</string>
+    <string name="ui296_each_game_ready_to_play_has">Cada jogo pronto tem aqui um arquivo pequeno com o nome do jogo. Frontends como o Cocoon listam esses arquivos como jogos e os abrem neste app. O app mantém os arquivos em dia e só muda os que ele escreveu.</string>
+    <string name="ui296_pick_a_folder_your_frontend_lists">Escolha a pasta de onde o seu frontend lista os jogos</string>
+    <string name="ui296_n_seconds">%1$d segundos</string>
+    <string name="ui296_grp_builds">Builds</string>
+    <string name="ui296_crt_filter">Filtro CRT</string>
+    <string name="ui296_crt_filter_bottom">Filtro CRT na tela de baixo</string>
+    <string name="ui296_grp_companion">Companion</string>
+    <string name="ui296_sec_users">Usuários</string>
+    <string name="ui296_line_users">Quem joga, e os Miis e amiibo que os jogos podem usar.</string>
+    <string name="ui296_grp_popups">Pop-ups</string>
+    <string name="ui296_grp_notices">Avisos</string>
+    <string name="ui296_grp_answers">Respostas</string>
+    <string name="ui296_questions_and_answers">Perguntas e respostas</string>
+    <string name="ui296_h_667" formatted="false">1x</string>
+    <string name="ui296_h_fb350392" formatted="false">3 segundos</string>
+    <string name="ui296_h_c929" formatted="false">40%</string>
+    <string name="ui296_h_5eda3283" formatted="false">60 fps</string>
+    <string name="ui296_h_6f783470" formatted="false">Um botão seu que abre na hora o menu rápido no jogo. Home (no AYN Thor: Voltar) continua abrindo o menu do jogo e, segurado, o menu rápido.</string>
+    <string name="ui296_h_16e5146c" formatted="false">Uma pasta para frontends como o Cocoon. Cada jogo pronto ganha aqui um arquivo pequeno, com o nome do jogo, que o abre. O app mantém os arquivos em dia e só muda os seus. Abra para desligar.</string>
+    <string name="ui296_h_9bcea4b1" formatted="false">Uma pasta onde o app procura seus jogos: arquivos NSP, NSZ, XCI e XCZ, arquivos .nup e pastas de dump. Tudo o que estiver nela aparece na Home. Abra para tirá-la da lista; os arquivos continuam onde estão.</string>
+    <string name="ui296_h_314fdfc7" formatted="false">Uma pasta com atualizações e DLCs em arquivos NSP ou NSZ, ligados aos jogos pelo title ID. Abra para tirá-la da lista; os arquivos continuam onde estão.</string>
+    <string name="ui296_h_5e9a3c4c" formatted="false">O jogo abre e roda sem detalhes técnicos: uma cereja e a capa do jogo no lugar das linhas de log, e nenhum aviso sobre o trabalho gráfico por cima do jogo. As partes aparecem abaixo enquanto está ligado. Os logs guardam todos os detalhes.</string>
+    <string name="ui296_h_e76437a4" formatted="false">O kit de build de um jogo traz a lista de shaders e as correções. O app baixa o kit das versões no GitHub para montar o jogo e o guarda. Com o kit já baixado, o build começa na hora e funciona sem internet.</string>
+    <string name="ui296_h_7586a853" formatted="false">Um kit de mod converte um mod inteiro, como o CTGP Deluxe, para a sua versão do jogo. O app já vem com kits de mod. Com downloads ligados, ele procura kits mais novos nas versões no GitHub, e um mod instalado só muda quando você o atualiza em Mods e Cheats do jogo.</string>
+    <string name="ui296_h_260ee26d" formatted="false">Um build novo só começa com o celular carregando. Um build em andamento continua se o celular for desligado da tomada; o próximo espera o carregador.</string>
+    <string name="ui296_h_c0e16c64" formatted="false">Uma versão nova fica cerca de um dia como pré-lançamento no GitHub antes de virar versão completa. Ligado, o app já oferece a versão nesse período, marcada como beta. Desligado, só versões completas, e uma beta em oferta some na hora. Uma beta já instalada fica até a próxima atualização.</string>
+    <string name="ui296_h_3bf1b51e" formatted="false">Uma versão mais nova do app: o que ela traz, o download e a instalação. Jogos, builds, saves, mods e configurações continuam.</string>
+    <string name="ui296_h_30ec88f6" formatted="false">Adiciona uma pasta com jogos, com atualizações e DLCs, para builds, com as imagens do seu frontend ou para um frontend: pergunta o que tem nela e depois abre o seletor de pastas. Adicione várias seguidas, no celular e no cartão SD.</string>
+    <string name="ui296_h_72eeeea4" formatted="false">Respostas a perguntas comuns e o que tentar quando algo falha. Abre o navegador.</string>
+    <string name="ui296_h_1f51cf" formatted="false">Auto</string>
+    <string name="ui296_h_b45e4d00" formatted="false">Monta e roda arquivos NSP e XCI sem compressão direto, sem criar uma cópia .nup. Economiza gigabytes de espaço, mas os arquivos originais precisam ficar onde estão e as suas keys precisam estar no app a cada abertura. Arquivos NSZ e XCZ continuam sendo importados para .nup.</string>
+    <string name="ui296_h_ee37c7c8" formatted="false">Verifica se este aparelho consegue rodar seus jogos: Android, memória, acesso a arquivos, a GPU e o driver dela, e o que cada jogo precisa.</string>
+    <string name="ui296_h_9619d072" formatted="false">Clássico</string>
+    <string name="ui296_h_bf4c6e21" formatted="false">Padrão</string>
+    <string name="ui296_h_668555fb" formatted="false">Apaga o dump original de um jogo que já tem build. O jogo continua rodando pelo build. Guarde o original enquanto puder vir uma atualização: ela precisa dele.</string>
+    <string name="ui296_h_45718ed1" formatted="false">Dock desenha como numa TV, até 1080p. Portátil desenha como na tela do próprio Switch, até 720p, o que é mais leve. Sem definir, cada jogo usa o próprio modo.</string>
+    <string name="ui296_h_2121eda4" formatted="false">Desenha uma imagem de teste por alguns segundos, sem jogo, e diz se a GPU e o driver dela passaram.</string>
+    <string name="ui296_h_a4717a90" formatted="false">Desenha quadros entre os do jogo, para um movimento mais suave com um pouco mais de atraso nos comandos. Precisa do Lossless.dll.</string>
+    <string name="ui296_h_c8655c64" formatted="false">Desenha a imagem do jogo num múltiplo do tamanho que o jogo pede. Acima de 1x fica mais nítido e exige mais da GPU; abaixo de 1x fica mais leve. Vale na próxima abertura.</string>
+    <string name="ui296_h_340330e0" formatted="false">Desenha a imagem como um CRT mostra: scanlines e, nos visuais de CRT, uma máscara de grade de abertura e uma vinheta, também curvas. Um jogo pode ter o seu, e o menu rápido muda ao vivo.</string>
+    <string name="ui296_h_f69ce77c" formatted="false">Desenha o mesmo visual de filtro CRT também na tela do companion na tela de baixo, ao vivo. Android 13 ou mais novo; não vale para o companion ao lado do jogo.</string>
+    <string name="ui296_h_3179c6ba" formatted="false">Companions de duas telas são páginas feitas para um jogo que aparecem enquanto você joga, como o mapa, os itens ou as estatísticas: numa segunda tela, ao lado do jogo ou pelo menu do jogo. Instale, atualize ou remova aqui, também de um arquivo .dsmod.zip sem internet.</string>
+    <string name="ui296_h_a0bbec63" formatted="false">O de cada jogo</string>
+    <string name="ui296_h_de1948cd" formatted="false">Todas as opções que o host do app oferece, por área, com busca. Cada uma começa em Auto, que não grava nada.</string>
+    <string name="ui296_h_a6ef5bbf" formatted="false">Encontra sobras e arquivos antigos de que o app não precisa mais e remove os que você marcar. Saves nunca aparecem na lista.</string>
+    <string name="ui296_h_73255ce4" formatted="false">Para os meus jogos</string>
+    <string name="ui296_h_21ff66" formatted="false">Grade</string>
+    <string name="ui296_h_b1660a3d" formatted="false">Home, ou segurar − e +</string>
+    <string name="ui296_h_2601ff63" formatted="false">Como a Home mostra seus jogos: Grade, Fileira, Compacto, Carrossel ou Capas. O botão Visualização na Home também troca; segure para escolher.</string>
+    <string name="ui296_h_5fd4f29e" formatted="false">Como um controle abre os menus no jogo: apertado, o menu do jogo; segurado, o menu rápido. No toque, deslize da borda esquerda para o menu do jogo ou da borda direita para o menu rápido.</string>
+    <string name="ui296_h_d6932f84" formatted="false">Quanto tempo um pop-up fica antes de sumir. Com o TalkBack ligado, o tempo que a acessibilidade do Android pedir.</string>
+    <string name="ui296_h_6f797363" formatted="false">Quantos pop-ups aparecem ao mesmo tempo. Os outros esperam a vez.</string>
+    <string name="ui296_h_1dabd9cc" formatted="false">O quanto o FSR deixa a imagem nítida. Mais alto fica mais definido e pode mostrar bordas duras.</string>
+    <string name="ui296_h_d968d16c" formatted="false">A aparência do app: o fundo e as cores, nas duas telas. Os jogos nunca mudam.</string>
+    <string name="ui296_h_c24ae2d0" formatted="false">Como a imagem do jogo é ampliada para a tela. FSR e SGSR também deixam mais nítida; os filtros simples só ampliam.</string>
+    <string name="ui296_h_dcde303" formatted="false">Mantém as threads mais ocupadas do jogo fora dos núcleos pequenos do processador. Mais rápido e um pouco mais quente.</string>
+    <string name="ui296_h_c5182b63" formatted="false">Mantém a tela ligada enquanto a Home mostra um jogo sendo preparado. Alguns celulares param uma tarefa quando a tela apaga.</string>
+    <string name="ui296_h_ccb8129b" formatted="false">Paisagem</string>
+    <string name="ui296_h_75cc5d73" formatted="false">Deixa o jogo desenhar menor enquanto a cena estiver pesada, para manter a taxa de quadros.</string>
+    <string name="ui296_h_9d48865a" formatted="false">Permite que comandos adb adicionem jogos, iniciem o Preparar e instalem drivers de GPU. Ligue só enquanto usar o adb.</string>
+    <string name="ui296_h_20beedca" formatted="false">Deixa os jogos encontrarem seus amiibo no suporte do próprio app, sem boneco nem keys. Desligado, o jogo não encontra amiibo, como antes. A opção de amiibo do próprio jogo, em Opções do jogo, vem primeiro. Vale na próxima abertura.</string>
+    <string name="ui296_h_e295167" formatted="false">Deixa os jogos vibrarem o controle, ou o celular quando não há controle conectado.</string>
+    <string name="ui296_h_2546f984" formatted="false">Procura uma versão mais nova do app no GitHub.</string>
+    <string name="ui296_h_1659da48" formatted="false">Crie seus próprios Miis. Os jogos que pedem um Mii mostram esses como os do console.</string>
+    <string name="ui296_h_b1736121" formatted="false">Builds novos só começam das 23:00 às 7:00. Um build em andamento às 7:00 continua; o próximo espera a noite. No Android 14 ou mais novo, pede uma vez a permissão de Alarmes e lembretes, para os builds começarem na hora.</string>
+    <string name="ui296_h_8b6ba907" formatted="false">Normal</string>
+    <string name="ui296_h_e202e975" formatted="false">Não definido</string>
+    <string name="ui296_h_1354f" formatted="false">Desligado</string>
+    <string name="ui296_h_be83b326" formatted="false">Desligado, abrir um jogo pausa a música ou o vídeo, como a maioria dos jogos faz. Ligado, eles continuam tocando junto com o jogo, inclusive um vídeo em picture-in-picture, e uma ligação ainda pausa o som do jogo. Vale na próxima abertura de um jogo.</string>
+    <string name="ui296_h_9ff" formatted="false">Ligado</string>
+    <string name="ui296_h_595744a1" formatted="false">Num aparelho com segunda tela: o jogo em que você está, com Jogar e a página dele, enquanto você está no app. Desligado deixa essa tela para o Android.</string>
+    <string name="ui296_h_abedbb49" formatted="false">Num aparelho com uma tela, com um controle conectado, o jogo e o companion dividem a tela: o jogo à esquerda ou em cima, o companion ao lado. Organizar telas, no menu do jogo, move e redimensiona os dois. Sem controle, os controles de toque precisam da tela inteira, então ela fica com o jogo.</string>
+    <string name="ui296_h_425b6c7" formatted="false">As pastas de um jogo: onde estão os arquivos, o pack e os saves dele. Com mais de um jogo, pergunta primeiro qual.</string>
+    <string name="ui296_h_51e9ce6" formatted="false">Parte da Experiência Suave: nenhum aviso quando o driver gráfico deixou de fora partes da imagem.</string>
+    <string name="ui296_h_d4d94552" formatted="false">Parte da Experiência Suave: nenhum aviso enquanto o jogo prepara gráficos em segundo plano. Na primeira vez, partes da imagem podem faltar por um instante.</string>
+    <string name="ui296_h_7db64208" formatted="false">Parte da Experiência Suave: a capa do jogo e uma cereja no lugar das linhas de log, até o jogo aparecer.</string>
+    <string name="ui296_h_c9f4d8a7" formatted="false">Celular 1080p</string>
+    <string name="ui296_h_8ea38701" formatted="false">Jogador</string>
+    <string name="ui296_h_66a30471" formatted="false">Lê as pastas de novo, para jogos que você adicionou ou removeu com o app aberto.</string>
+    <string name="ui296_h_91b1b304" formatted="false">SGSR 1</string>
+    <string name="ui296_h_7ee11d8e" formatted="false">Envia o log mais recente de uma partida ou de um build, para relatar um bug.</string>
+    <string name="ui296_h_2dbff668" formatted="false">Mensagens curtas sobre o jogo, como quando a segunda tela some ou volta. Desligado não mostra nenhuma.</string>
+    <string name="ui296_h_5d90e24b" formatted="false">Mostra a taxa de quadros e outros valores sobre o jogo. Toque na linha para escolher o que aparece.</string>
+    <string name="ui296_h_1494e577" formatted="false">Mostra as mensagens que só testadores precisam, como uma opção desconhecida ou um comando adb ignorado, e os termos técnicos do menu do jogo. Desligado, essas mensagens vão só para o log e o menu do jogo fala em palavras simples. Ligado para um app instalado antes desta versão, desligado para uma instalação nova.</string>
+    <string name="ui296_h_41be1d04" formatted="false">Mostra as linhas feitas para testes nas configurações de um jogo: resolução avançada, Upscaler e Resolução dinâmica.</string>
+    <string name="ui296_h_8a9bf46e" formatted="false">Sons suaves a cada passo, escolha e Jogar, no app e nos menus do jogo. Mudos quando os sons de toque do Android estão desligados ou o celular está no silencioso.</string>
+    <string name="ui296_h_d2a08744" formatted="false">Abre os jogos na outra tela e o companion nesta, para uma tela de cima acoplada. Vale na próxima abertura de um jogo.</string>
+    <string name="ui296_h_4c7d47f" formatted="false">Estatísticas</string>
+    <string name="ui296_h_94815e4f" formatted="false">Sistema</string>
+    <string name="ui296_h_472d8fe7" formatted="false">O driver Vulkan em que os jogos rodam: o do próprio celular ou um que você instalou. Um jogo pode ter o seu.</string>
+    <string name="ui296_h_16b7f231" formatted="false">As animações do app e os fundos animados. Sistema segue a configuração do Android; Reduzido mantém só esmaecimentos e progresso.</string>
+    <string name="ui296_h_f3f7cef9" formatted="false">A resposta ao toque do app. Sistema segue a configuração do Android; Desligado desliga a resposta do próprio app.</string>
+    <string name="ui296_h_53726cfd" formatted="false">O relógio que o jogo vê a partir da próxima abertura.</string>
+    <string name="ui296_h_2d733759" formatted="false">Os usuários do console, cada um com os seus saves, e com qual deles os jogos abrem.</string>
+    <string name="ui296_h_c925bff" formatted="false">A pasta onde o seu frontend, como o ES-DE ou o Cocoon, guarda as capas e imagens que baixou. Cada jogo pega a capa e o banner dali, e Opções do jogo › Imagens ainda pode escolher outras. O app só lê a pasta.</string>
+    <string name="ui296_h_d7f1d35c" formatted="false">A taxa de quadros máxima dos jogos. Um limite menor economiza bateria e deixa o aparelho mais frio.</string>
+    <string name="ui296_h_94030c60" formatted="false">O som suave de abrir dos menus quando chega um pop-up. Só com Sons ligado.</string>
+    <string name="ui296_h_1c7a6df9" formatted="false">O relógio do celular</string>
+    <string name="ui296_h_3e679ed6" formatted="false">As abas Cheats e Mods do menu rápido: os cheats e mods do jogo enquanto ele roda, cada aba quando o jogo tem algum. A página Mods e Cheats do próprio jogo pode escondê-las para ele.</string>
+    <string name="ui296_h_29f3aff3" formatted="false">O tamanho em que desenham os jogos que deixam escolher.</string>
+    <string name="ui296_h_db2bf05e" formatted="false">O tamanho do texto do pop-up e, com ele, do pop-up.</string>
+    <string name="ui296_h_abd3dc55" formatted="false">O botãozinho no alto, ao centro do jogo, que esconde os controles na tela.</string>
+    <string name="ui296_h_239063d8" formatted="false">O tempo que você jogou cada jogo neste app, contado só enquanto um jogo roda. O tempo de cada jogo está na página dele e no cartão da segunda tela.</string>
+    <string name="ui296_h_2fc315a0" formatted="false">No alto, ao centro</string>
+    <string name="ui296_h_f6d5c390" formatted="false">Ligado, baixa a imagem de cada amiibo da AmiiboAPI no GitHub (raw.githubusercontent.com) quando uma página a mostra, com amiibo ligado, e guarda neste aparelho. Desligado, o app não baixa nada para amiibo e mostra o próprio cartão.</string>
+    <string name="ui296_h_ae287f46" formatted="false">Até quatro</string>
+    <string name="ui296_h_cf065f35" formatted="false">O que uma TV ou monitor conectado mostra. Sistema deixa com o Android e o aparelho, como em qualquer app. Jogar na TV abre o jogo em tela cheia lá, e a tela de onde ele saiu fica preta.</string>
+    <string name="ui296_h_c9b470af" formatted="false">O que a segunda tela mostra enquanto você joga um jogo sem companion: a tela do próprio Android, as estatísticas ao vivo do jogo ou a capa dele. A engrenagem da página de estatísticas escolhe o que aparece e as proteções de OLED.</string>
+    <string name="ui296_h_26af5219" formatted="false">O que a versão do app que você tem trouxe. Vem uma vez das versões do app no GitHub e fica guardado, então aparece sem internet depois.</string>
+    <string name="ui296_h_c343a3b0" formatted="false">Quando os controles de toque aparecem sobre o jogo.</string>
+    <string name="ui296_h_f4af6c13" formatted="false">Onde os builds novos são gravados, no celular ou num cartão SD. A primeira pasta é a padrão, e a página de um jogo pode escolher outra.</string>
+    <string name="ui296_h_d363f8b2" formatted="false">Onde os pop-ups aparecem. No alto, descem da borda de cima; embaixo à esquerda e à direita, entram deslizando por esse lado. Vários se empilham para longe da borda, o mais novo mais perto dela.</string>
+    <string name="ui296_h_84d0b845" formatted="false">Se o jogo mantém a tela em paisagem ou gira com o celular.</string>
+    <string name="ui296_h_cd28c8a2" formatted="false">Qual botão do seu controle aperta qual botão do Switch. Um jogo pode ter o seu.</string>
+    <string name="ui296_h_2e5c9fe1" formatted="false">Enquanto você joga neste aparelho, uma TV ou monitor conectado por cabo ou sem fio mostra o companion do jogo. Com Jogar na TV, o jogo vai para a TV e o companion fica neste aparelho.</string>
+    <string name="ui296_h_8b23c757" formatted="false">O firmware do seu console, de uma pasta ou de um .zip. O app tira dele as fontes e as partes de Mii. Use a mesma versão das suas keys.</string>
+    <string name="ui296_h_1a802288" formatted="false">O prod.keys do seu console. O app precisa dele para ler dentro de arquivos NSP e XCI e para montar um jogo. Ele fica dentro do app.</string>
+    <string name="ui296_h_86af1002" formatted="false">, para todos os jogos</string>
+    <string name="ui296_removed" formatted="false">Removido</string>
+    <string name="ui296_remove_failed" formatted="false">"Falha ao remover: "</string>
+    <string name="ui296_yours" formatted="false">Seus</string>
+    <string name="ui296_none_of_yours_yet_import_bin_files" formatted="false">Nenhum seu ainda. Importe arquivos .bin, uma pasta ou um pack ZIP dos seus amiibo, ou escolha um no jogo.</string>
+    <string name="ui296_fit" formatted="false">"Serve "</string>
+    <string name="ui296_pictures_and_names_come_from_amiiboapi" formatted="false">As imagens e os nomes vêm da AmiiboAPI.</string>
+    <string name="ui296_off" formatted="false">"Desligado: "</string>
+    <string name="ui296_no_amiibo_found" formatted="false">Nenhum amiibo encontrado</string>
+    <string name="ui296_in" formatted="false">"Em "</string>
+    <string name="ui296_game_data_on_it" formatted="false">Dados de jogo nele</string>
+    <string name="ui296_also_used_by" formatted="false">Também usado por</string>
+    <string name="ui296_when_a_game_looks_for_an_amiibo" formatted="false">Quando um jogo procura um amiibo</string>
+    <string name="ui296_suggest_shows_a_small_card_over_the" formatted="false">Sugerir mostra um cartãozinho sobre o jogo depois que ele procura por um momento. O jogo continua procurando até você colocar um ou ele parar.</string>
+    <string name="ui296_none_yet_pick_one_below_it_becomes" formatted="false">Nenhum ainda. Escolha um abaixo: ele passa a ser seu, com os dados de cada jogo.</string>
+    <string name="ui296_none_of_yours_fits_this_game_pick" formatted="false">Nenhum dos seus serve para este jogo. Escolha um abaixo ou busque.</string>
+    <string name="ui296_fit_this_game" formatted="false">Servem para este jogo</string>
+    <string name="ui296_all_amiibo" formatted="false">Todos os amiibo</string>
+    <string name="ui296_search_for_the_one_you_want" formatted="false">Busque o que você quer.</string>
+    <string name="ui296_getting" formatted="false">"Baixando "</string>
+    <string name="ui296_play_without_them" formatted="false">Jogar sem eles</string>
+    <string name="ui296_tested" formatted="false">Testado</string>
+    <string name="ui296_not_tested_yet" formatted="false">Ainda não testado</string>
+    <string name="ui296_import_1_mii" formatted="false">Importar 1 Mii?</string>
+    <string name="ui296_drag_up_and_down_to_move_it" formatted="false">Arraste para cima e para baixo para mover, para os lados para espaçar</string>
+    <string name="ui296_drag_up_and_down_to_move_it_2" formatted="false">Arraste para cima e para baixo para mover</string>
+    <string name="ui296_added" formatted="false">"Adicionado "</string>
+    <string name="ui296_kept_for_another_version" formatted="false">Guardado para outra versão.</string>
+    <string name="ui296_cheats_are_made_for_one_build_of" formatted="false">Cheats são feitos para um build do jogo, e o build deste jogo ainda não é conhecido. Prepare o jogo e depois adicione os cheats.</string>
+    <string name="ui296_a_cheat_switches_at_once_in_a" formatted="false">Um cheat liga na hora num jogo aberto e fica para a próxima abertura. Os valores alterados são gravados quando o jogo salva.</string>
+    <string name="ui296_its_own_version_only" formatted="false">Só a versão dele</string>
+    <string name="ui296_not_possible_here" formatted="false">Não é possível aqui</string>
+    <string name="ui296_moved" formatted="false">Movido</string>
+    <string name="ui296_use_here_too" formatted="false">Usar aqui também</string>
+    <string name="ui296_only_for" formatted="false">"Só para "</string>
+    <string name="ui296_works_at_once" formatted="false">Vale na hora</string>
+    <string name="ui296_no_cheats_for_this_game_add_them" formatted="false">Nenhum cheat para este jogo: adicione na página do jogo, em Mods e Cheats.</string>
+    <string name="ui296_a_switch_acts_at_once_and_is" formatted="false">Uma opção age na hora e fica para a próxima abertura. Os valores alterados são gravados quando o jogo salva.</string>
+    <string name="ui296_needs_a_build" formatted="false">Precisa de um build</string>
+    <string name="ui296_style" formatted="false">Estilo</string>
+    <string name="ui296_pill" formatted="false">Pílula</string>
+    <string name="ui296_table" formatted="false">Tabela</string>
+    <string name="ui296_preset" formatted="false">Predefinição</string>
+    <string name="ui296_full" formatted="false">Completo</string>
+    <string name="ui296_position" formatted="false">Posição</string>
+    <string name="ui296_left" formatted="false">Esquerda</string>
+    <string name="ui296_right" formatted="false">Direita</string>
+    <string name="ui296_with_bottom_stats" formatted="false">Com estatísticas embaixo</string>
+    <string name="ui296_installed_version" formatted="false">"Versão instalada "</string>
+    <string name="ui296_not_installed" formatted="false">"Não instalado: "</string>
+    <string name="ui296_not_changed" formatted="false">Sem mudança</string>
+    <string name="ui296_a_hook_module_it_changes_the_game" formatted="false">Um módulo de hook: muda o código do jogo enquanto ele roda</string>
+    <string name="ui296_build_with_mods_failed" formatted="false">"O build com mods falhou: "</string>
+    <string name="ui296_the_build_log_could_not_be_made" formatted="false">"Não foi possível gerar o log do build: "</string>
+    <string name="ui296_no_build_log_of" formatted="false">"Nenhum log de build de "</string>
+    <string name="ui296_nothing_starts_until_resume" formatted="false">"Nada começa até Retomar. "</string>
+    <string name="ui296_waiting_the_phone_is_hot" formatted="false">Esperando: o celular está quente</string>
+    <string name="ui296_waiting_the_battery_is_low" formatted="false">Esperando: a bateria está baixa</string>
+    <string name="ui296_waiting" formatted="false">Esperando</string>
+    <string name="ui296_home" formatted="false">Home</string>
+    <string name="ui296_waits" formatted="false">Espera</string>
+    <string name="ui296_it_builds_first" formatted="false">É montado primeiro.</string>
+    <string name="ui296_it_builds_after" formatted="false">"É montado depois de "</string>
+    <string name="ui296_stopped" formatted="false">Parado</string>
+    <string name="ui296_this_builds" formatted="false">"Este é montado "</string>
+    <string name="ui296_versions" formatted="false">Versões</string>
+    <string name="ui296_follow_the_recommendation_for_this_game_or" formatted="false">Seguir a recomendação para este jogo ou o padrão do app.</string>
+    <string name="ui296_the_phone_s_own_driver_for_its" formatted="false">"O driver do próprio celular para a sua "</string>
+    <string name="ui296_the_phone_s_own_driver" formatted="false">O driver do próprio celular.</string>
+    <string name="ui296_hide_notes" formatted="false">Esconder notas</string>
+    <string name="ui296_notes" formatted="false">Notas</string>
+    <string name="ui296_install_again" formatted="false">Instalar de novo</string>
+    <string name="ui296_installing" formatted="false">Instalando</string>
+    <string name="ui296_pictures" formatted="false">Imagens</string>
+    <string name="ui296_from_the_game" formatted="false">Do jogo</string>
+    <string name="ui296_step" formatted="false">"Passo "</string>
+    <string name="ui296_it_builds_when_the_games_before_it" formatted="false">É montado quando os jogos antes dele terminarem.</string>
+    <string name="ui296_remove_from_the_queue" formatted="false">Tirar da fila?</string>
+    <string name="ui296_the_companion_did_not_install" formatted="false">O companion não foi instalado</string>
+    <string name="ui296_the_last_build_was_stopped" formatted="false">O último build foi parado</string>
+    <string name="ui296_the_last_build_stopped" formatted="false">O último build parou</string>
+    <string name="ui296_choose" formatted="false">Escolher</string>
+    <string name="ui296_keys_and_firmware_are_added_once_for" formatted="false">Keys e firmware são adicionados uma vez para todos os jogos. Uma fonte faltando pode travar alguns jogos na abertura.</string>
+    <string name="ui296_build_with_update" formatted="false">"Montar com a atualização "</string>
+    <string name="ui296_build_with_it" formatted="false">Montar com ela</string>
+    <string name="ui296_add_to_queue" formatted="false">Pôr na fila</string>
+    <string name="ui296_no_dlc_was_found_for_this_game" formatted="false">Nenhuma DLC foi encontrada para este jogo.</string>
+    <string name="ui296_no_dlc_goes_in_as_you_chose" formatted="false">Nenhuma DLC entra, como você escolheu.</string>
+    <string name="ui296_found" formatted="false">"Encontrado: "</string>
+    <string name="ui296_goes_in" formatted="false">"Entra: "</string>
+    <string name="ui296_where_the_build_goes_its_nup_and" formatted="false">"Onde o build fica: o .nup e o pack. O padrão é a primeira pasta de builds de Configurações › Biblioteca "</string>
+    <string name="ui296_no_dual_screen_companion_is_available_for" formatted="false">Ainda não há companion de duas telas para este jogo.</string>
+    <string name="ui296_how_long_builds_of_this_size_took" formatted="false">"Quanto tempo builds deste tamanho levaram neste aparelho, passo a passo. O passo de shaders é o mais demorado: os "</string>
+    <string name="ui296_low_disk_space" formatted="false">Pouco espaço livre</string>
+    <string name="ui296_what_the_build_needs_the_nup_it" formatted="false">"O que o build precisa: o .nup que ele importa e o pack que ele gera, um total aproximado de "</string>
+    <string name="ui296_delete_the_old_game_file_first" formatted="false">Apagar antes o arquivo antigo do jogo?</string>
+    <string name="ui296_show_the_older_version" formatted="false">Mostrar a versão mais antiga</string>
+    <string name="ui296_show" formatted="false">"Mostrar "</string>
+    <string name="ui296_newer_ones_are_downloaded_on_wi_fi" formatted="false">Os mais novos são baixados no Wi-Fi</string>
+    <string name="ui296_off_nothing_is_downloaded" formatted="false">Desligado, nada é baixado</string>
+    <string name="ui296_download_mod_kits" formatted="false">Baixar kits de mod</string>
+    <string name="ui296_from_peanuts_native_s_releases_on_github" formatted="false">Das versões do Peanuts Native no GitHub. Desligado, nada é baixado</string>
+    <string name="ui296_the_list_of_mod_kits_could_not" formatted="false">Não foi possível baixar a lista de kits de mod. Os kits deste aparelho continuam como estão.</string>
+    <string name="ui296_download_build_kits" formatted="false">Baixar kits de build</string>
+    <string name="ui296_from_peanuts_native_s_releases_on_github_2" formatted="false">Das versões do Peanuts Native no GitHub. Desligado, nada é baixado, e um jogo só é montado com um kit que já esteja aqui ou com um arquivo de kit</string>
+    <string name="ui296_nothing_is_downloaded_until_you_turn_on" formatted="false">Nada é baixado até você ligar Baixar kits de build.</string>
+    <string name="ui296_downloading_build_kits" formatted="false">Baixando kits de build</string>
+    <string name="ui296_stopping" formatted="false">Parando.</string>
+    <string name="ui296_checking_which_build_kits_are_missing" formatted="false">Verificando quais kits de build faltam.</string>
+    <string name="ui296_none_of_your_games_has_a_build" formatted="false">Nenhum dos seus jogos tem um kit de build para baixar ainda.</string>
+    <string name="ui296_add_your_keys_first_in_settings_console" formatted="false">Adicione primeiro as suas keys em Configurações › Console e depois monte.</string>
+    <string name="ui296_add_your_firmware_first_in_settings_console" formatted="false">Adicione primeiro o seu firmware em Configurações › Console e depois monte.</string>
+    <string name="ui296_build_1_game" formatted="false">Montar 1 jogo?</string>
+    <string name="ui296_build" formatted="false">"Montar "</string>
+    <string name="ui296_ready" formatted="false">"Prontos "</string>
+    <string name="ui296_build_needed" formatted="false">"Precisa de build "</string>
+    <string name="ui296_no_games_found_in" formatted="false">"Nenhum jogo encontrado em "</string>
+    <string name="ui296_the_build_stopped" formatted="false">O build parou.</string>
+    <string name="ui296_working" formatted="false">Trabalhando</string>
+    <string name="ui296_add_another" formatted="false">Adicionar outra</string>
+    <string name="ui296_that_folder_is_not_on_the_phone" formatted="false">Essa pasta não está no armazenamento do celular (um provedor de nuvem, por exemplo). Escolha uma no celular ou no cartão SD.</string>
+    <string name="ui296_used_by_games_and_companions_missing_characters" formatted="false">Usadas por jogos e companions. Caracteres que faltam nas fontes do Android podem impedir um jogo de abrir.</string>
+    <string name="ui296_off_tap_to_follow_the_system_s" formatted="false">Desligado. Toque para voltar a seguir a resposta ao toque do sistema.</string>
+    <string name="ui296_reduced_fades_and_progress_only_tap_to" formatted="false">Reduzido: só esmaecimentos e progresso. Toque para voltar a seguir a animação do sistema.</string>
+    <string name="ui296_on_soft_sounds_for_each_step_choice" formatted="false">Ligado: sons suaves a cada passo, escolha e Jogar. Mudos quando os sons de toque do Android estão desligados ou o celular está no silencioso.</string>
+    <string name="ui296_on_messages_for_testers_and_the_in" formatted="false">Ligado: aparecem as mensagens para testadores e os termos técnicos do menu do jogo. Toque para desligar.</string>
+    <string name="ui296_on_a_second_screen_shows_the_game" formatted="false">Ligado: a segunda tela mostra o jogo em que você está, com Jogar e a página dele. Toque para deixar essa tela para o Android.</string>
+    <string name="ui296_play_on_the_tv_is_on_the" formatted="false">Jogar na TV está ligado: o jogo vai para a TV e o companion fica neste aparelho.</string>
+    <string name="ui296_needs_bottom_screen_on" formatted="false">Precisa da Tela de baixo ligada.</string>
+    <string name="ui296_pick_your_prod_keys" formatted="false">Escolha o seu prod.keys</string>
+    <string name="ui296_pick_the_file_from_the_phone_s" formatted="false">Escolha o arquivo no armazenamento do celular (não em Recentes nem num provedor de nuvem), para o app abrir pelo caminho.</string>
+    <string name="ui296_could_not_place_the_keys_in" formatted="false">"Não foi possível colocar as keys em "</string>
+    <string name="ui296_that_file_is_not_a_prod_keys" formatted="false">Esse arquivo não é um prod.keys que o app consiga ler. Suas keys não mudaram. Escolha o prod.keys do seu próprio console, da mesma versão do seu firmware.</string>
+    <string name="ui296_deleted" formatted="false">"Apagado "</string>
+    <string name="ui296_could_not_delete" formatted="false">"Não foi possível apagar "</string>
+    <string name="ui296_original" formatted="false">"Original "</string>
+    <string name="ui296_allow_downloads" formatted="false">Permitir downloads</string>
+    <string name="ui296_made_for_another_version_of_the_game" formatted="false">"Feito para outra versão do jogo. Versão "</string>
+    <string name="ui296_for_the_system_s_graphics_driver" formatted="false">Para o driver gráfico do sistema</string>
+    <string name="ui296_for_the_graphics_driver" formatted="false">"Para o driver gráfico "</string>
+    <string name="ui296_set_up" formatted="false">Configurar</string>
+    <string name="ui296_file_access_allowed" formatted="false">Acesso a arquivos permitido</string>
+    <string name="ui296_allow_access" formatted="false">Permitir acesso</string>
+    <string name="ui296_not_a_prod_keys_nothing_was_changed" formatted="false">Não é um prod.keys. Nada mudou.</string>
+    <string name="ui296_choose_another_file" formatted="false">Escolher outro arquivo</string>
+    <string name="ui296_choose_another" formatted="false">Escolher outro</string>
+    <string name="ui296_choose_prod_keys" formatted="false">Escolher prod.keys</string>
+    <string name="ui296_firmware_added" formatted="false">Firmware adicionado</string>
+    <string name="ui296_add_your_keys_first_the_firmware_is" formatted="false">Adicione primeiro as suas keys: o firmware é lido com elas</string>
+    <string name="ui296_go_to_keys" formatted="false">Ir para as keys</string>
+    <string name="ui296_allow_file_access_the_firmware_is_read" formatted="false">Permita o acesso a arquivos: o firmware é lido depois</string>
+    <string name="ui296_not_read_pick_your_own_console_s" formatted="false">Não foi lido. Escolha o firmware do seu próprio console, da mesma versão das suas keys</string>
+    <string name="ui296_its_nca_files_unpacked" formatted="false">Os arquivos NCA dele, descompactados</string>
+    <string name="ui296_pick_your_firmware_folder" formatted="false">Escolha a pasta do seu firmware</string>
+    <string name="ui296_a_zip_file" formatted="false">Um arquivo .zip</string>
+    <string name="ui296_as_it_comes" formatted="false">Como veio</string>
+    <string name="ui296_pick_your_firmware_zip" formatted="false">Escolha o zip do seu firmware</string>
+    <string name="ui296_allow_file_access_first" formatted="false">Permita o acesso a arquivos primeiro</string>
+    <string name="ui296_add_a_folder" formatted="false">Adicionar uma pasta</string>
+    <string name="ui296_use_download" formatted="false">Usar Download</string>
+    <string name="ui296_use_the_games_folder" formatted="false">Usar a pasta Games</string>
+    <string name="ui296_make_a_games_folder" formatted="false">Criar uma pasta Games</string>
+    <string name="ui296_the_games_folder_could_not_be_made" formatted="false">Não foi possível criar a pasta Games. Adicione uma pasta.</string>
+    <string name="ui296_updates_and_dlc_in_a_folder_of" formatted="false">Atualizações e DLCs numa pasta própria? Adicione também</string>
+    <string name="ui296_add_another_update_and_dlc_folder" formatted="false">Adicionar outra pasta de atualizações e DLC</string>
+    <string name="ui296_switch_2_game" formatted="false">Jogo de Switch 2</string>
+    <string name="ui296_add_a_switch_2_game" formatted="false">Adicionar um jogo de Switch 2</string>
+    <string name="ui296_switch_2_games_later_the_on_home" formatted="false">Jogos de Switch 2 depois: o + da Home adiciona</string>
+    <string name="ui296_file_access_later_needed_to_read_switch" formatted="false">Acesso a arquivos depois: necessário para ler pastas de Switch 1</string>
+    <string name="ui296_keys_later_needed_before_your_first_build" formatted="false">Keys depois: necessárias antes do seu primeiro build</string>
+    <string name="ui296_switch_1_games_later_settings_1_library" formatted="false">Jogos de Switch 1 depois: Configurações › 1 › Biblioteca adiciona uma pasta</string>
+    <string name="ui296_firmware_later_needed_before_your_first_build" formatted="false">Firmware depois: necessário antes do seu primeiro build</string>
+    <string name="ui296_your_built_game_plays" formatted="false">Seu jogo montado roda</string>
+    <string name="ui296_your" formatted="false">"Seu "</string>
+    <string name="ui296_the_game_stopped" formatted="false">O jogo parou</string>
+    <string name="ui296_the_game_stopped_while_starting" formatted="false">O jogo parou ao abrir</string>
+    <string name="ui296_waiting_for_frames" formatted="false">Esperando quadros</string>
+    <string name="ui296_live" formatted="false">Ao vivo</string>
+    <string name="ui296_ghz" formatted="false">GHz</string>
+    <string name="ui296_cpu_cap" formatted="false">"Limite da CPU "</string>
+    <string name="ui296_cpu" formatted="false">CPU</string>
+    <string name="ui296_cool" formatted="false">Frio</string>
+    <string name="ui296_warm" formatted="false">Morno</string>
+    <string name="ui296_throttling" formatted="false">Reduzindo</string>
+    <string name="ui296_gpu_bound" formatted="false">Limitado pela GPU</string>
+    <string name="ui296_u25b2" formatted="false">▲</string>
+    <string name="ui296_u00b0_peak" formatted="false">° pico</string>
+    <string name="ui296_temp_u25b2" formatted="false">Temp ▲</string>
+    <string name="ui296_u00b0" formatted="false">°</string>
+    <string name="ui296_temp" formatted="false">Temp</string>
+    <string name="ui296_charging" formatted="false">Carregando</string>
+    <string name="ui296_bat" formatted="false">Bat</string>
+    <string name="ui296_ram" formatted="false">RAM</string>
+    <string name="ui296_vram_1fgb" formatted="false">VRAM %.1fGB</string>
+    <string name="ui296_choose_another_picture" formatted="false">Escolher outra imagem</string>
+    <string name="ui296_one_picture_its_top_above_and_the" formatted="false">Uma imagem, a parte de cima em cima e o resto embaixo</string>
+    <string name="ui296_the_whole_picture_on_each_screen" formatted="false">A imagem inteira em cada tela</string>
+    <string name="ui296_at_least_as_light_as_the_quiet" formatted="false">No mínimo tão claro quanto o texto discreto precisa. O controle só deixa mais claro.</string>
+    <string name="ui296_peanuts_native" formatted="false">"Cherry Native "</string>
+    <string name="ui296_skip" formatted="false">"Pular "</string>
+    <string name="ui296_go_on" formatted="false">Continuar</string>
+    <string name="ui296_delete_download" formatted="false">Apagar download</string>
+    <string name="ui296_ask_again" formatted="false">Perguntar de novo</string>
+    <string name="ui296_download_now" formatted="false">Baixar agora</string>
+    <string name="ui296_open_storage" formatted="false">Abrir armazenamento</string>
+    <string name="ui296_download_again" formatted="false">Baixar de novo</string>
+    <string name="ui296_open_release_page" formatted="false">Abrir página da versão</string>
+    <string name="ui296_open_android_settings" formatted="false">Abrir configurações do Android</string>
+    <string name="ui296_less_than_a_minute_left" formatted="false">Falta menos de um minuto</string>
+    <string name="ui296_about_a_minute_left" formatted="false">Falta cerca de um minuto</string>
+    <string name="ui296_about" formatted="false">"Cerca de "</string>
+    <string name="ui296_the_changelog_comes_from_github_and_is" formatted="false">O changelog vem do GitHub e fica guardado depois. Conecte e tente de novo.</string>
+    <string name="ui296_the_notes_of_this_version_are_on" formatted="false">As notas desta versão estão na página dela.</string>
+    <string name="ui296_no_miis_yet_shared_by_every_user" formatted="false">Nenhum Mii ainda; são compartilhados por todos os usuários</string>
+    <string name="ui296_every_game_you_start_here_plays_as" formatted="false">Todo jogo que você abrir aqui joga como este usuário. Troque pela imagem no canto de cima à direita da Home.</string>
+    <string name="ui296_has_a_save" formatted="false">Tem save</string>
+    <string name="ui296_a_new_save_for" formatted="false">Um save novo para</string>
+    <string name="ui300_kit_ask">Baixar o build kit deste jogo?</string>
+    <string name="ui300_kit_why">O build precisa do build kit deste jogo, baixado das releases do app.</string>
+    <string name="ui300_yes">Sim</string>
+    <string name="ui300_no">Não</string>
+</resources>

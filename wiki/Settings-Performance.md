@@ -1,6 +1,6 @@
 # Settings: Performance
 
-The settings that change how fast a game runs and how sharp it looks: frame rate cap, resolution, upscaler, dynamic resolution, GPU driver, frame generation and the Advanced rows. Most are on the **Performance** tab of a game's page; the same choices exist globally under **Settings > Game defaults**. For what to try in what order, see [Getting higher FPS](Getting-Higher-FPS).
+The settings that change how fast a game runs and how sharp it looks: frame rate cap, resolution, upscaler, dynamic resolution, keeping the GPU clock up after menus, GPU driver, frame generation and the Advanced rows. Most are on the **Performance** tab of a game's page; the same choices exist globally under **Settings > Defaults for all games** (a closed group; tap it to open). For what to try in what order, see [Getting higher FPS](Getting-Higher-FPS).
 
 <!-- TODO screenshot: a game page, Performance tab, Picture and Speed sections -->
 
@@ -29,21 +29,11 @@ Not every game shows every row. A row appears only when the game's profile has t
 - **What to expect:** the row appears only for a game whose network the app can replace (it is learned the first time the game runs) and not at all for a game with Resolution presets unless Tester settings are on. Changes apply from the next frame in the in-game panel.
 - **Default:** SGSR 1.
 - **FSR sharpness** (shown only with FSR 1): Off, Softer, Soft, Default, Max. Default: Default.
-- **A game on the DLSS stand-in** (Fire Emblem: Fortune's Weave, Star Fox) has its own Upscaler list instead: **GSR 2 (smooth images)**, **FSR 1 (sharp, fast)**, **Bilinear (fastest, softest)**, **FSR 3.1 (sharp, steady)**, with **Motion clarity** and a sharpness row where the mode has them. Fire Emblem: Fortune's Weave recommends FSR 3.1 on any phone.
-
-### CRT filter
-<!-- PEANUTS: the CRT filter (CrtFilter) -->
-- **What it does:** draws the picture as a CRT shows it. The choices:
-  - Off
-  - Scanlines
-  - CRT (scanlines, mask, vignette): scanlines, an aperture-grille mask and a light vignette
-  - Curved CRT (as CRT, with a curved screen)
-  - Dot matrix (a handheld LCD's dots): round dots in a grid, as on a handheld's LCD
-  - LCD3x (an LCD's RGB subpixels): red, green and blue stripes with faint rows, as an LCD looks up close; a little darker than Off
-- **CRT filter on the bottom screen:** on a phone with two screens, the same look on a game's companion screen (Android 13 and later). The in-game panel has it as a box under the CRT filter's choices.
-- **When to toggle:** for older games, and for newer 2D HD games drawn in a retro style, such as the Dragon Quest HD-2D remakes.
-- **What to expect:** it takes the place of the Upscaler's scaling to the screen, and costs one full-screen pass. Settings > Graphics > Picture sets it for every game, the game's page sets it for one game, and the in-game panel's Display tab changes it from the next frame and keeps it for that game.
-- **Default:** Off.
+- **A game on the DLSS stand-in** (Fire Emblem: Fortune's Weave, Star Fox, Fast Fusion) has **Game upscaler (DLSS)** instead, the stand-in for the console's DLSS: **GSR 2 (smooth images)**, **FSR 1 (sharp, fast)**, **Bilinear (fastest, softest)**, **FSR 3.1 (sharp, steady)**, with **Motion clarity** and a sharpness row where the mode has them. Fire Emblem: Fortune's Weave recommends FSR 3.1 on any phone.
+- **Screen scaling** (a game on the DLSS stand-in, right under its Game upscaler): how the finished picture is scaled to the screen.
+  - **Nearest neighbor**, **Bilinear**, **Bicubic** (sharper than Bilinear, one cheap pass), **FSR 1** (with **Screen sharpness**: Off, Softer, Soft, Default, Max), **SGSR 1** (Qualcomm's, one pass), **Device (power saving)** (the phone's display hardware scales the picture: the least GPU work).
+  - **Default:** follows the Upscaler choice in Settings, so **SGSR 1** unless you changed it (FSR 1 stays FSR 1, Bilinear and Native give Bilinear, Nearest neighbor gives Nearest neighbor). SGSR 1 and Device each use a few watts less than FSR 1 on a tablet.
+  - **What to expect:** changes apply from the next frame in the in-game panel (Display tab). Bicubic, SGSR 1 and FSR 1 only act when the picture is enlarged; on a screen smaller than the game's picture they look like Bilinear. With Device, the overlay's text is drawn by the app instead of the game's picture; switching to or from Device rebuilds the picture's buffer (a short pause).
 
 ### Display
 - **What it does:** how the picture sits on the screen: **Fit (keep aspect)** or **Stretch to screen**. The in-game panel adds a size slider and a position; see [The in-game panel](Side-Panel-In-Game).
@@ -79,6 +69,12 @@ Not every game shows every row. A row appears only when the game's profile has t
 - **What to expect:** only Donkey Kong Bananza has this lever. Hidden for a game with Resolution presets unless Tester settings are on (Ocarina of Time's **Quality** is the game's own dynamic resolution).
 - **Default:** 40 % to 100 %.
 
+### Keep GPU clock up
+- **What it does:** changes what the app tells Android about each frame's work, so the phone's system does not lower the GPU's top clock while you sit in a menu or a loading screen. On some phones (seen on an AYN Odin 3, Adreno 830, with Qualcomm's own driver) the system lowered it in a menu and kept it low when play began, and the game stayed at a low frame rate (Ocarina of Time at 20 fps in 1 of 6 starts).
+- **When to toggle:** turn it on if a game sometimes starts play at a low frame rate after a menu and stays there, while other starts of the same save run well.
+- **What to expect:** the GPU runs at a higher clock in menus and quiet scenes (about 570 to about 990 MHz in a menu on the Odin 3), so the phone runs warmer and uses more battery. On phones whose system does not do this it changes little.
+- **Default:** off, for every game.
+
 ### GPU driver
 - **What it does:** picks the Vulkan driver for this game: **System (the phone's own driver)**, or an installed one such as Turnip. First entry is **Default** (the one from Settings) or **Recommended (…)**. Applies at the next start. See [GPU drivers](GPU-Drivers).
 
@@ -91,8 +87,10 @@ Folded on a phone; tap **Show**. These are for testers; the defaults are the tes
 | **GPU timing** | What the game's GPU timestamps measure. **Per segment** lets a game's dynamic resolution and frame pacing see the real GPU time; **Per submission** is the older behaviour. | Game default (from the profile) |
 | **Instanced draws** | Repeated meshes drawn as one. | Off. A tester lost the GPU on Adreno 830 with Turnip in 1 to 2 of 5 starts with it or Classic render passes on (open). |
 | **Classic render passes** | Less CPU for each pass on Qualcomm's driver. | Off (same open report) |
+| **Fast FP16 shader math** | 16-bit half-precision arithmetic in shaders on the Turnip driver (community change #83 by MOHAMM3DX): faster shader math and less heat. Not run by us; the author checked it on a device. | Off |
 | **Background pipelines** | A pipeline the cache does not have is made on background threads: "A short pop-in, not a stutter". Off: "Made when first drawn: may stutter". | On |
 | **RAM saver** | Keeps texture data in a file instead of compressed RAM. Needs gigabytes of free storage and writes to storage at each area load. For phones short of RAM. | Off |
+| **RAM saver: Strong** | Everything RAM saver does, and more: the two finest texture levels of large textures are left out (close-up textures get visibly softer), the texture cache is held to a sixth of the phone's RAM, and background pipelines compile one at a time (more stutter while new effects appear for the first time). Frame generation is not touched, so turn it off yourself to save more. For a game that is still ended by Android on a phone with 12 GB. | Off |
 | **Use fast cores** | Keeps busy threads off the small cores. Also in **Settings**. | Off: "not measured yet", and it may work against the app's own performance hints |
 | **Pause on return** | Returning from the background shows the game paused until a tap. | On |
 | **Extra environment** | One `KEY=VALUE` line per setting, for testers. | None |
@@ -109,6 +107,7 @@ Folded on a phone; tap **Show**. These are for testers; the defaults are the tes
 - **What it does:** a text block over the game: top left the build tag, top right the frame rate and frame time, a **throttle dot** (green, yellow or red), GPU time per frame, CPU clock caps, battery temperature and level, and memory. A master switch and one switch per item (Frame rate and frame time, Throttle dot, GPU time a frame, CPU clock caps, Battery temperature and level, Build tag, Memory).
 - **When to toggle:** leave it on while you tune; turn it off for recordings or if it distracts. The text is drawn by the game's own present step rather than by Android views, to keep its cost low (what it costs is not measured here).
 - **Default:** on, every item on.
+- **Building shaders label (0.3.40):** moved out of the overlay's items. **Settings > Building shaders label** (and the same row in the in-game panel's General tab) has three choices: **Off**, **Number only** (the default: just the count, small and see-through at the very top of the screen) and **Full text** (**Building shaders (N)**; see [Live shader building](Live-Shader-Building)). A build that waits for a cooler phone or more battery is said in every choice, so a blank picture always has a reason. Hiding the label never stops the build.
 
 The dot is red when the system reports thermal status moderate or worse, or severe headroom, or the main CPU cluster is capped below 65 % of its top clock; yellow for light status or a cap below 85 %; green otherwise; grey when nothing could be read. More in [Heat and battery](Heat-and-Battery).
 

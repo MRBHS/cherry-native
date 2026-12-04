@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
+WORDS = REPO / 'android/app/src/main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
 SRC = REPO / 'android/app/src/main/java/dev/nxnative/android/ExitNotice.java'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/ExitNoticeJvmTest.java'
 NXLAUNCH = REPO / 'android/app/src/main/cpp/nxlaunch.c'
@@ -22,7 +23,7 @@ class ExitNotice(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix='exitnotice_'))
-        subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', str(cls.tmp / 'classes'), str(SRC), str(TEST)], check=True, capture_output=True, text=True)
+        subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', str(cls.tmp / 'classes'), str(WORDS), str(SRC), str(TEST)], check=True, capture_output=True, text=True)
         cls.n = 0
 
     @classmethod
@@ -33,14 +34,6 @@ class ExitNotice(unittest.TestCase):
                            capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.rstrip('\n').split(' ', 1)[1]
-
-    def test_worker_reduction_requires_a_matching_memory_exit(self):   # PEANUTS
-        for reason, status, reports, expected in (
-            (LOW_MEMORY, 0, True, True), (SIGNALED, 9, False, True), (SIGNALED, 9, True, False),
-            (NONE, 0, False, False), (CRASH_NATIVE, 11, True, False), (USER_REQUESTED, 0, True, False),
-        ):
-            with self.subTest(reason=reason, status=status, reports=reports):
-                self.assertEqual(self.java('workers', reason, status, str(reports).lower()), str(expected).lower())
 
     def file(self, text):
         if text is None: return '-'
@@ -61,6 +54,25 @@ class ExitNotice(unittest.TestCase):
         self.assertIsNone(self.cause(RUN, PACKAGE_UPDATED))                              # the in-app updater
         self.assertIsNone(self.cause(RUN + 'state=host_exit\nrc=0\n', EXIT_SELF, 0))    # the game returned by itself
         self.assertIsNone(self.cause(RUN, EXIT_SELF, 0, log='received SIGTERM: graceful exit\ngraceful exit done (0.1 s)\n'))
+
+    def test_exit_info_line(self):   # DEF-B M5: Android's exit info written into the run's log (ExitWatch.noteInLog): thor1 ended with no CRASH line
+        s = self.java('exitinfo', SIGNALED, 9, '-')
+        self.assertIn('reason 2 signaled, status 9 (SIGKILL', s); self.assertIn('PSS 2048 MB, RSS 3072 MB', s); self.assertTrue(s.startswith('[exit] '), s)
+        self.assertIn('low_memory', self.java('exitinfo', LOW_MEMORY, 0, 'lmk')); self.assertIn('"lmk"', self.java('exitinfo', LOW_MEMORY, 0, 'lmk'))
+
+    def test_host_reasons(self):   # DEF-B M3: the host's own ends with a reason
+        self.assertIn('cannot show the game', self.cause(RUN + 'state=host_exit\nrc=79\nwhy=swapchain -1000072003\n', EXIT_SELF, 79))
+        self.assertIn('Vulkan 1.3', self.cause(RUN + 'state=host_exit\nrc=78\n', EXIT_SELF, 78))
+
+    def test_running_pid(self):   # GameReturn: the app's icon goes back to the game only while the record says the game started last runs
+        self.assertEqual(self.java('running', self.file(RUN), '040074A01BF12000'), '1234')
+        self.assertEqual(self.java('running', self.file(RUN), '040074a01bf12000'), '1234')        # a title ID in either case
+        self.assertEqual(self.java('running', self.file(RUN), '0100152000022000'), '-1')        # another game runs than the one Home started last
+        self.assertEqual(self.java('running', self.file(RUN), '-'), '-1')                       # no game started from this install's Home yet
+        self.assertEqual(self.java('running', self.file(None), '040074A01BF12000'), '-1')       # no record
+        for end in ('state=stopped\n', 'state=native\nsig=11\n', 'state=java\n', 'state=host_exit\nrc=0\n'):
+            self.assertEqual(self.java('running', self.file(RUN + end), '040074A01BF12000'), '-1', end)   # a run that ended
+        self.assertEqual(self.java('running', self.file(RUN.replace('pid=1234', 'pid=x')), '040074A01BF12000'), '-1')
 
     def test_pending(self):
         self.assertEqual(self.java('pending', self.file(RUN)), 'true')
@@ -90,11 +102,8 @@ class ExitNotice(unittest.TestCase):
         mem = 'Android closed it: the phone ran out of memory. Closing other apps before playing can help.'
         self.assertEqual(self.cause(RUN, LOW_MEMORY), mem)
         self.assertEqual(self.cause(RUN, SIGNALED, 9, 'lmk'), mem)                               # phones that report the low-memory killer as a signal
-        # PEANUTS(upstream-candidate): these exit records must produce a cause before prefix checks.
-        background = self.cause(RUN, LOW_MEMORY, bg=True); unknown = self.cause(RUN, SIGNALED, 9)
-        assert background is not None and unknown is not None
-        self.assertTrue(background.startswith('Android closed it while it was in the background'))
-        self.assertTrue(unknown.startswith('Android closed it without saying why'))
+        self.assertTrue(self.cause(RUN, LOW_MEMORY, bg=True).startswith('Android closed it while it was in the background'))
+        self.assertTrue(self.cause(RUN, SIGNALED, 9).startswith('Android closed it without saying why'))
         self.assertEqual(self.cause(RUN, ANR), 'Android closed it because it stopped responding.')
         self.assertEqual(self.cause(RUN), 'It closed without saying why.')                       # no exit info at all
         self.assertEqual(self.cause(RUN + 'state=native\nsig=6\n', log='[RED] mmap: out of memory\n[dm] CRASH sig=6\n'), mem)
@@ -110,8 +119,6 @@ class ExitNotice(unittest.TestCase):
         self.assertEqual(self.java('message', 'Test Game', 'The game ran into an error and crashed.', 'The game crashed on a bad memory access (SIGBUS).'),
                          'Test Game: The game ran into an error and crashed.\\n\\nLikely cause: The game crashed on a bad memory access (SIGBUS).'
                          '\\n\\nShare log sends the log of that run, which says more.')
-        self.assertEqual(self.java('error', 'Test Game', 'The GPU driver crashed.', 'Pick another GPU driver.', 'crash-driver'),
-                         'Test Game: The GPU driver crashed.\\n\\nPick another GPU driver.\\n\\nCode: crash-driver. Share log sends the log of that run, which says more.')
         trace = 'java.lang.NullPointerException: boom\n\tat a.B.c(B.java:1)\n\tat a.B.d(B.java:2)\n\tat a.B.e(B.java:3)\n'
         self.assertEqual(self.java('block', 'main', self.file(trace), 2),
                          '[RED] crash: uncaught exception on thread main, the game process ends\\n[RED] crash: java.lang.NullPointerException: boom\\n'

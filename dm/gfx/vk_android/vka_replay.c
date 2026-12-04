@@ -197,15 +197,6 @@ extern uint64_t vka_n_rp;
 __attribute__((visibility("default"))) int nxhost_replay(int argc, char **argv) {
     const char *path = NULL, *png = NULL, *maxpx_arg = "0", *dump = NULL, *outdir = NULL; int repeat = 1, warm = 1, index = 1, nopng = 0, list = 0, dump_rt = 0, dump_gpu = 0, flip = -1, sync = 0;
     setvbuf(stdout, NULL, _IOLBF, 0); crash_install();
-#ifdef DM_RUNTIME_PROFILE   // PEANUTS: the generic host's nxreplay needs a profile too - the DM_GAME_ID check below reads it
-    { const char *pp = getenv("DM_PROFILE_PATH");
-      if (!pp || !*pp) { fprintf(stderr, "DM_RUNTIME_PROFILE build with no DM_PROFILE_PATH: nxreplay has no game profile to load\n"); return 2; }
-      const char *err = profile_rt_load(pp);
-      if (err) { fprintf(stderr, "profile: %s (%s)\n", err, pp); return 2; }
-      const char *sw = profile_rt_load_seed(getenv("DM_PROFILE_SEED"));
-      if (sw) fprintf(stderr, "[RED] %s\n", sw);
-    }
-#endif
 #define USAGE "usage: %s <capture> [--warm n] [--repeat n] [--max-pixels n] [--png path | --no-png] [--list] [--dump serial,...] [--dump-rt] [--dump-gpu] [--out dir] [--no-flip] [--sync]\n"
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--repeat") && i + 1 < argc) { repeat = atoi(argv[++i]); if (repeat < 1) repeat = 1; }
@@ -273,7 +264,7 @@ __attribute__((visibility("default"))) int nxhost_replay(int argc, char **argv) 
     head_get(head, hn, "frame", frame, sizeof frame); head_get(head, hn, "build", build, sizeof build); head_get(head, hn, "backend", backend, sizeof backend);
     if (strcmp(backend, "vulkan")) RFAIL("the capture is of the %s replay: this replayer replays Android captures (DM_NVN_CAPTURE on the phone)", backend);
     if (strcmp(title, DM_GAME_ID)) RFAIL("the capture is of %s, this replayer is built for %s", title, DM_GAME_ID);
-    if (ln != strlen(cap_layout()) || memcmp(lay, cap_layout(), ln)) RFAIL("the capture's record layout differs from this build's (nvn_obj.h changed since the capture): capture again");
+    if (!cap_layout_matches(lay, ln)) RFAIL("the capture's record layout differs from this build's (nvn_obj.h changed since the capture): capture again");
     if (!head_get(head, hn, "iface", v, sizeof v) || atoi(v) != VCAP_IFACE) RFAIL("the capture's shader interface hashes are of another kind: capture again");
     printf("capture %s: %s frame %s, build %s, host %s, chain %s (this build: chain %s)\n", path, title, frame, build, commit, chain, DMSH_CHAIN);
     apply_env(head, hn);

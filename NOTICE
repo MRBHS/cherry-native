@@ -1,0 +1,95 @@
+Banana Native Evolved
+
+Built on Banana Native (moceure/BananaNative) and nxnative (seedds/nxnative), MIT.
+
+Parts taken from or written after other projects:
+
+- Peanuts Native (igawa6/peanuts-native, 0.1.8 @ 4ae5c2697baa): the launcher interface since Evolved 273 (dev/peanuts: Home and its library with
+  automatic covers, the game page in areas, Settings in sections, the in-game menu, the GPU driver page, the pill overlay) and the Switch 1 importer.
+  Users, Miis and the second-screen companion are not part of this build.
+- Swap2-Native (erickmendes22/Swap2-Native @ dbdc11ceaf49): the Ocarina of Time optimizations listed on the game page's "Otimizações experimentais".
+- Qualcomm Snapdragon Game Super Resolution 2 passes (dm/gfx/vk_android/gsr2), Copyright Qualcomm Innovation Center, Inc., BSD-3-Clause (gsr2/LICENSE).
+- Qualcomm Snapdragon Game Super Resolution 1 and AMD FidelityFX Super Resolution 1, under their own licences (dm/gfx/vk_android/sgsr, fsr).
+- Longshot (MagicBeanDev/Longshot, GPL-3.0): ideas only, no code (driver_faults, the 3D-as-array read, the memory arbiter).
+- Hokkaido (pavelgajdo/Hokkaido): the RAM saver notes.
+- Anka Native (EddizEge/AnkaNative @ b2c0f4c, MIT): ground plants and stones (dm/host/detail.h, the detail block of dm/host/hle_fs.c) and the compute gmem merge (dm/gfx/vk_android/vka_gmem_merge.c/.h).
+
+
+==== DEF-B (Cherry Native 291): the projects this build carries, their versions and licenses ====
+- nxnative (seedds/nxnative), MIT: the host and the toolchain.
+- Banana Native (moceure/BananaNative) 0.3.54, MIT: the Switch 2 settings and the keep_gpu recommendation.
+- Peanuts Native (igawa6/peanuts-native) 0.1.10, MIT: the launcher interface (Settings sections, search, Users, Screens, DeviceScreens).
+- Eden (GPL-3.0): the inspiration for the first-run assistant's flow. No Eden code is in this app.
+
+---- nxnative ----
+MIT License
+
+Copyright (c) 2026 seedds
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- Banana Native ----
+MIT License
+
+Copyright (c) 2026 seedds
+Copyright (c) 2026 Swap2-Native contributors
+Copyright (c) 2026 EddizEge (file-backed memory pools, from Anka Native)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- Peanuts Native ----
+MIT License
+
+Copyright (c) 2026 seedds
+Copyright (c) 2026 Swap2-Native contributors
+Copyright (c) 2026 EddizEge (file-backed memory pools, from Anka Native)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

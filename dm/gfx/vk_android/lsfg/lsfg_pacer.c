@@ -41,7 +41,17 @@ static void defer_evaluations(lsfg_pacer *p, double amount) {
     p->deficit_since = 0;
 }
 
+// The floor a decoupled game is held to: min_base (DM_LSFG_MIN_FPS); for a game whose own rate without generated frames is under min_base, 3/4 of that rate. The floor keeps
+// generation from pushing a game that runs above it under it; it never meant to stop a game that is under it on its own, which before generated nothing at all: Donkey
+// Kong Bananza at 21-25 fps on the AYN Thor (Turnip, a target rate set, 2026-11-19) showed "24 -> 24" for the whole level, where Fixed 2x went 20 -> 40
+float lsfg_pacer_floor(const lsfg_pacer *p) {
+    float f = p->min_base;
+    if (p->unloaded_base_rate > 0 && p->unloaded_base_rate < f) f = p->unloaded_base_rate * UNLOADED_BASE_RETENTION;   // (a game at or above min_base keeps min_base)
+    return f;
+}
+
 static void update_limit(lsfg_pacer *p, double now, float base_rate, float target_rate, size_t ceiling) {
+    float floor_ = lsfg_pacer_floor(p);
     p->limit = zmin(p->limit, ceiling);
     if (p->probe_until) {
         if (now < p->probe_until) return;
@@ -52,8 +62,8 @@ static void update_limit(lsfg_pacer *p, double now, float base_rate, float targe
         int collapsed_for_marginal_gain = base_rate < p->probe_base_rate * PROBE_BASE_COLLAPSE_RATIO && current_output < previous_output * PROBE_MARGINAL_GAIN;
         // A base slowed by the generation's own GPU work is a loss where the game locks to 60 / 30 (or would run slower). A decoupled game keeps its speed at any
         // rate and uses the whole GPU, so any generation slows it: there the probe is kept while the game stays at min_base or more (DM_LSFG_MIN_FPS) (its controls
-        // answer at the base rate) and shows more frames (the two checks above)
-        int emulation_slowed = p->decoupled ? base_rate < p->min_base
+        // answer at the base rate) and shows more frames (the two checks above); a game under min_base on its own keeps 3/4 of its own rate (lsfg_pacer_floor)
+        int emulation_slowed = p->decoupled ? base_rate < floor_
                                             : p->unloaded_base_rate > 0 && base_rate < p->unloaded_base_rate * UNLOADED_BASE_RETENTION;
         if (throughput_regressed || collapsed_for_marginal_gain || emulation_slowed) {
             p->limit = p->probe_previous_limit;
@@ -67,7 +77,7 @@ static void update_limit(lsfg_pacer *p, double now, float base_rate, float targe
     }
     // Decoupled: a scene that grows heavier after a probe was kept (a menu at 60 fps, then the level) can push the base under the floor with the generations in place;
     // probes only ever add, so a generation is taken back once the base stayed under it for DEFICIT_DURATION, and the next probe waits as after a failed one
-    if (p->decoupled && p->limit > 0 && base_rate < p->min_base) {
+    if (p->decoupled && p->limit > 0 && base_rate < floor_) {
         if (!p->below_since) p->below_since = now;
         else if (now - p->below_since >= DEFICIT_DURATION) {
             p->limit--; p->below_since = 0; p->deficit_since = 0; p->output_credit = 0;
@@ -86,8 +96,7 @@ static void update_limit(lsfg_pacer *p, double now, float base_rate, float targe
     p->probe_until = now + PROBE_DURATION; p->deficit_since = 0; p->output_credit = 0;
 }
 
-// PEANUTS(upstream-candidate): accept sample_interval override when display/FIFO backpressure throttles arrival
-lsfg_plan lsfg_pacer_plan_paced(lsfg_pacer *p, size_t capacity, int multiplier, int target_rate, double now, float sample_interval) {
+lsfg_plan lsfg_pacer_plan(lsfg_pacer *p, size_t capacity, int multiplier, int target_rate, double now) {
     lsfg_plan none = {0, 0};
     if (multiplier < 2) multiplier = 2;
     if (multiplier > 4) multiplier = 4;
@@ -96,23 +105,16 @@ lsfg_plan lsfg_pacer_plan_paced(lsfg_pacer *p, size_t capacity, int multiplier, 
     if (!ceiling) { lsfg_pacer_reset(p); return none; }
     size_t previous_generations = p->issued; p->issued = 0;
     if (!p->last_frame) { p->last_frame = now; return none; }
-    float raw_interval = (float)(now - p->last_frame);   // PEANUTS(upstream-candidate): wall-clock arrival vs paced sample_interval
+    float interval = (float)(now - p->last_frame);
     p->last_frame = now;
-    if (raw_interval <= 0) { stabilize(p, now); return none; }
+    if (interval <= 0) { stabilize(p, now); return none; }
     float target = (float)target_rate;
-    float min_interval = 0.0f;
     if (p->smoothed_interval > 0) {
         float burst = BURST_CADENCE_RATIO / p->smoothed_interval;
         if (target > 0 && target * BURST_TARGET_RATIO > burst) burst = target * BURST_TARGET_RATIO;
-        // PEANUTS(upstream-candidate): reject short drained-queue bursts (< 5 frames) while allowing sustained rate recoveries, clamped to the burst bound
-        if (1.0f / raw_interval > burst) {
-            if (++p->burst_streak < 5) { defer_evaluations(p, raw_interval); p->output_credit = 0; return none; }
-            min_interval = 1.0f / burst;
-        }
+        if (1.0f / interval > burst) { defer_evaluations(p, interval); p->output_credit = 0; return none; }
     }
-    p->burst_streak = 0;
-    if (raw_interval > 1.0f / MINIMUM_BASE_RATE) { stabilize(p, now); return none; }
-    float interval = sample_interval > 0 ? sample_interval : (min_interval > raw_interval ? min_interval : raw_interval);
+    if (interval > 1.0f / MINIMUM_BASE_RATE) { stabilize(p, now); return none; }
     p->smoothed_interval = p->smoothed_interval > 0 ? p->smoothed_interval + (interval - p->smoothed_interval) * INTERVAL_SMOOTHING : interval;
     if (!previous_generations) {
         float measured = 1.0f / p->smoothed_interval;
@@ -139,9 +141,4 @@ lsfg_plan lsfg_pacer_plan_paced(lsfg_pacer *p, size_t capacity, int multiplier, 
     else if (generations == allowed && p->output_credit >= 1.0f) p->output_credit = fmodf(p->output_credit, 1.0f);
     p->issued = generations;
     return (lsfg_plan){generations, 1};
-}
-
-// PEANUTS(upstream-candidate): preserve existing signature for callers without backpressure sensing
-lsfg_plan lsfg_pacer_plan(lsfg_pacer *p, size_t capacity, int multiplier, int target_rate, double now) {
-    return lsfg_pacer_plan_paced(p, capacity, multiplier, target_rate, now, 0.0f);
 }

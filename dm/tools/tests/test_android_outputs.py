@@ -43,8 +43,8 @@ class OutputsThatWent(unittest.TestCase):
     outputs before the pack step uses them, and runs again when they went (OutputsJvmTest checks Outputs.redo and the checks themselves)"""
     def test_wired(self):
         s = PACK_SERVICE.read_text(encoding='utf-8')
-        work = s[s.index('private void work()'):s.index('private void finished(')]   # finished(Thread w) since #150 (PEANUTS, 0.1.8)
-        self.assertLess(work.index('dropMissing(j, "before it goes on")'), work.index('while ((i = nextStep(j)) >= 0)'), 'checked before the steps run')   # PEANUTS: nextStep (the rewrite beside, #120)
+        work = s[s.index('private void work()'):s.index('private void finished()')]
+        self.assertLess(work.index('dropMissing(j, "before it goes on")'), work.index('while ((i = j.next()) >= 0)'), 'checked before the steps run')
         self.assertIn('j.codeModules(Outputs.codeModules(j.pack()))', work, 'the rewrite records the modules it wrote')
         pack = s[s.index('case "pack": {'):s.index('default:\n                return "unknown step "')]
         self.assertLess(pack.index('dropMissing(j, "before the pack step")'), pack.index('"--keep-code"'), 'the pack step goes back instead of stopping')
@@ -58,20 +58,6 @@ class OutputsThatWent(unittest.TestCase):
 
 
 
-class GuestVulkanHasNoShaderSteps(unittest.TestCase):
-    """#1388: a guest Vulkan game (Hades) has no NVN shaders and its profile no shader_groups, so shader_split.py stopped on it in every phone build. The phone
-    skips the split and the shaders as scripts/pack_android.py does (verified_guest_bank), and a done job does not ask for a library it never makes"""
-    def test_wired(self):
-        s = PACK_SERVICE.read_text(encoding='utf-8')
-        step = s[s.index('private String step(Job j, int i)'):s.index('case "split":')]
-        self.assertIn('(s.equals("split") || s.equals("shaders")) && Pack.guestVulkan(j.titleId())', step, 'both steps skipped before the split runs')
-        self.assertIn('return null;', step[step.index('Pack.guestVulkan'):])
-        job = (SRC.parent / 'Job.java').read_text(encoding='utf-8')
-        self.assertIn('present[SHADERS] = Pack.guestVulkan(titleId()) || Outputs.libraryComplete(', job, 'no library to look for, or the pack step loops')
-        pack = (REPO / 'scripts/pack_android.py').read_text(encoding='utf-8')
-        self.assertIn('shaders = None if guest_vk or a.no_shaders else pack_shaders(', pack, 'the pack step takes no library for it either')
-
-
 class ShaderResultsInAppStorage(unittest.TestCase):
     """The shaders step's results (DMSH_VK_RESULTS) are a file a shader. Beside the job on shared storage each was written, synced and renamed through FUSE,
     the folder grew to the profile's whole count, and Mario Tennis Fever's 35,045 took over two hours on an Odin 3, its cores mostly idle. They go where
@@ -83,7 +69,8 @@ class ShaderResultsInAppStorage(unittest.TestCase):
         self.assertIn('xlate = j.results(this)', s)
         self.assertIn('PackEngine.setenv("DMSH_VK_RESULTS", xlate.getPath())', s)
         job = (SRC.parent / 'Job.java').read_text(encoding='utf-8')
-        self.assertIn('Outputs.results(dir(), c.getNoBackupFilesDir(), titleId())', job)
+        self.assertIn('Outputs.results(dir(), resultRoot(c), titleId())', job)
+        self.assertIn('generation.isEmpty() ? c.getNoBackupFilesDir() : new File(c.getNoBackupFilesDir(), "repair-" + generation)', job)
         ondevice = (SRC.parent / 'Ondevice.java').read_text(encoding='utf-8')
         self.assertIn('j.deleteResults(a)', ondevice, "Delete working files deletes them too")
 

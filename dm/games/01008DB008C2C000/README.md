@@ -6,7 +6,7 @@ Update 1.3.2 (`v458752`) over the base game, SDK 7.3.2. Pokémon Sword's twin ([
 
 The same keys as Sword's profile, for the same reasons ([Sword, What it needs](../0100ABF008968000/README.md#what-it-needs)): the 4 GB layout with a 3.13 GB heap (`main.npdm` declares no system resource either), `mem_used 0x4c00000`, `pad_layout full`. The node area cut and the alignment of large regions come with the `sdk` build (`fcf93a41…`, `dm/tools/sdk_patches.py`). No host code is keyed to either game's `main`.
 
-`patches.py`: four cuts in the dress-up function for the title screen's null read when an outfit part has not loaded yet (nx2android's, measured there on Pokémon Sword on another Android device; not seen on the AYN Thor).
+`patches.py`: four cuts in the dress-up function for the title screen's null read when an outfit part has not loaded yet (a workaround in the game's own code: the slots fill as the parts load, and its call sites read an empty slot's handle without a check). nx2android's cuts, measured there on Pokémon Sword on another Android device (2 of 12 cold boots); not seen on the AYN Thor, and Sword's profile has no such cut.
 
 ## Files and shaders
 
@@ -18,20 +18,9 @@ The same keys as Sword's profile, for the same reasons ([Sword, What it needs](.
 
 - On the Mac: 30 fps as on the Switch (frame time p50 33.3 ms, p95 34–35 ms in the house and outside in Postwick), no red line in 10 minutes from a fresh save.
 
-<!-- PEANUTS begin: picture shapes -->
-## Picture shapes (Android)
-
-**Untested.** Game settings › Display offers **Fill the screen** on 1.3.2 through 4 `aspect_plan` rows that nobody has seen on a device (`aspect_plan_untested 1`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
-
-<!-- PEANUTS end -->
-
 ## Mac routes
 
 - The work folder's `run/boot.sh`, `run/ctl.sh` and `run/step.sh` are Sword's, run headless as there; `run/mash.sh <prefix> <rounds>` presses A ten times a round and takes a screenshot after each.
 - From a fresh save (`DM_KBD` answers the name; without it the keyboard counts as cancelled and the game goes back to the photo), A at the language (about frame 600), the photo and the name reach the opening; A presses lead through it to the living room in Postwick, and the stairs to the bedroom with the Bag.
 - `run/save_ref` is a save in the bedroom with the Bag taken, the same place as Sword's: Sword's route out of the front door (`LDown~0.8 LLeft~2.5 LRight~0.5 LDown~2.5 LLeft~0.3 LDown~2`, `run/route_out.sh`) works unchanged.
 - The route checked on the Mac: the first boot's language, photo and name choices, the opening (the Champion's broadcast, the stadium), Postwick (the house, Hop's visit, the bedroom and the Bag), a save, and out of the front door to Hop.
-
-## Android (Peanuts Native)
-
-PEANUTS: packed on Linux with both add-on contents (41,516 shaders, all valid) and played on an AYN Thor (Adreno 740, Turnip) from a shared save at the Isle of Armor station: 60 fps by the frame time row, the companion's town map and live party on the second screen. With a Chinese save most characters drew as "?" until the firmware's Chinese shared fonts were served (`dm/host/hle_sdk16.c`, the importer's `cjk_*.ttf`).

@@ -1,7 +1,7 @@
 """NSP script with a dump folder (scripts/pack_dump.py), its only input: the folder's layout is read and packed into what the script's later steps read.
 The run stops at the prerequisite check; no game files or Xcode needed."""
 import importlib.util
-# PEANUTS(upstream-candidate): omit the unused io import.
+import io
 from pathlib import Path
 import shutil
 import struct
@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/tools')); sys.path.insert(0, str(REPO / 'dm/games'))
+sys.path.insert(0, str(REPO / 'dm/tools')); sys.path.insert(0, str(REPO / 'dm/games')); sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
 import cnmt, romfs_image
 spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'scripts/build_ipa_from_nsp.py')
 if spec is None or spec.loader is None: raise ImportError('scripts/build_ipa_from_nsp.py')
@@ -122,6 +122,28 @@ class Scan(Base):
         self.assertEqual(pack_dump.program_dir(y, 1), (VER, y / f'switch2/updates/{VER}'))
         self.assertIsNone(pack_dump.program_dir(y, 2))
 
+    def test_program_1_splits_the_addons(self):   # BananaNative #356: a program n > 0 keeps its shaders in the application's add-ons, also when base/ is the program itself
+        self.assertEqual(pack_dump.split_addons(*pack_dump.scan(self.dump)[::2]), [])   # program 0: the game alone
+        d = self.dump.parent / 'edition-as-base'   # program 1's exefs in base/, program 0's RomFS beside it, the application's add-on under dlc/
+        version(d / 'base', tid=TID + 1)
+        (d / 'dlc/040074a01bf13001/0/romfs').mkdir(parents=True)
+        app, _, dlc = pack_dump.scan(d)
+        self.assertEqual((app, dlc), (TID + 1, {TID + 0x1001: d / 'dlc/040074a01bf13001/0/romfs'}))
+        self.assertEqual(pack_dump.dlc_index(TID + 0x1001, app), 1)
+        self.assertEqual(pack_dump.split_addons(app, dlc), [d / 'dlc/040074a01bf13001/0/romfs'])
+        with mock.patch.dict('os.environ', DM_GAME=f'{TID:016X}'): import shader_split   # it loads a profile on import
+        with mock.patch('builtins.print'):
+            self.assertEqual(shader_split.dump_addons(str(d)), [str(d / 'dlc/040074a01bf13001/0/romfs')])   # the phone's split (DM_SPLIT_DUMP)
+            self.assertEqual(shader_split.dump_addons(str(self.dump)), [])
+        self.assertEqual(shader_split.dump_addons(''), [])
+
+    def test_split_finds_pack_dump_on_its_own(self):   # BananaNative #400/#403: the phone's split has only its own folder's relatives on sys.path; 'No module named pack_dump'
+        with mock.patch.dict('os.environ', DM_GAME=f'{TID:016X}'): import shader_split
+        keep = [p for p in sys.path if Path(p or '.').resolve() != REPO / 'scripts']
+        mods = {k: v for k, v in sys.modules.items() if k != 'pack_dump'}
+        with mock.patch.object(sys, 'path', keep), mock.patch.dict(sys.modules, mods, clear=True), mock.patch('builtins.print'):
+            self.assertEqual(shader_split.dump_addons(str(self.dump)), [])
+
     def test_yoink_data_patch(self):   # Yoink files an add-on's data patch as its own dlc/<data patch ID>/<version>/ (ID + 0x800): its RomFS, the patched tree, is the add-on's
         (self.dump / 'dlc/040074a01bf13801/131072/romfs').mkdir(parents=True)
         (self.dump / 'addons/040074a01bf13002/0/romfs').mkdir(parents=True)   # add-ons under addons/ too
@@ -209,7 +231,6 @@ class Layout(Base):
         (self.dump / 'dlc/040074a01bf13801/131072/romfs').mkdir(parents=True); (self.dump / 'dlc/040074a01bf13801/131072/romfs/patched').write_text('p')
         (self.dump / 'addons/040074a01bf13002/0/romfs').mkdir(parents=True); (self.dump / 'addons/040074a01bf13002/0/romfs/f').write_text('a')
         before = dump_layout.read(self.dump)
-        assert before is not None and before[3] is not None   # PEANUTS(upstream-candidate): the synthetic dump has an update.
         self.assertEqual(before[3][0], VER)   # program 1 found in switch2/
         self.assertEqual(self.run_layout('--apply'), 0)
         for p in (f'updates/{VER}/program/1/exefs/main', 'dlc/040074a01bf13001/0/updates/131072/program/0/romfs/patched',
@@ -285,14 +306,8 @@ class Main(Base):
         return Path(seen['DM_ROOT']), said
 
     def test_asks_for_nothing_and_builds_beside_the_dump(self):
-        # PEANUTS begin: a dump of a game with a profile in dm/games, whose registered version is an update: Breath of the Wild 1.9.0 (TID's profile, Donkey Kong
-        # Bananza, is a Switch 2 profile Peanuts Native does not carry)
-        botw, ver = 0x01007EF00011E000, 1114112
-        self.dump = self.dump.parent / 'botw'
-        version(self.dump / 'base', tid=botw, marker='old'); version(self.dump / f'updates/{ver}', tid=botw, main=b'new code', marker='new')
         work, said = self.run_main()
-        self.assertEqual(work, self.dump / f'{botw:016X}_build')
-        # PEANUTS end
+        self.assertEqual(work, self.dump / f'{TID:016X}_build')
         self.assertTrue(any(s.startswith('a dump folder: ') for s in said), said)
 
     def test_title_id_must_match(self):

@@ -63,17 +63,17 @@ final class SmallerApp {
     private static void ask(Activity a, int built, long bytes) {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(box, PUi.body(a, (built == 1 ? "Your built game plays" : "Your " + built + " built games play") + " as before, also without internet."), 0);
-        PUi.add(box, PUi.body(a, "The app is smaller now: it no longer carries the shader lists of all games. A new build needs the game's build kit, a small file from Peanuts Native's "
+        PUi.add(box, PUi.body(a, (built == 1 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_your_built_game_plays) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_your) + built + " built games play") + " as before, also without internet."), 0);
+        PUi.add(box, PUi.body(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_app_is_smaller_now_it_no)
                 + "releases on GitHub."), 10);
-        PUi.add(box, PUi.small(a, "Downloads run on Wi-Fi only. You can change it in Settings › App › Build kits."), 10);
+        PUi.add(box, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_downloads_run_on_wi_fi_only_you)), 10);
         AlertDialog.Builder b = PUi.sheet(a, "Your games stay as they are", box)
-                .setPositiveButton("Download for my games, " + BuildLogBundle.size(bytes), (d, w) -> {
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_download_for_my_games) + BuildLogBundle.size(bytes), (d, w) -> {
                     prefs(a).edit().putBoolean("answered", true).apply();
                     PeanutsPrefs.kitsAhead(a, "mine");
                     if (Kits.allow(a, true)) { KitsAhead.schedule(a); KitsAhead.now(a); KitsUi.download(a, null); }   // the download in its dialog, not unseen (KitsUi.progress)
                 })
-                .setNegativeButton("Ask me when I build", (d, w) -> prefs(a).edit().putBoolean("answered", true).apply());
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ask_me_when_i_build), (d, w) -> prefs(a).edit().putBoolean("answered", true).apply());
         b.show();
     }
 }

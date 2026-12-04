@@ -53,7 +53,7 @@ final class LibraryFolders {
         rowsOf = a;
         folderRows.clear();
         for (View r : folderRows(a)) { card.addView(r); folderRows.add(r); }
-        addRow = new PUi.Setting(a, "", "Add folder", Haptics.on(Haptics.Word.TICK, v -> addSheet(a))).value(addLine(a)).view;
+        addRow = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_add_folder_2), Haptics.on(Haptics.Word.TICK, v -> addSheet(a))).value(addLine(a)).view;
         card.addView(addRow);
         for (FolderKind k : FolderKinds.ALL) k.hooks.rows(a, () -> refresh(a));
     }
@@ -141,7 +141,7 @@ final class LibraryFolders {
         for (FolderKind k : FolderKinds.ALL) if (!k.full(a)) open.add(k);
         View focus = null;
         if (added.isEmpty()) {
-            PUi.add(box, PUi.body(a, "What is in the folder?"), 0);
+            PUi.add(box, PUi.body(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_what_is_in_the_folder)), 0);
             LinearLayout card = PUi.add(box, PUi.listCard(a), 10);
             for (FolderKind k : open) {
                 PUi.Setting s = new PUi.Setting(a, "", k.label, Haptics.on(Haptics.Word.TICK, v -> { d[0].dismiss(); pick(a, k, true); })).value(k.line).chevron(a);
@@ -150,7 +150,7 @@ final class LibraryFolders {
                 if (focus == null || k == lastKind) focus = s.view;
             }
         } else {
-            PUi.add(box, PUi.section(a, "Added"), 0);
+            PUi.add(box, PUi.section(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.defb_setup_added)), 0);
             LinearLayout card = PUi.add(box, PUi.listCard(a), 6);
             for (Added x : added) {
                 PUi.Setting s = new PUi.Setting(a, "", x.path, null).value(x.kind.label);
@@ -165,7 +165,7 @@ final class LibraryFolders {
                 card.addView(s.view);
             }
             if (!open.isEmpty()) {
-                PUi.add(box, PUi.section(a, "Add another"), 14);
+                PUi.add(box, PUi.section(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_add_another)), 14);
                 boolean narrow = a.getResources().getConfiguration().screenWidthDp < 480;   // three labels side by side do not fit a phone held upright: one under the other
                 LinearLayout row = new LinearLayout(a);
                 row.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
@@ -181,13 +181,13 @@ final class LibraryFolders {
         }
         if (!Environment.isExternalStorageManager()) {
             LinearLayout card = PUi.add(box, PUi.listCard(a), 12);
-            PUi.Setting s = new PUi.Setting(a, "", "Allow file access", Haptics.on(Haptics.Word.TICK, v -> { d[0].dismiss(); LibrarySettings.openAccessSettings(a); }))
-                    .value("The app needs All files access to read the games in these folders").chevron(a);
+            PUi.Setting s = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.home_allow_file_access), Haptics.on(Haptics.Word.TICK, v -> { d[0].dismiss(); LibrarySettings.openAccessSettings(a); }))
+                    .value(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_app_needs_all_files_access_to)).chevron(a);
             Icons.tile((TextView) s.view.getChildAt(0), "lock");
             card.addView(s.view);
         }
         AlertDialog.Builder b = PUi.sheet(a, "Add a folder", box);
-        if (added.isEmpty()) b.setNegativeButton("Cancel", null); else b.setPositiveButton("Done", null);
+        if (added.isEmpty()) b.setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), null); else b.setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_done), null);
         d[0] = b.show();
         View f = focus;
         if (f != null && !box.isInTouchMode()) box.post(f::requestFocus);
@@ -213,7 +213,7 @@ final class LibraryFolders {
         sheetOpen = false;
         if (cancelled) { if (sheet) reopen(a); return; }
         if (path == null) {
-            LibrarySettings.error(a, "That folder is not on the phone's storage (a cloud provider, say). Pick one on the phone or its SD card.");
+            LibrarySettings.error(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_that_folder_is_not_on_the_phone));
             sheetOpen = sheet;
             return;
         }
@@ -269,20 +269,20 @@ final class LibraryFolders {
         }
         PUi.add(card, PUi.small(a, line), 4);
         if (!new File(path).isDirectory() && Environment.isExternalStorageManager())
-            PUi.add(box, PUi.small(a, "This folder is not there now (an SD card that is out, say). Its games come back when it is."), 12);
+            PUi.add(box, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_this_folder_is_not_there_now_an)), 12);
         CharSequence note = k.hooks.removeNote();
         if (note != null) PUi.add(box, PUi.small(a, note), 12);
         List<String> dirs = k.list(a);
-        AlertDialog.Builder b = PUi.sheet(a, k.title, box).setPositiveButton("Close", null)
+        AlertDialog.Builder b = PUi.sheet(a, k.title, box).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_close), null)
                 .setNeutralButton(k.hooks.removeLabel(), (x, w) -> k.hooks.removing(a, path, () -> {
                     k.save(a, FolderList.remove(k.list(a), path));
                     Haptics.play(a.getWindow().getDecorView(), Haptics.Word.CLICK);
                     changed(a);
                 }));
         if (k.firstIsDefault && dirs.size() > 1 && !FolderList.same(dirs.get(0), path))
-            b.setNegativeButton("Make default", (x, w) -> { k.save(a, FolderList.first(k.list(a), path)); changed(a); });
+            b.setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_make_default), (x, w) -> { k.save(a, FolderList.first(k.list(a), path)); changed(a); });
         else if (k.max == 1)
-            b.setNegativeButton("Pick another", (x, w) -> { replacing = path; pick(a, k, false); });
+            b.setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_pick_another), (x, w) -> { replacing = path; pick(a, k, false); });
         b.show();
     }
 

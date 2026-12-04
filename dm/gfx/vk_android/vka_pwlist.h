@@ -2,7 +2,8 @@
 // A list is the pipeline keys a run made, each naming its shaders by library key and its state as vka_gkey bytes, so one list serves every driver:
 //   pwhdr2 (magic NXVKPW2, sizeof(vka_gkey), record count, vka_pw_layout()), then the records: a pwrec, then klen bytes of vka_gkey padded to 8.
 // Kinds: VKA_PW_GFX a vertex pipeline (key[i] = the shader of stage slot i: vertex, fragment, geometry, tess control, tess evaluation), VKA_PW_CS a compute pipeline
-// (key[0], klen 0), VKA_PW_MESH a mesh pipeline (key[0] mesh, key[1] fragment, key[2] task or 0; 2026-11-08: before, mesh pipelines were left out, and Ocarina of Time's,
+// (key[0]; klen 0, or VKA_PW_CS_MASKS: two uint64 masks, the bindings whose float images and textures are retyped uint / int for the integer textures its dispatches bind
+// there (vka_shader_img_module; 2026-11-18: before, such a pipeline was left out and made on the frame path every run, Pokopia's 1-2.5 s each)), VKA_PW_MESH a mesh pipeline (key[0] mesh, key[1] fragment, key[2] task or 0; 2026-11-08: before, mesh pipelines were left out, and Ocarina of Time's,
 // 2.5-9 s each on Qualcomm's compiler, were never made ahead). A host that does not know a kind skips its records (vka_pw_rec_ok) and drops them at its next save.
 // Sources: <cache>.keys, the device's own (written by every run), and the profile's seed (dm/games/<id>/vk_prewarm.bin, compiled into the host as vk_prewarm_seed.h by
 // dm/games/game.py seed), which a first start makes ahead before the game reaches its first 3D frame (docs/reference/rendering.md "Pipelines made on the frame path")
@@ -14,6 +15,7 @@
 #include "vka_gkey.h"
 
 enum { VKA_PW_GFX = 0, VKA_PW_CS = 1, VKA_PW_MESH = 2 };
+enum { VKA_PW_CS_MASKS = 16 };   // a compute record's key bytes when its images are retyped: uint64 umask, uint64 smask
 typedef struct { uint8_t kind, bad, inst[2]; uint32_t klen; uint64_t key[5]; } pwrec;   // then klen bytes of vka_gkey, padded to 8; bad: in memory only (written 0)
 typedef struct { char magic[8]; uint32_t gkey_size, n; } pwhdr;      // NXVKPW1 (read only)
 typedef struct { char magic[8]; uint32_t gkey_size, n, layout, pad; } pwhdr2;   // NXVKPW2: layout = vka_pw_layout(), the key's field offsets (a size that stays the same hides a reordering)
@@ -43,14 +45,18 @@ enum { VKA_PW_TOPO_MAX = 10 /* PATCH_LIST */, VKA_PW_POLY_MAX = 2 /* POINT */, V
 // A record of a file before it is used: a file from another build, a truncated or damaged one must not reach pstate_fill (an ncolor of 200 indexes past cf[8]). 0 = skipped
 static inline int vka_pw_rec_ok(const pwrec *r, const uint8_t *kb) {
     if (r->kind > VKA_PW_MESH || !r->key[0] || r->klen > sizeof(vka_gkey)) return 0;
-    if (r->kind == VKA_PW_CS) return r->klen == 0 || r->klen == 16;   // PEANUTS: 16 = the retyped images' masks {umask, smask} (vka_pso.c cs_build); an older host skips the record
+    if (r->kind == VKA_PW_CS) {   // no key bytes, or the retype masks: some binding retyped, none both uint and int
+        if (r->klen == 0) return 1;
+        if (r->klen != VKA_PW_CS_MASKS) return 0;
+        uint64_t m[2]; memcpy(m, kb, sizeof m);
+        return (m[0] | m[1]) && !(m[0] & m[1]);
+    }
     if (r->kind == VKA_PW_MESH && (!r->key[1] || r->key[3] || r->key[4] || r->inst[0] || r->inst[1])) return 0;   // a mesh pipeline: mesh, fragment, task; never instanced
     if (r->klen < offsetof(vka_gkey, va)) return 0;
     vka_gkey k; memset(&k, 0, sizeof k); memcpy(&k, kb, r->klen);
     if (k.ncolor > 8 || k.fs_variant > VKA_PW_FS_VARIANT_MAX || (k.samples != 1 && k.samples != 2 && k.samples != 4 && k.samples != 8)) return 0;
     if (k.topo > VKA_PW_TOPO_MAX || k.poly_mode > VKA_PW_POLY_MAX || k.alpha_func > 8 || k.logic_op > VKA_PW_LOGIC_MAX) return 0;
     if (k.depth_clamp > 1 || k.a2c > 1 || k.logic_en > 1 || k.gl_depth > 1 || k.gs_fx > 1 || k.vin_static > 1) return 0;
-    if (k.patch_cp > 32 || (k.patch_cp != 0) != (k.topo == VKA_PW_TOPO_MAX) || k.pad_tess[0] | k.pad_tess[1] | k.pad_tess[2]) return 0;   // PEANUTS(upstream-candidate): a patch list's control points (1-32), none otherwise
     for (int i = 0; i < 8; i++) if (k.att[i].en > 1 || k.att[i].src > VKA_PW_BLENDF_MAX || k.att[i].dst > VKA_PW_BLENDF_MAX || k.att[i].srca > VKA_PW_BLENDF_MAX
                                     || k.att[i].dsta > VKA_PW_BLENDF_MAX || k.att[i].op > VKA_PW_BLENDOP_MAX || k.att[i].opa > VKA_PW_BLENDOP_MAX) return 0;
     if (k.vin_static) { for (int i = 0; i < 32; i++) if (k.va[i].used > 1 || (k.va[i].used && k.va[i].binding > 32)) return 0;
@@ -77,6 +83,19 @@ static inline int vka_pw_next(const uint8_t *d, size_t len, size_t *o, pwrec *r,
     memcpy(r, d + *o, sizeof *r);
     if (r->klen > sizeof(vka_gkey) || *o + vka_pw_size(r) > len) return 0;
     *kb = d + *o + sizeof *r; *ok = vka_pw_rec_ok(r, *kb); *o += vka_pw_size(r);
+    return 1;
+}
+static inline int vka_pw_color_format(uint32_t f) { return f <= 123; }
+static inline int vka_pw_depth_format(uint32_t f) { return !f || (f >= 124 && f <= 130); }
+static inline int vka_pw_portable_ok(const pwrec *r, const uint8_t *kb) {
+    if (!vka_pw_rec_ok(r, kb) || r->bad || r->inst[0] > 64 || r->inst[1] > 64) return 0;
+    if (r->kind == VKA_PW_CS) return !r->inst[0] && !r->inst[1] && !r->key[1] && !r->key[2] && !r->key[3] && !r->key[4];
+    if (r->klen != offsetof(vka_gkey, va) && r->klen != sizeof(vka_gkey)) return 0;
+    vka_gkey k; memset(&k, 0, sizeof k); memcpy(&k, kb, r->klen);
+    if (r->klen != (k.vin_static ? sizeof k : offsetof(vka_gkey, va))) return 0;
+    for (int i = 0; i < 8; i++) if (!vka_pw_color_format(k.cfmt[i]) || k.att[i].mask > 15) return 0;
+    if (!vka_pw_depth_format(k.dfmt) || !vka_pw_depth_format(k.sfmt)) return 0;
+    if (k.vin_static) for (int i = 0; i < 32; i++) if (k.va[i].used && (!k.va[i].fmt || !vka_pw_color_format(k.va[i].fmt))) return 0;
     return 1;
 }
 #endif

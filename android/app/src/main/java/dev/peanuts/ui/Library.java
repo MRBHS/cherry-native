@@ -243,8 +243,8 @@ public final class Library {
                 if (inFront && Motion.on() && tile != null && seen) {
                     // the building cover is on screen: its pill shrinks back to the green check and the cover pops, and the rescan that moves it among the
                     // Ready games waits until that was seen
-                    if (coverWords != null) { coverWords.setText("Ready"); coverWords.setTextColor(PUi.col(a, R.color.bn_leaf)); }
-                    if (factsBuild != null) { factsBuild.setText("Ready"); factsBuild.setTextColor(PUi.col(a, R.color.bn_leaf)); }
+                    if (coverWords != null) { coverWords.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.home_ready)); coverWords.setTextColor(PUi.col(a, R.color.bn_leaf)); }
+                    if (factsBuild != null) { factsBuild.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.home_ready)); factsBuild.setTextColor(PUi.col(a, R.color.bn_leaf)); }
                     if (pill != null) { pill.percent(100); pill.finish(() -> Motion.pop(tile)); } else Motion.pop(tile);
                     UI.postDelayed(() -> { if (build == b) build = null; companions.clear(); if (current == Library.this) scan(); }, 400);
                 } else {
@@ -389,7 +389,7 @@ public final class Library {
         void show(Activity a, String findText, int homeView, boolean canBuildAll, boolean several) {
             find.setVisibility(several || !findText.isEmpty() ? View.VISIBLE : View.GONE);   // one game: nothing to find or sort
             sort.setVisibility(several ? View.VISIBLE : View.GONE);
-            findCaption.setText(findText.isEmpty() ? "Find" : findText);
+            findCaption.setText(findText.isEmpty() ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.defb_lib_find) : findText);
             ((ViewGroup) find).getChildAt(0).setContentDescription(findText.isEmpty() ? "Find a game" : "Find: " + findText);
             Drawable d = CoverMarks.icon(a, HomeViews.ICONS[homeView], PUi.col(a, R.color.bn_text));
             if (d != null) viewIcon.setImageDrawable(d);
@@ -562,11 +562,13 @@ public final class Library {
             for (File f : fs) {
                 String n = f.getName();
                 if (!n.endsWith(".png") || f.length() == 0) continue;
-                String id = n.substring(0, n.length() - 4);
+                boolean custom = n.endsWith(".custom.png");   // (289 F: the player's own picture wins over the game's)
+                String id = n.substring(0, n.length() - (custom ? 11 : 4));
+                if (!custom && CoverArt.hasCustom(a, id)) continue;
                 Bitmap b = BitmapFactory.decodeFile(f.getPath());
-                if (b == null) continue;
+                if (b == null) { CoverArt.validOrDelete(f); continue; }   // DEF-B B8: a broken cached picture goes, the scan fetches it again
                 UI.post(() -> {
-                    if (icons.containsKey(id)) return;
+                    if (icons.containsKey(id) && !custom) return;
                     icons.put(id, b);
                     BottomScreen.icon(id, b);
                     Library l = current; TextView tile = l == null ? null : l.tiles.get(id);
@@ -1030,6 +1032,13 @@ public final class Library {
     }
 
     /** "Queued, 3 of 5" ("Queued" when the queue has only it) */
+    /** DEF-B B8: the name a cover shows: the scanned one, else the profile's, else the title ID (the 290 red card on the RedMagic had none: a row whose scan found no NACP name) */
+    static String displayName(String scanned, String titleId) {
+        if (scanned != null && !scanned.trim().isEmpty()) return scanned.trim();
+        String p = dev.nxnative.android.ProfileName.of(titleId);
+        return p != null ? p : titleId != null ? titleId.toUpperCase(Locale.ROOT) : "?";
+    }
+
     private static String queuedWords(BuildQueue.Item i) {
         BuildQueue q = BuildPipeline.queueNow();
         String p = q == null ? "" : q.placeText(i);
@@ -1066,7 +1075,7 @@ public final class Library {
         if (qid == 0) return true;   // refused: the listener says why (a game file that is gone, no title ID)
         BuildQueue.Item qi = BuildPipeline.queued(r.titleId);
         String p = qi == null || BuildPipeline.queueNow() == null ? "" : BuildPipeline.queueNow().placeText(qi);
-        Toast.makeText(a, "Another game is building now, so " + r.name + " builds after it" + (p.isEmpty() ? "." : ", " + p + " in the build queue."), Toast.LENGTH_LONG).show();
+        Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_another_game_is_building_now_so) + r.name + " builds after it" + (p.isEmpty() ? "." : ", " + p + " in the build queue."), Toast.LENGTH_LONG).show();
         if (l != null) l.followQueue();
         return true;
     }
@@ -1154,8 +1163,8 @@ public final class Library {
         if (buildAllRun != null) return;
         if (!PeanutsPrefs.hasKeys(a) || !PeanutsPrefs.hasFonts(a)) {
             Haptics.play(anchor(), Haptics.Word.REJECT);
-            new AlertDialog.Builder(a).setTitle("Build all").setMessage(!PeanutsPrefs.hasKeys(a) ? "Add your keys first in Settings › Console, then build." : "Add your firmware first in Settings › Console, then build.")
-                    .setPositiveButton("OK", null).show();
+            new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_build_all)).setMessage(!PeanutsPrefs.hasKeys(a) ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_add_your_keys_first_in_settings_console) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_add_your_firmware_first_in_settings_console))
+                    .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null).show();
             return;
         }
         List<LibraryScanner.Title> need = new ArrayList<>(), ready = new ArrayList<>();
@@ -1174,12 +1183,12 @@ public final class Library {
         // every built game's pack is read (seconds on an SD card): when that takes more than a moment, its progress shows, with Cancel
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(box, PUi.body(a, "Checking your built games."), 0);
+        PUi.add(box, PUi.body(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_checking_your_built_games)), 0);
         ProgressBar bar = PUi.progress(a);
         bar.setMax(Math.max(1, ready.size()));
         PUi.add(box, bar, 14, PUi.fill());
         Runnable stop = () -> { if (buildAllRun == run) buildAllRun = null; };   // Cancel or Back: the reading stops, nothing is asked
-        AlertDialog wait = PUi.sheet(a, "Build all", box).setNegativeButton("Cancel", (d, w) -> stop.run()).create();
+        AlertDialog wait = PUi.sheet(a, "Build all", box).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), (d, w) -> stop.run()).create();
         wait.setOnCancelListener(d -> stop.run());
         Runnable show = () -> { if (buildAllRun == run && !a.isFinishing() && !a.isDestroyed()) wait.show(); };
         UI.postDelayed(show, 400);
@@ -1209,7 +1218,7 @@ public final class Library {
         String left = asks.isEmpty() ? "" : "\n\n" + names(asks) + (asks.size() == 1 ? " is" : " are") + " left out: " + (asks.size() == 1 ? "its" : "their")
                 + " page asks first, for a file that is gone, an untested game version or an import again.";
         if (need.isEmpty() && stale.isEmpty()) {
-            new AlertDialog.Builder(a).setTitle("Build all").setMessage("Every game is built and up to date with this app version." + left).setPositiveButton("OK", null)
+            new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_build_all)).setMessage(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_every_game_is_built_and_up) + left).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null)
                     .setOnDismissListener(d -> buildAllRun = null).show();
             return;
         }
@@ -1222,8 +1231,8 @@ public final class Library {
         if (!s.isEmpty()) m.append(m.length() > 0 ? " " : "").append(names(s)).append(s.size() == 1 ? " is built, but by an earlier app version, so part of its build is made again."
                 : " are built, but by an earlier app version, so part of each build is made again.");
         m.append(total == 1 ? "" : " They build one after the other.").append(" Before each one the queue waits while the phone is hot, the battery is low or a game runs.").append(left);
-        new AlertDialog.Builder(a).setTitle(total == 1 ? "Build 1 game?" : "Build " + total + " games?").setMessage(m)
-                .setPositiveButton("Build all", (d, w) -> {
+        new AlertDialog.Builder(a).setTitle(total == 1 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_build_1_game) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_build) + total + " games?").setMessage(m)
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_build_all), (d, w) -> {
                     List<LibraryScanner.Title> all = new ArrayList<>(need);
                     all.addAll(stale);
                     List<GameSheet.State> states = new ArrayList<>();
@@ -1236,7 +1245,7 @@ public final class Library {
                         filter = BUILDING; focusGrid = true; animateNext = true; render();
                     }
                 })
-                .setNegativeButton("Cancel", null).setOnDismissListener(d -> buildAllRun = null).show();
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), null).setOnDismissListener(d -> buildAllRun = null).show();
     }
 
     /** "A", "A and B", "A, B and C" */
@@ -1396,19 +1405,20 @@ public final class Library {
         boolean any = !rows.isEmpty();
         tools(rows, any);
         LinearLayout chipRow = PUi.row(a);
-        if (chipsOn[ALL]) chip(chipRow, "All " + all, ALL);
+        if (chipsOn[ALL]) chip(chipRow, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_all) + all, ALL);
         if (building > 0) {
-            SpannableString s = new SpannableString("Building " + building);
-            if (filter != BUILDING) s.setSpan(new ForegroundColorSpan(PUi.col(a, R.color.bn_banana)), 9, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);   // the count in banana: something runs
+            String bw = a.getString(R.string.defb_lib_building) + " ";
+            SpannableString s = new SpannableString(bw + building);
+            if (filter != BUILDING) s.setSpan(new ForegroundColorSpan(PUi.col(a, R.color.bn_banana)), bw.length(), s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);   // the count in banana: something runs
             chip(chipRow, s, BUILDING);
         }
-        if (chipsOn[READY]) chip(chipRow, "Ready " + ready, READY);
-        if (chipsOn[BUILD]) chip(chipRow, "Build needed " + toBuild, BUILD);
+        if (chipsOn[READY]) chip(chipRow, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_ready) + ready, READY);
+        if (chipsOn[BUILD]) chip(chipRow, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_build_needed) + toBuild, BUILD);
         if (chipsOn[NO_PROFILE]) chip(chipRow, a.getString(R.string.not_supported_yet) + " " + noProfile, NO_PROFILE);
         if (hidden > 0) {
             // Found in review: lets the player see and remove a confirmed-missing (or currently unreachable) game themselves, through upstream's
             // own "Game file gone → Remove" dialog, instead of this code ever deleting the record on its own
-            Button hideB = PUi.button(a, PUi.joined(hidden + " hidden", showHidden ? "Hide" : "Show"),
+            Button hideB = PUi.button(a, PUi.joined(a.getString(R.string.defb_lib_hidden, hidden), a.getString(showHidden ? R.string.defb_lib_hide : R.string.defb_lib_show)),
                     PUi.Kind.QUIET, v -> { Haptics.play(v, Haptics.Word.CLICK); showHidden = !showHidden; render(); });
             hideB.setOnKeyListener(shoulders);
             focusRing(hideB, Color.TRANSPARENT);
@@ -1454,10 +1464,10 @@ public final class Library {
         TextView note = null;   // the scan's line, or the empty library's: it fades in when the last rebuild did not have it
         if (scanning) {
             int n = PeanutsPrefs.roots(a).size();
-            note = PUi.add(box, PUi.small(a, "Looking in " + n + (n == 1 ? " folder…" : " folders…")), 8);
+            note = PUi.add(box, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_looking_in) + n + (n == 1 ? " folder…" : " folders…")), 8);
         } else if (rows.isEmpty() && pc == null) {
             List<String> dirs = PeanutsPrefs.gameDirs(a);
-            note = PUi.add(box, PUi.small(a, (dirs.size() == 1 ? "No games found in " + dirs.get(0) + ". Put NSP, NSZ, XCI, XCZ, .nup files or dump folders there"
+            note = PUi.add(box, PUi.small(a, (dirs.size() == 1 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_no_games_found_in) + dirs.get(0) + ". Put NSP, NSZ, XCI, XCZ, .nup files or dump folders there"
                     : "No games found in your " + dirs.size() + " game folders. Put NSP, NSZ, XCI, XCZ, .nup files or dump folders in one of them") + ", then Rescan (Settings › Library)."), 8);
         }
         if (note != null && !hadNote) Motion.fadeIn(note);
@@ -1474,11 +1484,11 @@ public final class Library {
             if (!buildCard) {   // upstream's own Prepare card stands for the build while it makes the shaders: Builds is a button of its own
                 LinearLayout open = PUi.row(a);
                 open.setGravity(Gravity.CENTER_VERTICAL);
-                Button ob = PUi.button(a, "Open Builds", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> BuildsPage.open(a, b != null ? b.titleId : null)));
+                Button ob = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_open_builds), PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> BuildsPage.open(a, b != null ? b.titleId : null)));
                 ob.setOnKeyListener(shoulders);
                 track(ob, "open_builds", null);
                 open.addView(ob, PUi.wrap());
-                TextView ol = PUi.small(a, "Each step, the queue and what stopped.");
+                TextView ol = PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_each_step_the_queue_and_what_stopped));
                 ol.setPadding(PUi.dp(a, 12), 0, 0, 0);
                 open.addView(ol, PUi.weight());
                 PUi.add(box, open, 12);
@@ -1665,7 +1675,7 @@ public final class Library {
         p.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 30), PUi.dp(a, 30)));
         LinearLayout words = new LinearLayout(a);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(PUi.text(a, "Continue", 11, R.color.bn_accent, 800));
+        words.addView(PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_continue), 11, R.color.bn_accent, 800));
         TextView n = PUi.text(a, r.name(), 14, R.color.bn_text, 700);
         n.setSingleLine(true);
         n.setEllipsize(TextUtils.TruncateAt.END);
@@ -1705,18 +1715,18 @@ public final class Library {
             ll.setMarginEnd(PUi.dp(a, 10));
             c.addView(lock, ll);
         }
-        TextView title = PUi.text(a, "Allow file access", 15, R.color.bn_text, 800);
+        TextView title = PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.home_allow_file_access), 15, R.color.bn_text, 800);
         title.setSingleLine(true);
         c.addView(title, PUi.wrap());
         if (widthDp() >= 600) {   // a phone upright has room for the words alone
-            TextView why = PUi.text(a, "Dump folders need it, .nup files do not.", 13, R.color.bn_text_2, 500);
+            TextView why = PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_dump_folders_need_it_nup_files_do), 13, R.color.bn_text_2, 500);
             why.setSingleLine(true);
             why.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams wl = PUi.weight();
             wl.setMarginStart(PUi.dp(a, 12));
             c.addView(why, wl);
         } else c.addView(PUi.spacer(a));
-        TextView allow = PUi.text(a, "Allow", 14, R.color.bn_on_banana, 800);
+        TextView allow = PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.home_allow), 14, R.color.bn_on_banana, 800);
         allow.setBackground(PUi.round(PUi.col(a, R.color.bn_banana), PUi.dp(a, 999), 0, 0));
         allow.setPadding(PUi.dp(a, 16), PUi.dp(a, 6), PUi.dp(a, 16), PUi.dp(a, 6));
         LinearLayout.LayoutParams al = PUi.wrap();
@@ -1750,7 +1760,7 @@ public final class Library {
         c.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 64), PUi.dp(a, 64)));
         LinearLayout words = new LinearLayout(a);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(PUi.text(a, "Continue", 12, R.color.bn_accent, 800));
+        words.addView(PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_continue), 12, R.color.bn_accent, 800));
         TextView n = PUi.text(a, r.name(), 17, R.color.bn_text, 800);
         n.setMaxLines(2);
         n.setEllipsize(TextUtils.TruncateAt.END);
@@ -1761,7 +1771,7 @@ public final class Library {
         wl.leftMargin = PUi.dp(a, 12);
         wl.rightMargin = PUi.dp(a, 8);
         c.addView(words, wl);
-        Button go = PUi.button(a, "Play", PUi.Kind.PRIMARY, v -> { Haptics.play(v, Haptics.Word.HEAVY); Motion.press(tile); play(r); });
+        Button go = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_play), PUi.Kind.PRIMARY, v -> { Haptics.play(v, Haptics.Word.HEAVY); Motion.press(tile); play(r); });
         go.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, R.drawable.ic_play, R.color.bn_on_banana), null, null, null);
         go.setCompoundDrawablePadding(PUi.dp(a, 6));
         c.addView(go, PUi.wrap());
@@ -1957,7 +1967,7 @@ public final class Library {
         }
         wrap.addView(g, PUi.fill());
         android.widget.Switch apart = new android.widget.Switch(a);
-        apart.setText("Keep Ready, Build needed and Not supported yet apart");
+        apart.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_keep_ready_build_needed_and_not_supported));
         apart.setChecked(PeanutsPrefs.librarySortGrouped(a));
         apart.setMinHeight(PUi.dp(a, 48));
         PUi.add(wrap, apart, 8);
@@ -1969,7 +1979,7 @@ public final class Library {
             animateNext = true; render();
         });
         apart.setOnCheckedChangeListener((x, on) -> { Haptics.play(x, Haptics.Word.CLICK); PeanutsPrefs.librarySortGrouped(a, on); animateNext = true; render(); });
-        PUi.sheet(a, "Sort", wrap).setPositiveButton("Done", null).show();
+        PUi.sheet(a, "Sort", wrap).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_done), null).show();
     }
 
     private void findDialog() {
@@ -1981,8 +1991,8 @@ public final class Library {
         LinearLayout wrap = new LinearLayout(a);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.addView(e, PUi.fill());
-        AlertDialog d = PUi.sheet(a, "Find", wrap).setPositiveButton("Find", (x, w) -> { find = e.getText().toString().trim(); animateNext = true; render(); })
-                .setNegativeButton("Cancel", null).setNeutralButton(find.isEmpty() ? null : "Clear", (x, w) -> { find = ""; animateNext = true; render(); }).create();
+        AlertDialog d = PUi.sheet(a, "Find", wrap).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_find), (x, w) -> { find = e.getText().toString().trim(); animateNext = true; render(); })
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cancel), null).setNeutralButton(find.isEmpty() ? null : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_clear), (x, w) -> { find = ""; animateNext = true; render(); }).create();
         e.setOnEditorActionListener((v, id, ev) -> { find = e.getText().toString().trim(); d.dismiss(); animateNext = true; render(); return true; });
         d.show();
         e.requestFocus();
@@ -2963,10 +2973,10 @@ public final class Library {
         LinearLayout c = new LinearLayout(a);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView t = PUi.body(a, "No game's name has “" + find + "”.");
+        TextView t = PUi.body(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_no_game_s_name_has) + find + "”.");
         t.setGravity(Gravity.CENTER);
         c.addView(t, PUi.fill());
-        Button clear = PUi.button(a, "Clear", PUi.Kind.TONAL, v -> {
+        Button clear = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_clear), PUi.Kind.TONAL, v -> {
             Haptics.play(v, Haptics.Word.CLICK);
             find = "";
             HomeDock d = HomeDock.of(frame());
@@ -3051,7 +3061,7 @@ public final class Library {
             if (after != null) after.run();
             if (dlg[0] != null) v.postDelayed(dlg[0]::dismiss, 160);
         });
-        dlg[0] = PUi.sheet(a, "Home view", wrap).setNegativeButton("Cancel", null).show();
+        dlg[0] = PUi.sheet(a, "Home view", wrap).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), null).show();
     }
 
     /** The answer of BottomScreen.twoScreens may have changed (Bottom screen in Settings, the second screen off or on): Home is drawn again if it changed */
@@ -3108,26 +3118,26 @@ public final class Library {
      * allowed downloads the yes itself, and Use a kit file…. Both go on with the build (resume). Retry alone stopped again while downloads were off (#1377)
      */
     static View[] kitButtons(Activity a, Runnable resume, String titleId) {
-        View left = dev.peanuts.build.Kits.allowed(a) ? PUi.button(a, "Try again", PUi.Kind.TONAL, v -> resume.run())
-                : PUi.button(a, "Allow build kit downloads", PUi.Kind.TONAL, v -> {   // the player's yes to downloads of build kits (Kits.allowed): then the build goes on
+        View left = dev.peanuts.build.Kits.allowed(a) ? PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_try_again), PUi.Kind.TONAL, v -> resume.run())
+                : PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_allow_build_kit_downloads), PUi.Kind.TONAL, v -> {   // the player's yes to downloads of build kits (Kits.allowed): then the build goes on
                     if (dev.peanuts.build.Kits.allow(a, true)) dev.peanuts.build.KitsAhead.schedule(a);
                     resume.run();
                 });
-        return new View[] {left, PUi.button(a, "Use a kit file…", PUi.Kind.SOFT, Haptics.on(Haptics.Word.CLICK, v -> kitFile(a, titleId, resume)))};
+        return new View[] {left, PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_use_a_kit_file), PUi.Kind.SOFT, Haptics.on(Haptics.Word.CLICK, v -> kitFile(a, titleId, resume)))};
     }
 
     /** Use a kit file…: which file it is and where it comes from, then the file picker (a phone without internet, or a player who does not want downloads) */
     private static void kitFile(Activity a, String titleId, Runnable taken) {
         String name = dev.peanuts.build.Kits.fileName(a, titleId);
         if (name == null) { KitImportUi.pick(a, taken); return; }
-        new AlertDialog.Builder(a).setTitle("Use a kit file")
-                .setMessage("Download " + name + " on another device, copy it to this one, then pick it here. It is in the release called kits on Peanuts Native's GitHub page.")
-                .setPositiveButton("Pick the file", (d, w) -> KitImportUi.pick(a, taken))
-                .setNeutralButton("Open that page", (d, w) -> {
+        new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_use_a_kit_file_2))
+                .setMessage(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_download) + name + " on another device, copy it to this one, then pick it here. It is in the release called kits on Peanuts Native's GitHub page.")
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_pick_the_file), (d, w) -> KitImportUi.pick(a, taken))
+                .setNeutralButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_open_that_page), (d, w) -> {
                     try { a.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(KITS_PAGE))); }
-                    catch (RuntimeException e) { Toast.makeText(a, "This device has no browser.", Toast.LENGTH_LONG).show(); }
+                    catch (RuntimeException e) { Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_this_device_has_no_browser), Toast.LENGTH_LONG).show(); }
                 })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), null).show();
     }
 
     private static final String KITS_PAGE = "https://github.com/igawa6/peanuts-native/releases/tag/kits";
@@ -3142,10 +3152,10 @@ public final class Library {
         java.util.List<dev.peanuts.build.KitNotes.Version> h = dev.peanuts.build.Kits.history(a, r.id());
         if (!h.isEmpty() && h.get(0).version.equals(now)) PUi.add(wrap, KitsUi.version(a, null, null, h.get(0).notes, false), 10);
         AlertDialog.Builder d = PUi.sheet(a, "A fix for " + r.name() + " is ready", wrap)
-                .setPositiveButton("Rebuild now", (x, w) -> resumeBuild(r.title))
-                .setNegativeButton("Play now", (x, w) -> { PeanutsPrefs.kitFixSeen(a, r.id(), today()); if (r.game != null) play(r); else render(); });
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_rebuild_now), (x, w) -> resumeBuild(r.title))
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_play_now), (x, w) -> { PeanutsPrefs.kitFixSeen(a, r.id(), today()); if (r.game != null) play(r); else render(); });
         if (!h.isEmpty())
-            d.setNeutralButton("What's new", (x, w) -> KitsUi.history(a, r.id(), r.name(), dev.peanuts.build.Kits.keptVersion(r.title != null ? r.title.packDir : null)));
+            d.setNeutralButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_what_s_new), (x, w) -> KitsUi.history(a, r.id(), r.name(), dev.peanuts.build.Kits.keptVersion(r.title != null ? r.title.packDir : null)));
         d.show();
     }
 
@@ -3156,14 +3166,15 @@ public final class Library {
 
     private void askFound(Row r, UpdateFound.Found f) {
         AlertDialog.Builder d = new AlertDialog.Builder(a).setTitle(UpdateFound.what(f, updateName(r, f))).setMessage(UpdateFound.ask(f, r.name()))
-                .setPositiveButton("Build", (x, w) -> GameSheet.importAgain(a, this, r.title, CompanionPort.forTitle(catalog, r.id()), null, f, false))
-                .setNegativeButton("Not now", (x, w) -> { PeanutsPrefs.foundSeen(a, r.id(), f.key()); render(); });
-        if (r.game != null) d.setNeutralButton("Play", (x, w) -> play(r));
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_build), (x, w) -> GameSheet.importAgain(a, this, r.title, CompanionPort.forTitle(catalog, r.id()), null, f, false))
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_not_now), (x, w) -> { PeanutsPrefs.foundSeen(a, r.id(), f.key()); render(); });
+        if (r.game != null) d.setNeutralButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_play), (x, w) -> play(r));
         d.show();
     }
 
     /** Play for a listed, ready game: Banana's own launch (the pack search, the checks, its dialogs); its Manage sheet if that cannot be reached */
     private void play(Row r) {
+        if (dev.nxnative.android.Switch1Soon.stop(a, r.id())) return;   // DEF-B B2: a Switch 1 game says it is coming soon
         // PN_BUILD_ID as the scan sets it: a game added without a folder scan (picked, or by adb) has none, and a companion module that lists whole build ids refuses it
         File dump = r.title != null && r.title.launch != null ? r.title.launch : r.entry != null && r.entry.gameDir != null && !r.entry.gameDir.isEmpty() ? new File(r.entry.gameDir) : null;
         if (dump != null) dev.peanuts.build.GameEnv.ensureBuildId(a, r.id(), dump);
@@ -3390,8 +3401,9 @@ public final class Library {
 
     // ---- The build card (Ondevice's shape) ----
 
-    private static CharSequence stepWords(Build b) {
-        if (b.failed) return "Build stopped";
+    private CharSequence stepWords(Build b) {   // (288 part E: an instance method, for the string resources)
+        // EVOLVED: 274 §5 — a failed build says where it stopped and how far it got, not a shader count: "Parou em <etapa> (17 %)"
+        if (b.failed) return a.getString(R.string.lib_stopped_at, b.step.equals("prepare") ? "Prepare" : b.step.equals("companion") ? "companion" : a.getString(R.string.lib_step_import), b.percent);
         switch (b.step) {
             case "prepare": return PUi.joined("Building", "making the game");
             case "companion": return PUi.joined("Building", "installing the dual-screen companion");
@@ -3452,11 +3464,11 @@ public final class Library {
                     // Try anyway is the other choice, asked once with what it costs
                     boolean nup = t != null && t.base != null && t.base.isNup();
                     if (nup && PeanutsPrefs.addonDirs(a).isEmpty() && !GameSheet.dlcFound(t))
-                        left = PUi.button(a, "Add a DLC folder", PUi.Kind.TONAL, Haptics.on(Haptics.Word.TICK, v -> LibraryFolders.pick(a, dev.peanuts.folders.FolderKinds.ADDONS, false)));
+                        left = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_add_a_dlc_folder), PUi.Kind.TONAL, Haptics.on(Haptics.Word.TICK, v -> LibraryFolders.pick(a, dev.peanuts.folders.FolderKinds.ADDONS, false)));
                     else if (nup && GameSheet.dlcFound(t))
-                        left = PUi.button(a, "Import again with DLC", PUi.Kind.TONAL, Haptics.on(Haptics.Word.TICK, v -> GameSheet.importAgain(a, this, t, CompanionPort.forTitle(catalog, t.titleId), null)));
-                    else left = PUi.button(a, "Open the game page", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> openSheet.run()));
-                    right = PUi.button(a, "Try anyway", PUi.Kind.SOFT, v -> PUi.confirmDanger(a, "Try anyway?", "This builds " + name + " without the shaders that come with its DLC. "
+                        left = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_import_again_with_dlc), PUi.Kind.TONAL, Haptics.on(Haptics.Word.TICK, v -> GameSheet.importAgain(a, this, t, CompanionPort.forTitle(catalog, t.titleId), null)));
+                    else left = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_open_the_game_page), PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> openSheet.run()));
+                    right = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.prepare_try_anyway_3), PUi.Kind.SOFT, v -> PUi.confirmDanger(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.prepare_try_anyway_2), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_this_builds) + name + " without the shaders that come with its DLC. "
                             + "The base game runs, and what the DLC adds is drawn without them. Import again with DLC makes them later. "
                             + "Your game files and saves do not change.", "Try anyway", () -> tryAnyway(t)));
                     break;
@@ -3465,16 +3477,16 @@ public final class Library {
                 case BuildListener.FILE_DAMAGED:
                 case BuildListener.WRONG_VERSION:
                 case BuildListener.INVALID_DUMP:
-                    left = PUi.button(a, "Open the game page", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> openSheet.run()));
+                    left = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_open_the_game_page), PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> openSheet.run()));
                     right = null;
                     break;
                 case BuildListener.OUT_OF_SPACE:
-                    left = PUi.button(a, "Free up space", PUi.Kind.TONAL, v -> {
+                    left = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_free_up_space), PUi.Kind.TONAL, v -> {
                         Haptics.play(v, Haptics.Word.CLICK);
                         try { a.startActivity(new android.content.Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS)); }
-                        catch (RuntimeException e) { Toast.makeText(a, "Open Settings › Library › Storage to free some space.", Toast.LENGTH_LONG).show(); }
+                        catch (RuntimeException e) { Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_open_settings_library_storage_to_free), Toast.LENGTH_LONG).show(); }
                     });
-                    right = PUi.button(a, "Retry", PUi.Kind.SOFT, Haptics.on(Haptics.Word.CLICK, v -> openSheet.run()));
+                    right = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_retry), PUi.Kind.SOFT, Haptics.on(Haptics.Word.CLICK, v -> openSheet.run()));
                     break;
                 case BuildListener.NO_KIT: {   // the build kit was not there and not downloaded: nothing was started
                     View[] k = kitButtons(a, () -> resumeBuild(t), t.titleId);
@@ -3484,27 +3496,27 @@ public final class Library {
                 }
                 case BuildListener.STALLED:
                 case BuildListener.CANCELLED:
-                    left = PUi.button(a, "Resume", PUi.Kind.TONAL, v -> resumeBuild(t));   // its haptic is resumeBuild's: the weighty word when it starts, the refusal when not
+                    left = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_resume), PUi.Kind.TONAL, v -> resumeBuild(t));   // its haptic is resumeBuild's: the weighty word when it starts, the refusal when not
                     right = null;
                     break;
                 default:
-                    left = PUi.button(a, "Retry", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> openSheet.run()));
+                    left = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_retry), PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> openSheet.run()));
                     right = null;
             }
         } else {
-            left = PUi.button(a, "Open Builds", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> BuildsPage.open(a, b.titleId)));
-            right = PUi.button(a, "Stop", PUi.Kind.SOFT, v -> stopAsk(name).run());
+            left = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_open_builds), PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> BuildsPage.open(a, b.titleId)));
+            right = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_stop), PUi.Kind.SOFT, v -> stopAsk(name).run());
         }
         PUi.add(c, PUi.pair(a, left, right), 14);
         // a heat pause Go on anyway lifts (#803): the card's own button, first under the bar; the body says why (Prepare.pausedLine)
         if (!b.failed) {
-            buildGoOn = PUi.button(a, "Go on anyway", PUi.Kind.PRIMARY, v -> { Haptics.play(v, Haptics.Word.HEAVY); BuildPipeline.goOnAnyway(a); v.setVisibility(View.GONE); });
+            buildGoOn = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.prepare_go_on_anyway), PUi.Kind.PRIMARY, v -> { Haptics.play(v, Haptics.Word.HEAVY); BuildPipeline.goOnAnyway(a); v.setVisibility(View.GONE); });
             buildGoOn.setContentDescription("Go on anyway: build " + name + " without pausing for heat");
             buildGoOn.setVisibility(View.GONE);
             PUi.add(c, buildGoOn, 10);
         }
         if (!b.failed && docked()) {   // a phone upright has no Screens off in its header: it is here
-            Button off = PUi.button(a, "Screens off", PUi.Kind.QUIET, Haptics.on(Haptics.Word.CLICK, v -> ScreensOff.show(a)));
+            Button off = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_screens_off), PUi.Kind.QUIET, Haptics.on(Haptics.Word.CLICK, v -> ScreensOff.show(a)));
             off.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, R.drawable.ic_screens_off, R.color.bn_accent), null, null, null);
             off.setCompoundDrawablePadding(PUi.dp(a, 6));
             PUi.add(c, off, 8, PUi.wrap());
@@ -3512,14 +3524,14 @@ public final class Library {
         // a build that stopped or failed: its build log, or its newest game run when it has one too (BuildLogUi.shareLog asks which)
         if (b.failed) {
             LinearLayout quiet = PUi.row(a);
-            quiet.addView(PUi.button(a, "Share log", PUi.Kind.QUIET, Haptics.on(Haptics.Word.TICK, v -> BuildLogUi.shareLog(a, b.titleId, name, null, null))), PUi.wrap());
+            quiet.addView(PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_share_log), PUi.Kind.QUIET, Haptics.on(Haptics.Word.TICK, v -> BuildLogUi.shareLog(a, b.titleId, name, null, null))), PUi.wrap());
             // the build queue keeps a stopped game's card until it is built again (issue #348): Dismiss lets it go, and nothing else changes
             BuildQueue q = BuildPipeline.queueNow();
             BuildQueue.Item qi = q == null ? null : q.get(b.id);
             if (qi != null && qi.stopped()) {
                 LinearLayout.LayoutParams dl = PUi.wrap();
                 dl.leftMargin = PUi.dp(a, 8);
-                quiet.addView(PUi.button(a, "Dismiss", PUi.Kind.QUIET, v -> {
+                quiet.addView(PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_dismiss), PUi.Kind.QUIET, v -> {
                     Haptics.play(v, Haptics.Word.TICK);
                     if (build != null && build.id == b.id) build = null;
                     if (!BuildPipeline.remove(a, b.id)) render();
@@ -3536,7 +3548,7 @@ public final class Library {
         if (coverPill != null && !b.failed) coverPill.percent(b.percent);   // the building cover's pill, Compact's words and the large cover's line (the Building filter not chosen)
         for (TextView w : new TextView[] {coverWords, factsBuild}) {
             if (w == null) continue;
-            w.setText(b.failed ? "Build stopped" : PUi.joined("Building", b.percent + " %"));
+            w.setText(b.failed ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.defb_cover_build_stopped) : PUi.joined(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.defb_lib_building), b.percent + " %"));
             w.setTextColor(PUi.col(a, b.failed ? R.color.bn_danger : R.color.bn_accent));
         }
         if (buildStatus == null) return;
@@ -3557,12 +3569,12 @@ public final class Library {
                     : BuildListener.OUT_OF_SPACE.equals(b.code) ? (first.contains("Free up") || first.contains("Free some") ? "" : " Free up some space, then tap Retry.")   // the packer's own sentence says "Free some space" (PrepareText)
                     : BuildListener.STALLED.equals(b.code) || BuildListener.CANCELLED.equals(b.code) ? (first.contains("Resume") ? "" : " Tap Resume to go on from where it stopped.")
                     : BuildListener.TOOL_STOPPED.equals(b.code) || first.contains("Tap ") || first.contains(" tap ") ? "" : " Tap Retry to build again.";   // a first line that says what to tap gets no second instruction
-            buildBody.setText((first.isEmpty() ? "The build stopped." : first) + action);
+            buildBody.setText((first.isEmpty() ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_the_build_stopped) : first) + action);
             buildBar.setVisibility(View.GONE);
             buildPct.setVisibility(View.GONE);
         } else {
             String d = b.detail.trim();
-            buildBody.setText((d.isEmpty() ? "Working" : d.endsWith(".") ? d.substring(0, d.length() - 1) : d) + "." + GOES_ON);
+            buildBody.setText((d.isEmpty() ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_working) : d.endsWith(".") ? d.substring(0, d.length() - 1) : d) + "." + GOES_ON);
             buildBar.setVisibility(View.VISIBLE);
             Motion.progress(buildBar, b.percent, fresh);
             buildPct.setVisibility(View.VISIBLE);
@@ -3663,7 +3675,7 @@ public final class Library {
                 if (mine[0] != 0) { listener(mine[0]).done(ok, message, code); return; }
                 if (dev.peanuts.ctl.Ctl.buildRefused(message)) return;   // a control command asked for this build: the refusal is its answer, not a dialog
                 Haptics.play(anchor(), Haptics.Word.REJECT);
-                new AlertDialog.Builder(a).setTitle("Build").setMessage(message).setPositiveButton("OK", null).show();
+                new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_build)).setMessage(message).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null).show();
             }
         };
     }
@@ -3694,11 +3706,11 @@ public final class Library {
      * was already saved by Prepare and picks up where it stopped, Prepare.java's job.json resume path), and hands it straight to {@link #startBuild}
      */
     void resumeBuild(LibraryScanner.Title t) {
-        if (t == null) { Haptics.play(anchor(), Haptics.Word.REJECT); Toast.makeText(a, "Open the game from Home to resume it.", Toast.LENGTH_LONG).show(); return; }
+        if (t == null) { Haptics.play(anchor(), Haptics.Word.REJECT); Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_open_the_game_from_home_to), Toast.LENGTH_LONG).show(); return; }
         if (GameSheet.differs(a, t)) { GameSheet.importAgain(a, this, t, CompanionPort.forTitle(catalog, t.titleId), null); return; }   // what goes in was changed since (issue #867)
         GameSheet.State s = GameSheet.resumeState(a, t, CompanionPort.forTitle(catalog, t.titleId));
         String why = startBuild(s);
-        if (why != null) { Haptics.play(anchor(), Haptics.Word.REJECT); new AlertDialog.Builder(a).setTitle("Build").setMessage(why).setPositiveButton("OK", null).show(); }
+        if (why != null) { Haptics.play(anchor(), Haptics.Word.REJECT); new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_build)).setMessage(why).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null).show(); }
         else if (building(t.titleId)) Haptics.play(anchor(), Haptics.Word.HEAVY);   // it started (a refusal by the pipeline says so in its own dialog)
     }
 
@@ -3707,11 +3719,11 @@ public final class Library {
      * (Prepare.run0: a failed job whose failure offers Try anyway). The control interface's job try_anyway comes the same way (CtlPort.build)
      */
     void tryAnyway(LibraryScanner.Title t) {
-        if (t == null) { Haptics.play(anchor(), Haptics.Word.REJECT); Toast.makeText(a, "Open the game from Home to try it anyway.", Toast.LENGTH_LONG).show(); return; }
+        if (t == null) { Haptics.play(anchor(), Haptics.Word.REJECT); Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_open_the_game_from_home_to_2), Toast.LENGTH_LONG).show(); return; }
         GameSheet.State s = GameSheet.resumeState(a, t, CompanionPort.forTitle(catalog, t.titleId));
         s.buildAnyway = true;
         String why = startBuild(s);
-        if (why != null) { Haptics.play(anchor(), Haptics.Word.REJECT); new AlertDialog.Builder(a).setTitle("Build").setMessage(why).setPositiveButton("OK", null).show(); }
+        if (why != null) { Haptics.play(anchor(), Haptics.Word.REJECT); new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_build)).setMessage(why).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null).show(); }
         else if (building(t.titleId)) Haptics.play(anchor(), Haptics.Word.HEAVY);
     }
 }

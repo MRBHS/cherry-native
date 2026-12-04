@@ -25,7 +25,7 @@ final class KitsUi {
     private static final String[] LABELS = {"For my games", "For all games", "Only when I build"};
 
     static View row(Activity a) {
-        PUi.Setting r = new PUi.Setting(a, "", "Build kits", null).chevron(a);
+        PUi.Setting r = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_build_kits), null).chevron(a);
         r.value(line(a));
         r.view.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> sheet(a, () -> r.value(line(a)))));
         return r.view;
@@ -52,7 +52,7 @@ final class KitsUi {
         String date = h.isEmpty() || !h.get(0).version.equals(now) ? null : day(h.get(0).date);
         String value = !built.isEmpty() && KitNotes.compare(built, now) < 0 ? "Built with " + built + ". Version " + now + " is ready, rebuild to use it."
                 : Kits.isUnchecked(a, titleId) ? "Not checked, your own file" : now + (date == null ? "" : ", " + date) + (h.isEmpty() ? "" : ". What's new");
-        PUi.Setting r = new PUi.Setting(a, "", "Build kit", null).value(value);
+        PUi.Setting r = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_build_kit), null).value(value);
         if (!h.isEmpty()) { r.chevron(a); r.view.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> history(a, titleId, name, built))); }
         Icons.tile((TextView) r.view.getChildAt(0), "kit");
         return r.view;
@@ -75,7 +75,7 @@ final class KitsUi {
             PUi.add(n++ < SHOWN ? wrap : older, e, 10);
         }
         if (n > SHOWN) {
-            android.widget.Button more = PUi.button(a, n == SHOWN + 1 ? "Show the older version" : "Show " + (n - SHOWN) + " older versions", PUi.Kind.QUIET, null);
+            android.widget.Button more = PUi.button(a, n == SHOWN + 1 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_show_the_older_version) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_show) + (n - SHOWN) + " older versions", PUi.Kind.QUIET, null);
             more.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> {
                 more.setVisibility(View.GONE);
                 older.setVisibility(View.VISIBLE);
@@ -86,8 +86,8 @@ final class KitsUi {
             older.setFocusable(true);
             wrap.addView(older, PUi.fill());
         }
-        if (h.isEmpty()) PUi.add(wrap, PUi.body(a, "No history for this game's build kit yet."), 10);
-        PUi.sheet(a, "What's new in the build kit", wrap).setPositiveButton("Close", null).show();
+        if (h.isEmpty()) PUi.add(wrap, PUi.body(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_no_history_for_this_game_s_build)), 10);
+        PUi.sheet(a, "What's new in the build kit", wrap).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_close), null).show();
     }
 
     private static final int SHOWN = 3;
@@ -142,8 +142,8 @@ final class KitsUi {
 
     /** Settings › App › Updates › Mod kits, in an APK that brings its build kits: downloads of newer mod kits, a check now, and Use a kit file… */
     static View modRow(Activity a) {
-        PUi.Setting r = new PUi.Setting(a, "", "Mod kits", null).chevron(a);
-        Runnable line = () -> r.value(Kits.allowed(a) ? "Newer ones are downloaded on Wi-Fi" : "Off, nothing is downloaded");
+        PUi.Setting r = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_mod_kits), null).chevron(a);
+        Runnable line = () -> r.value(Kits.allowed(a) ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_newer_ones_are_downloaded_on_wi_fi) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_off_nothing_is_downloaded));
         line.run();
         r.view.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> modSheet(a, line)));
         return r.view;
@@ -152,27 +152,27 @@ final class KitsUi {
     private static void modSheet(Activity a, Runnable changed) {
         LinearLayout wrap = new LinearLayout(a);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(wrap, PUi.body(a, "A mod kit converts a whole mod, such as CTGP Deluxe, for your version of the game. The app brings mod kits. Newer versions are downloaded "
+        PUi.add(wrap, PUi.body(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_a_mod_kit_converts_a_whole_mod)
                 + "only when you allow it, and an installed mod changes only when you update it in the game's Mods & Cheats."), 0);
         android.widget.Switch allow = new android.widget.Switch(a);
-        allow.setText(PUi.joined("Download mod kits", "From Peanuts Native's releases on GitHub. Off, nothing is downloaded"));
+        allow.setText(PUi.joined(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_download_mod_kits), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_from_peanuts_native_s_releases_on_github)));
         allow.setChecked(Kits.allowed(a));
         allow.setMinHeight(PUi.dp(a, 48));
         PUi.add(wrap, allow, 8);
         TextView state = PUi.body(a, "");
         state.setVisibility(View.GONE);
         PUi.add(wrap, state, 8);
-        PUi.Setting check = new PUi.Setting(a, "", "Check now", null).chevron(a);
+        PUi.Setting check = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_check_now), null).chevron(a);
         Runnable show = () -> { boolean on = Kits.allowed(a); check.view.setEnabled(on); check.view.setAlpha(on ? 1f : 0.4f); };
         Runnable look = () -> {
-            state.setText("Checking.");
+            state.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_checking));
             state.setVisibility(View.VISIBLE);
             android.content.Context app = a.getApplicationContext();
             new Thread(() -> {
                 int before = ModKits.count(app);
                 boolean ok = ModKits.refresh(app, s -> android.util.Log.i("peanuts", s));
                 boolean more = ModKits.count(app) > before;
-                a.runOnUiThread(() -> state.setText(!ok ? "The list of mod kits could not be downloaded. The mod kits on this device stay as they are."
+                a.runOnUiThread(() -> state.setText(!ok ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_the_list_of_mod_kits_could_not)
                         : more ? "Checked. There is a newer mod kit. The game's Mods & Cheats shows it." : "Checked. There is no newer mod kit."));
             }, "mod-kits").start();
         };
@@ -187,20 +187,20 @@ final class KitsUi {
         });
         Icons.tile((TextView) check.view.getChildAt(0), "update");
         PUi.add(wrap, check.view, 8);
-        PUi.Setting file = new PUi.Setting(a, "", "Use a kit file…", Haptics.on(Haptics.Word.TICK, v -> KitImportUi.pick(a, null)))
-                .value("A mod kit downloaded on another device").chevron(a);
+        PUi.Setting file = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_use_a_kit_file), Haptics.on(Haptics.Word.TICK, v -> KitImportUi.pick(a, null)))
+                .value(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_a_mod_kit_downloaded_on_another_device)).chevron(a);
         Icons.tile((TextView) file.view.getChildAt(0), "folder");
         PUi.add(wrap, file.view, 4);
-        PUi.sheet(a, "Mod kits", wrap).setPositiveButton("Done", null).show();
+        PUi.sheet(a, "Mod kits", wrap).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_done), null).show();
     }
 
     private static void sheet(Activity a, Runnable changed) {
         LinearLayout wrap = new LinearLayout(a);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(wrap, PUi.body(a, "A game's build kit holds its shader list and fixes. Kept on the phone, a build starts at once and works without internet. "
+        PUi.add(wrap, PUi.body(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_a_game_s_build_kit_holds_its)
                 + "Mod kits, which convert a whole mod such as CTGP Deluxe, are checked with them."), 0);
         android.widget.Switch allow = new android.widget.Switch(a);
-        allow.setText(PUi.joined("Download build kits", "From Peanuts Native's releases on GitHub. Off, nothing is downloaded, and a game builds only with a kit already here or a kit file"));
+        allow.setText(PUi.joined(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_download_build_kits), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_from_peanuts_native_s_releases_on_github_2)));
         allow.setChecked(Kits.allowed(a));
         allow.setMinHeight(PUi.dp(a, 48));
         PUi.add(wrap, allow, 8);
@@ -219,19 +219,19 @@ final class KitsUi {
         }
         PUi.add(wrap, g, 8);
         android.widget.Switch mobile = new android.widget.Switch(a);
-        mobile.setText("Use mobile data");
+        mobile.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_use_mobile_data));
         mobile.setChecked(PeanutsPrefs.kitsMobile(a));
         mobile.setMinHeight(PUi.dp(a, 48));
         PUi.add(wrap, mobile, 8);
         TextView state = PUi.body(a, "");
         PUi.add(wrap, state, 8);
         Runnable[] after = new Runnable[1];   // the dialog's end: this sheet's line and the row's
-        PUi.Setting check = new PUi.Setting(a, "", "Check now", Haptics.on(Haptics.Word.TICK, v -> { KitsAhead.now(a); download(a, after[0]); })).chevron(a);
+        PUi.Setting check = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_check_now), Haptics.on(Haptics.Word.TICK, v -> { KitsAhead.now(a); download(a, after[0]); })).chevron(a);
         Runnable show = () -> {
             boolean on = Kits.allowed(a);
             Collection<String> want = KitsAhead.wanted(a);
             long[] s = Kits.status(a, want);
-            state.setText(!on ? "Nothing is downloaded until you turn on Download build kits." : PeanutsPrefs.kitsAhead(a).equals("build") || s[1] == 0 ? ""
+            state.setText(!on ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_nothing_is_downloaded_until_you_turn_on) : PeanutsPrefs.kitsAhead(a).equals("build") || s[1] == 0 ? ""
                     : s[0] == 0 ? "None of these " + s[1] + " build kits is on this phone yet." : s[0] + " of " + s[1] + " build kits on this phone, " + BuildLogBundle.size(s[2]) + ".");
             state.setVisibility(state.length() == 0 ? View.GONE : View.VISIBLE);
             for (int i = 0; i < g.getChildCount(); i++) g.getChildAt(i).setEnabled(on);
@@ -268,18 +268,18 @@ final class KitsUi {
         });
         Icons.tile((TextView) check.view.getChildAt(0), "update");
         PUi.add(wrap, check.view, 8);
-        PUi.Setting file = new PUi.Setting(a, "", "Use a kit file…", Haptics.on(Haptics.Word.TICK, v -> KitImportUi.pick(a, show)))
-                .value("A kit downloaded on another device, for building without internet").chevron(a);
+        PUi.Setting file = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_use_a_kit_file), Haptics.on(Haptics.Word.TICK, v -> KitImportUi.pick(a, show)))
+                .value(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_a_kit_downloaded_on_another_device_for)).chevron(a);
         Icons.tile((TextView) file.view.getChildAt(0), "folder");
         PUi.add(wrap, file.view, 4);
         if (Kits.uncheckedCount(a) > 0) {
-            PUi.Setting stop = new PUi.Setting(a, "", "Stop using kit files that are not checked", null).chevron(a)
+            PUi.Setting stop = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_stop_using_kit_files_that_are_not), null).chevron(a)
                     .value(Kits.uncheckedCount(a) == 1 ? "1 game builds with one" : Kits.uncheckedCount(a) + " games build with one");
             Icons.tile((TextView) stop.view.getChildAt(0), "close");
             stop.view.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> { Kits.removeUnchecked(a); stop.view.setVisibility(View.GONE); show.run(); }));
             PUi.add(wrap, stop.view, 4);
         }
-        PUi.sheet(a, "Build kits", wrap).setPositiveButton("Done", null).show();
+        PUi.sheet(a, "Build kits", wrap).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_done), null).show();
         if (KitsAhead.running()) progress(a, after[0]);   // a download goes on: its dialog again, as it is now
     }
 
@@ -309,7 +309,7 @@ final class KitsUi {
         TextView amount = PUi.small(a, ""), game = PUi.small(a, "");
         PUi.add(box, amount, 8);
         PUi.add(box, game, 2);
-        android.app.AlertDialog d = PUi.sheet(a, "Downloading build kits", box).setPositiveButton("Hide", null).setNegativeButton("Cancel", null).show();
+        android.app.AlertDialog d = PUi.sheet(a, "Downloading build kits", box).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_hide), null).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), null).show();
         shown = d;
         android.widget.Button yes = d.getButton(android.app.AlertDialog.BUTTON_POSITIVE), no = d.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
         Runnable[] fill = new Runnable[1];
@@ -317,16 +317,16 @@ final class KitsUi {
             Kits.Tally t = KitsAhead.run();
             if (a.isDestroyed() || t == null) { KitsAhead.unlisten(fill[0]); return; }
             boolean on = t.end == null;
-            d.setTitle(on ? "Downloading build kits" : "Build kits");
+            d.setTitle(on ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_downloading_build_kits) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_build_kits));
             amount.setVisibility(on && t.of > 0 ? View.VISIBLE : View.GONE);
             game.setVisibility(on && t.now != null ? View.VISIBLE : View.GONE);
             bar.setIndeterminate(on && t.of == 0);
             bar.setProgress(t.permille());
             bar.setVisibility(on || t.end != Kits.Tally.End.OFF && t.of > 0 ? View.VISIBLE : View.GONE);
             if (on) {
-                head.setText(t.stop ? "Stopping." : t.of == 0 ? "Checking which build kits are missing." : t.have + " of " + t.of + " build kits on this phone");
+                head.setText(t.stop ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_stopping) : t.of == 0 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_checking_which_build_kits_are_missing) : t.have + " of " + t.of + " build kits on this phone");
                 amount.setText(BuildLogBundle.size(t.bytes()) + " of " + BuildLogBundle.size(t.ofBytes));
-                if (t.now != null) game.setText("Downloading " + Upstream.profiles().getOrDefault(t.now, t.now));
+                if (t.now != null) game.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_downloading) + Upstream.profiles().getOrDefault(t.now, t.now));
                 button(yes, "Hide", d::dismiss);
                 button(no, "Cancel", t.stop ? null : () -> { KitsAhead.stop(a); fill[0].run(); });
             } else {
@@ -335,24 +335,24 @@ final class KitsUi {
                 Runnable again = () -> { KitsAhead.start(a, false); fill[0].run(); };
                 switch (t.end) {
                     case ALL:
-                        head.setText(s[1] == 0 ? "None of your games has a build kit to download yet." : "All " + s[1] + " build kits are on this phone (" + BuildLogBundle.size(s[2]) + ").");
+                        head.setText(s[1] == 0 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_none_of_your_games_has_a_build) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_all) + s[1] + " build kits are on this phone (" + BuildLogBundle.size(s[2]) + ").");
                         button(yes, "Done", d::dismiss); button(no, null, null);
                         break;
                     case METERED:
-                        head.setText("There is no Wi-Fi, and Use mobile data is off, so the build kits wait for Wi-Fi. " + here);
+                        head.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_there_is_no_wi_fi_and_use) + here);
                         button(yes, "Use mobile data this time", () -> { KitsAhead.start(a, true); fill[0].run(); });
                         button(no, "Wait for Wi-Fi", () -> { KitsAhead.now(a); d.dismiss(); });
                         break;
                     case OFFLINE:
-                        head.setText("GitHub could not be reached, so nothing more was downloaded. Check the connection, then try again. " + here);
+                        head.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_github_could_not_be_reached_so_nothing) + here);
                         button(yes, "Try again", again); button(no, "Close", d::dismiss);
                         break;
                     case STOPPED:
-                        head.setText("Stopped. " + here + " The one that was downloading was not kept.");
+                        head.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_stopped) + here + " The one that was downloading was not kept.");
                         button(yes, "Go on", again); button(no, "Close", d::dismiss);
                         break;
                     case OFF:
-                        head.setText("Download build kits is off, so nothing is downloaded.");
+                        head.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_download_build_kits_is_off_so_nothing));
                         button(yes, "Close", d::dismiss); button(no, null, null);
                         break;
                     default:

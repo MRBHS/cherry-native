@@ -137,12 +137,30 @@ __attribute__((weak)) void nvn_dirty_unhold(void);
 #define CV_HOLD_PAGES(a, n) ((void)0)
 #define CV_UNHOLD_PAGES() ((void)0)
 #endif
+// A native-aspect variant (Fire Emblem Fortune's Weave's 4:3) shows the game's 16:9 frame at a taller shape, and the game draws its movies over the whole frame, so they came
+// out stretched tall (hle_movie.c's letterbox covers movie::Decoder only; this game's movies come through these pools). A 16:9 picture is written letterboxed instead:
+// scaled to md_lb_factor() of the height (3/4 at 4:3), centred, black rows above and below, the rows picked nearest as in hle_movie.c. DM_MOVIE_LETTERBOX=0 turns it off
+static void pool_lb_write(cv_pool *p, uint8_t *dst, uint32_t stride, const vpx_image_t *im, float f) {
+    const uint8_t *src = im->user_priv && im->d_w == p->w && im->d_h == p->h ? im->user_priv : NULL;
+    uint8_t *tmp = NULL; size_t rowb = (size_t)p->w * 4;
+    if (!src) { if (!(tmp = malloc(rowb * p->h))) return; md_rgba(im, tmp, p->w, p->h); src = tmp; }
+    int rows = (int)p->h, hc = (int)(rows * f + 0.5f), top = (rows - hc) / 2;
+    for (int y = 0; y < rows; y++) {
+        uint8_t *d = dst + (size_t)y * stride;
+        if (y < top || y >= top + hc) { for (size_t k = 0; k < rowb; k += 4) { d[k] = d[k + 1] = d[k + 2] = 0; d[k + 3] = 255; } continue; }
+        int sr = (int)((y - top) / f); if (sr >= rows) sr = rows - 1;
+        memcpy(d, src + (size_t)sr * rowb, rowb);
+    }
+    free(tmp);
+}
 static void pool_native_write(cv_pool *p, uint32_t i, const vpx_image_t *im, int hold) {
     if (!p->mem || (i + 1) * native_size(p->w, p->h) > p->size) return;
     uint8_t *dst = p->mem + i * native_size(p->w, p->h);
     uint32_t stride = native_stride(p->w);
+    float lb = (uint64_t)p->w * 9 == (uint64_t)p->h * 16 ? md_lb_factor() : 1;   // 16:9 pictures only
     if (hold) CV_HOLD_PAGES(dst, (size_t)stride * p->h);
-    if (im->user_priv && im->d_w == p->w && im->d_h == p->h) {   // converted already (rgba_early)
+    if (lb < 1) pool_lb_write(p, dst, stride, im, lb);
+    else if (im->user_priv && im->d_w == p->w && im->d_h == p->h) {   // converted already (rgba_early)
         if (stride == (uint32_t)p->w * 4) memcpy(dst, im->user_priv, (size_t)p->w * p->h * 4);
         else for (uint32_t y = 0; y < p->h; y++) memcpy(dst + (size_t)y * stride, (uint8_t *)im->user_priv + (size_t)y * p->w * 4, (size_t)p->w * 4);
     }
@@ -205,6 +223,7 @@ static void drain_from(cv_dec *d, int took, int before) {
             if (b->pool && b->pidx < b->pool->count) { pool_native_write(b->pool, b->pidx, im, d->codec == CV_AV1 && mav1_async(d->av1)); free(im->user_priv); im->user_priv = NULL;
                 if (b->pool->img[b->pidx]) cv_img_free(b->pool->img[b->pidx]); b->pool->img[b->pidx] = im; } else cv_img_free(im);
             if (!d->pictures++) LOG("[codec] %s decoder %u: first picture %ux%u into buffer %u", k_cv_name[d->codec], d->id, b->w, b->h, i);
+            dm_movie_picture(d, "nn::codec", ts, 0);   // the frame step follows its rate (hle_movie.c dm_movie_hz); its times are in ns
         } else { b->w = b->h = 0; b->ts = 0; b->eos = 1; d->eos_pending = 0; }
         if (b->eos) LOG("[codec] %s decoder %u: end of stream after %llu pictures", k_cv_name[d->codec], d->id, (unsigned long long)d->pictures);
         b->filled = 1; b->filled_gen = b->gen; d->seen[i] = 0; d->st.nfill++;
@@ -418,7 +437,7 @@ static Result cv_dec_init(void *t, int codec, uint16_t w, uint16_t h, uint32_t i
     d->event = (uint8_t *)t + CV_EVENT_OFF; hle_bind_system_event(d->event, 0); hle_signal_system_event(d->event);
     if (cv_thread_on()) { if (!pthread_create(&d->th, NULL, cv_worker, d)) d->th_ok = 1; else LOG("[RED] nn::codec: the decode thread did not start: packets decode on the submitting thread"); }
     *(cv_dec **)t = d;
-    LOG("[codec] %s decoder %u: %ux%u, input format %u, output format %u%s (%s on the host, %s)", k_cv_name[codec], d->id, w, h, in, out,
+    LOG("[codec] %s decoder %u at %.1f s: %ux%u, input format %u, output format %u%s (%s on the host, %s)", k_cv_name[codec], d->id, dm_rel_s(), w, h, in, out,
         d->csd_n ? ", with parameter sets" : "", codec == CV_AV1 ? mav1_backend(d->av1) : codec == CV_H264 ? "VideoToolbox" : "libvpx",
         d->th_ok ? "on a decode thread of its own" : "on the submitting thread (DM_CODEC_THREAD=0)");
     return 0;
@@ -429,6 +448,8 @@ static Result cv_dec_fin(void *t) {
         pthread_mutex_lock(&d->mu); cv_qwait(d); d->quit = 1; pthread_cond_broadcast(&d->qcv); pthread_mutex_unlock(&d->mu);
         pthread_join(d->th, NULL);   // (th_ok stays set: the last stats line still names the decode thread)
     }
+    dm_movie_stopped(d);   // its movie ends now: the frame step's cap need not wait out MD_PLAYING_NS (hle_movie.c)
+    LOG("[codec] %s decoder %u finalized at %.1f s: %llu packets in, %llu pictures out", k_cv_name[d->codec], d->id, dm_rel_s(), (unsigned long long)d->submits, (unsigned long long)d->pictures);
     pthread_mutex_lock(&g_cv_mu); g_cv[d->id - 1] = NULL; pthread_mutex_lock(&d->mu); if (cv_stat_on()) cv_stat_flush(d, now_ns(), " (the last, at Finalize)"); pthread_mutex_unlock(&d->mu); pthread_mutex_unlock(&g_cv_mu);   // no sync handle lookup is still inside
     if (d->codec != CV_H264 && d->codec != CV_AV1 && d->vpx_ok) vpx_codec_destroy(&d->vpx);
     if (d->avc) mavc_free(d->avc);
@@ -464,9 +485,11 @@ static Result cv_dec_unreg(void *t, uint32_t i) {   // the buffer leaves the dec
     pthread_mutex_unlock(&d->mu);
     return 0;
 }
-static Result cv_dec_reset(void *t) {   // Stop / Flush: pictures not yet given to a buffer and a pending end of stream are dropped, the decoder starts over at the next key frame
+static Result cv_dec_reset(void *t, int stop) {   // Stop / Flush: pictures not yet given to a buffer and a pending end of stream are dropped, the decoder starts over at the next key frame
     cv_dec *d = cv_of(t); if (!d) return 0;
+    { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32) LOG("[codec] %s decoder %u stopped or flushed at %.1f s: %llu packets in, %llu pictures out so far", k_cv_name[d->codec], d->id, dm_rel_s(), (unsigned long long)d->submits, (unsigned long long)d->pictures); }
     pthread_mutex_lock(&d->mu);
+    if (stop) dm_movie_stopped(d);   // its movie ends now (under the lock drain_from holds, so no picture of it renews it); a Flush (a seek, a loop) keeps the movie playing
     if (d->th_ok) cv_qwait(d);   // queued packets dropped, a decode running finishes (its pictures given up) before the codec starts over
     for (int i = 0; i < d->nheld; i++) cv_img_free(d->held[i]);
     if (cv_stat_on()) { cv_stat_flush(d, now_ns(), " (to Stop / Flush)"); d->st.last_pic_ns = 0; }
@@ -480,6 +503,7 @@ static Result cv_dec_reset(void *t) {   // Stop / Flush: pictures not yet given 
 // then counts only later signals: with none at Start it never sent a packet, and every movie stayed black, with the game waiting behind it
 static Result cv_dec_start(void *t) {
     cv_dec *d = cv_of(t); if (!d) return CV_R(2004);
+    { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32) LOG("[codec] %s decoder %u started at %.1f s", k_cv_name[d->codec], d->id, dm_rel_s()); }
     pthread_mutex_lock(&d->mu);
     if (d->event && cv_load(d) < cv_ready_at(d)) hle_signal_system_event(d->event);
     pthread_mutex_unlock(&d->mu);
@@ -697,8 +721,8 @@ static Result cv_dec_encrypted(void) { static int once; if (!once++) LOG("[RED] 
     HLE_FORCE(s_reg, "a buffer of the host decoder, acquirable at once", Result, h_cv_##tag##reg, void *t, uint32_t i, void *pool, uint32_t pidx) { return cv_dec_reg(t, i, pool, pidx); } \
     HLE_FORCE(s_unreg, "the buffer leaves the host decoder", Result, h_cv_##tag##unreg, void *t, uint32_t i) { return cv_dec_unreg(t, i); } \
     HLE_FORCE(s_start, "the host decoder decodes on submission; ready for packets from here on", Result, h_cv_##tag##start, void *t) { return cv_dec_start(t); } \
-    HLE_FORCE(s_stop, "drops undelivered pictures", Result, h_cv_##tag##stop, void *t) { return cv_dec_reset(t); } \
-    HLE_FORCE(s_flush, "drops undelivered pictures", Result, h_cv_##tag##flush, void *t) { return cv_dec_reset(t); } \
+    HLE_FORCE(s_stop, "drops undelivered pictures", Result, h_cv_##tag##stop, void *t) { return cv_dec_reset(t, 1); } \
+    HLE_FORCE(s_flush, "drops undelivered pictures", Result, h_cv_##tag##flush, void *t) { return cv_dec_reset(t, 0); } \
     HLE_FORCE(s_ev, "signalled while the host decoder takes packets", Result, h_cv_##tag##event, void **out, void *t) { return cv_dec_event(out, t); } \
     HLE_FORCE(s_sub, "decodes the packet on the submitting thread", Result, h_cv_##tag##submit, uint64_t *out, void *t, const void *data, uint64_t size, int64_t ts, bool eos) { return cv_dec_submit(out, t, data, size, ts, eos); } \
     HLE_FORCE(s_enc, "protected streams are not served", Result, h_cv_##tag##enc, void) { return cv_dec_encrypted(); } \

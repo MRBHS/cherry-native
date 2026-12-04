@@ -102,8 +102,12 @@ def main():
     jobs.append((mainnso, 'main'))
     print(f'{len(jobs) - 1} RomFS files and main to read', flush=True)
     shaders, loose, bad, hold = {}, [], [], []
-    with cf.ProcessPoolExecutor(int(os.environ.get('J', '8'))) as ex:
-        for job, (sh, lo, why) in zip(jobs, ex.map(scan, jobs, chunksize=16)):
+    try: import _multiprocessing  # noqa: F401
+    except ImportError: mp = False
+    else: mp = int(os.environ.get('J', '8')) > 1
+    # EVOLVED: 274 §1 — no worker processes where the Python has none (the phone) or J is 1: this process, one job after the other
+    with (cf.ProcessPoolExecutor(int(os.environ.get('J', '8'))) if mp else cf.ThreadPoolExecutor(1)) as ex:
+        for job, (sh, lo, why) in zip(jobs, ex.map(scan, jobs) if not mp else ex.map(scan, jobs, chunksize=16)):
             for k, v in sh.items(): shaders.setdefault(k, v)
             loose += lo
             if why: bad.append(why)

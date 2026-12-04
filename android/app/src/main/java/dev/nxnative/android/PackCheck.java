@@ -126,6 +126,7 @@ final class PackCheck {
     private static Boolean codeNow(Context c, Pack p, File game) {
         Map<String, byte[]> t = tools(c);
         if (t == null) return null;
+        if (dev.nxnative.android.Chains.s1(p.titleId)) return null;   // 297 S1: a Switch 1 pack is keyed by the S1 rewriter (s1/ in tools.zip), which this check does not load: not judged here, the S1 pack step checks it
         String gd = "dm/games/" + p.titleId + "/";
         if (!t.containsKey(gd + "game.tsv")) return null;   // the APK carries the profiles of its own games only: another game's pack is not this APK's to judge
         byte[] packGt = null;   // the game.tsv the pack was made with (pack_android.py copies it after the rewrite): an earlier formula's key counts with it (RewriteKey)
@@ -138,7 +139,7 @@ final class PackCheck {
             if (!nso.exists()) return null;
             try {
                 String have = new String(Files.readAllBytes(kf.toPath()), StandardCharsets.UTF_8).trim();
-                List<String> ok = RewriteKey.keys(t, BuildConfig.NX_REWRITER.split(" "), gd, m, nso::hash, packGt);
+                List<String> ok = RewriteKey.keys(t, dev.nxnative.android.Chains.REWRITER(p.titleId).split(" "), gd, m, nso::hash, packGt);
                 if (!ok.contains(have)) return false;   // this rewriter's key, an equivalent one's, an earlier formula's (RewriteKey)
                 // The profile's variants of this module (game.tsv variant rows: a native 4:3 mod), rewritten into <pack>/<variant>/ and keyed "<module key> variant=<name>"
                 // (pack_android.py rewrite_variants): a pack from before the variant, or with a stale one, is out of date too (Prepare again adds it)
@@ -183,7 +184,7 @@ final class PackCheck {
                 String n = e.getName();
                 boolean want = n.startsWith("dm/tools/") && n.indexOf('/', 9) < 0 || n.startsWith(RewriteKey.EQUIV) && n.indexOf('/', RewriteKey.EQUIV.length()) < 0
                         || n.startsWith("dm/games/") && (n.endsWith("/patches.py") || n.endsWith("/game.tsv"));
-                if (want && !e.isDirectory()) out.put(n, Streams.readAll(z));   // PEANUTS: Android 12 (Streams: the same call from API 33)
+                if (want && !e.isDirectory()) out.put(n, Streams.readAll(z));
             }
         } catch (IOException e) {
             return null;

@@ -13,10 +13,10 @@ int dm_opmode(void) {
     return m;
 }
 // ---------- System notification queue (AppletMessage): front end state changes → fetched by the game every frame with TryPopNotificationMessage ----------
-// Message numbers the host sends: 15 focus change, 30 operation mode change, 31 performance mode change, 300 graphics scale change (Switch 2 SDKs: the games' notification
-// handlers take 300 to oe::GetCurrentGraphicsScale, as 30 to GetOperationMode and 31 to GetPerformanceMode: Mario Kart World 1.8.0 main+0x29957b8, Ocarina of Time
-// main+0x3bc038c, Splatoon Raiders main+0x3e91528)
-enum { MSG_FOCUS = 15, MSG_OPMODE = 30, MSG_PERFMODE = 31, MSG_GFXSCALE = 300 };
+// Message numbers the host sends: 15 focus change, 30 operation mode change, 31 performance mode change, 95 startup logo disappeared, 300 graphics scale change (Switch 2
+// SDKs: the games' notification handlers take 300 to oe::GetCurrentGraphicsScale, as 30 to GetOperationMode and 31 to GetPerformanceMode: Mario Kart World 1.8.0 main+0x29957b8,
+// Ocarina of Time main+0x3bc038c, Splatoon Raiders main+0x3e91528)
+enum { MSG_FOCUS = 15, MSG_OPMODE = 30, MSG_PERFMODE = 31, MSG_STARTUP_LOGO = 95, MSG_GFXSCALE = 300 };
 #define MQ 32
 static pthread_mutex_t g_mq_lock = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_mq_cond = PTHREAD_COND_INITIALIZER;   // cond: wakes the blocking PopNotificationMessage
 static uint32_t g_mq[MQ]; static int g_mqh, g_mqn;
@@ -42,7 +42,8 @@ static void mq_push_(uint32_t m) {
     // 15/30/31/300 are invalidation notifications meaning "query the current state", not events carrying historical values.
     // While one of the same type has not been taken yet, the first queue position is kept: a consumer loop only reads the latest state, repeated notifications write back the same thing, and with the same size there is no further resize.
     // Only these four state notifications are merged; future per-occurrence events (such as Resume/Exit) must not use this rule.
-    // Legitimate producers only send these four, so at most four items are pending, and any number of focus losses/restores no longer hits the 32-slot limit; after a pop, new changes are enqueued as usual.
+    // Legitimate state producers only send these four, so at most four of them are pending, and any number of focus losses/restores no longer hits the 32-slot limit; after a pop, new changes are enqueued as usual.
+    // Per-occurrence messages (95, startup logo disappeared) keep a position each.
     if (m == MSG_FOCUS || m == MSG_OPMODE || m == MSG_PERFMODE || m == MSG_GFXSCALE)
         for (int i = 0; i < g_mqn; i++)
             if (g_mq[(g_mqh + i) % MQ] == m) { pthread_mutex_unlock(&g_mq_lock); return; }
@@ -90,14 +91,20 @@ void dm_focus_set(int st) {
 }
 static int opmode(void) { return dm_opmode(); }
 
+// The SDK's backlight calls dereference am's absent CommonStateGetter.
+// The host does not control a Switch LCD; leave the host display on.
+HLE_FORCE("_ZN2nn2oe20SwitchLcdBacklightOnEv", "turn the handheld screen on (through am); the host has no Switch LCD", void, h_oe_LcdOn, void) {}
+HLE_FORCE("_ZN2nn2oe21SwitchLcdBacklightOffEv", "turn the handheld screen off (through am); the host has no Switch LCD", void, h_oe_LcdOff, void) {}
 // Screenshot / video recording switches: the host has no system screenshot service, no-op
 // Star Fox (SDK 21): the game marks the sections where it shows the player's own photographs (GameChat's camera pictures on screen); the system keeps those out of captures. No captures here
 HLE_FORCE("_ZN2nn2oe32BeginPresentPhotographedContentsEv", "photographed contents on screen: noted nowhere (no capture service)", void, h_oe_PhotoBegin, void) {}
 HLE_FORCE("_ZN2nn2oe30EndPresentPhotographedContentsEv", "photographed contents off screen", void, h_oe_PhotoEnd, void) {}
-HLE_FORCE_BIG("_ZN2nn2oe41ExitApplicationAndGoBackToInStoreDemoMenuEv", "the in-store demo's exit: the host runs no demo menu, the call is logged and ignored", void, h_oe_DemoExit, void) {   // PEANUTS: on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
+HLE_FORCE("_ZN2nn2oe41ExitApplicationAndGoBackToInStoreDemoMenuEv", "the in-store demo's exit: the host runs no demo menu, the call is logged and ignored", void, h_oe_DemoExit, void) {
     static int once; if (!once++) LOG("[RED] oe: ExitApplicationAndGoBackToInStoreDemoMenu called: ignored (no in-store demo menu)");
 }
 HLE_FORCE("_ZN2nn2oe17FinishStartupLogoEv", "dismiss the system boot screen (through the am application proxy); the host has no boot screen", void, h_oe_FinishLogo, void) {}   // Metroid Dread calls it at main+0xadfed0
+HLE_FORCE("_ZN2nn2oe35EnableStartupLogoDisappearedMessageEv", "startup logo is already absent: deliver its notification through the host's queue, without an am proxy",
+          void, h_oe_EnableStartupLogoMessage, void) { mq_push(MSG_STARTUP_LOGO); }
 // am retains the requested inactivity extension even when auto-sleep is disabled.
 // SDK 12.3.9 maps the normal setter to mode 1, Unsafe to mode 2, and false to 0.
 // Xenoblade Chronicles 3 reads it after the opening movie (sdk+0x3391f0).
@@ -115,7 +122,7 @@ HLE_FORCE("_ZN2nn2oe21TryPopLaunchParameterEPmPvm", "launch parameter: none", un
 // (null read in applet::GetPreviousProgramIndex right after the window setup); -1 = launched from the home menu
 HLE_FORCE("_ZN2nn2oe23GetPreviousProgramIndexEv", "previous program index: launched from HOME, -1", int, h_oe_PrevProgram, void) { return -1; }
 // Launch another program of a multi-program application (Octopath Traveler 0 imports it); on hardware it does not return. The host has only this program: logged, and the game carries on
-HLE_FORCE_BIG("_ZN2nn2oe14ExecuteProgramEiPKvm", "launch another program of the application: the host runs only this one (logged)", void, h_oe_ExecProgram, int index, const void *param, size_t n) {   // PEANUTS: on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
+HLE_FORCE("_ZN2nn2oe14ExecuteProgramEiPKvm", "launch another program of the application: the host runs only this one (logged)", void, h_oe_ExecProgram, int index, const void *param, size_t n) {
     (void)param; LOG("[RED] oe::ExecuteProgram(%d, %zu bytes of parameters): the host runs only this program; the game carries on", index, n);
 }
 HLE_FORCE("_ZN2nn2oe16DisableRecordingEv", "video recording switch; the host has no system recording", void, h_oe_DisableRec, void) {}
@@ -193,7 +200,7 @@ static void *g_defres_ev[DEFRES_EV]; static _Atomic int g_defres_n;
 // m -1 keeps the mode; scale -2 keeps the setting, 3 follows the mode, 0-2 holds that scale in every mode; size -1 keeps the graphics size, else w << 16 | h (0: the game's own).
 // A size change posts 300 like a scale change, once with it: the panel's switch from 540p to 1080p changes both, and two notifications made the game draw 720p in between
 static int gfx_size_store(int64_t v);   // below: 1 when the size changed
-__attribute__((weak)) void dm_hid_opmode_changed(void) {}   // PEANUTS: hle_hid.c; the weak default is for builds without it (the unit tests that include this file)
+__attribute__((weak)) void dm_hid_opmode_changed(void) {}   // hle_hid.c; the weak default is for builds without it (the unit tests that include this file)
 static pthread_mutex_t g_state_lock = PTHREAD_MUTEX_INITIALIZER;   // two producers (the panel, an overheat downgrade) do not interleave their read and store
 static void oe_state_set(int m, int scale, int64_t size) {
     pthread_mutex_lock(&g_state_lock);
@@ -208,7 +215,7 @@ static void oe_state_set(int m, int scale, int64_t size) {
         if (g_ntf_opmode) mq_push(MSG_OPMODE);
         if (g_ntf_perfmode && !DM_GAME_PERF_BOOST) mq_push(MSG_PERFMODE);   // the performance mode follows the operation mode (profile perf_mode boost: always Boost, it does not change)
         int n = atomic_load(&g_defres_n); for (int i = 0; i < n; i++) hle_signal_system_event(g_defres_ev[i]);
-        dm_hid_opmode_changed();   // PEANUTS: player 1's controller moves between No1 and Handheld with the mode: the style events fire, as on the console
+        dm_hid_opmode_changed();   // player 1's controller moves between No1 and Handheld with the mode: the style events fire, as on the console
     }
     if ((scale_changed || size_changed) && g_ntf_gfxscale) mq_push(MSG_GFXSCALE);
 }
@@ -254,14 +261,14 @@ static int gfx_size_store(int64_t v) {   // under g_state_lock (oe_state_set)
 // The frame length the game aims at (Switch 2 SDKs): oe::SetGraphicsTargetFrameRate maps up to 59 fps to mode 1, up to 119 to mode 2 and above to mode 3, SetGraphicsTargetFrameRateAuto
 // to mode 0, and both call this, which locks the gs graphics server's context and sends it the mode. The host has no graphics server (nv::InitializeGraphics), so the context is null and
 // the lock crashed: Hyrule Warriors: Age of Imprisonment sets 60 / its present interval at boot (main+0x1e5d244). The host paces by the window's present interval, so the mode is only noted
-HLE_FORCE_BIG("_ZN2nn2gs3sdk26SetGraphicsFrameLengthModeENS1_23GraphicsFrameLengthModeE", "target frame length (Switch 2, gs): noted; the host paces by the present interval",   // PEANUTS: on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
+HLE_FORCE("_ZN2nn2gs3sdk26SetGraphicsFrameLengthModeENS1_23GraphicsFrameLengthModeE", "target frame length (Switch 2, gs): noted; the host paces by the present interval",
           void, h_gs_FrameLength, int mode) {
     static int last = -1; if (mode != last) { LOG("gs: graphics frame length mode %d (0 auto, 1 30 fps, 2 60 fps, 3 120 fps)", mode); last = mode; }
 }
 HLE_FORCE("_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_", "default display resolution: 1920x1080 docked, 1280x720 handheld", void, h_oe_DefRes, int *w, int *h) {
     int con = opmode() == 1; if (w) *w = con ? 1920 : 1280; if (h) *h = con ? 1080 : 720;
 }
-HLE_FORCE_BIG("_ZN2nn2oe38GetDefaultDisplayResolutionChangeEventEPNS_2os11SystemEventE", "default display resolution change event: signalled when the operation mode changes",   // PEANUTS: on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
+HLE_FORCE("_ZN2nn2oe38GetDefaultDisplayResolutionChangeEventEPNS_2os11SystemEventE", "default display resolution change event: signalled when the operation mode changes",
           void, h_oe_DefResEv, void *ev) {
     hle_bind_system_event(ev, 0);
     int n = atomic_load(&g_defres_n);
@@ -281,7 +288,7 @@ HLE_FORCE("_ZN2nn2oe34DisableAlbumImageTakenNotificationEv", "screenshot-taken n
 // As with Disable, there is no producer: the host has no Horizon album captures.
 HLE_FORCE("_ZN2nn2oe33EnableAlbumImageTakenNotificationEv", "screenshot-taken notifications (through am); the host takes no system screenshots", void, h_oe_AlbumNotifyOn, void) {}
 HLE_FORCE("_ZN2nn2oe24IsInStoreDemoModeEnabledEv", "retail store demo mode (through am); never", unsigned, h_oe_StoreDemo, void) { return 0; }
-HLE_FORCE_BIG("_ZN2nn2oe27SetPerformanceConfigurationENS0_15PerformanceModeEi", "set the CPU/GPU clock config; the host does not scale clocks", void, h_oe_SetPerfCfg, int mode, int cfg) {   // PEANUTS: on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
+HLE_FORCE("_ZN2nn2oe27SetPerformanceConfigurationENS0_15PerformanceModeEi", "set the CPU/GPU clock config; the host does not scale clocks", void, h_oe_SetPerfCfg, int mode, int cfg) {
     LOG("oe::SetPerformanceConfiguration mode=%d cfg=%#x (ignored)", mode, cfg);
 }
 
@@ -320,12 +327,12 @@ static void oe_script_start(void) {
 static pthread_once_t g_oe_once = PTHREAD_ONCE_INIT;
 
 HLE_FORCE("_ZN2nn2oe20GetCurrentFocusStateEv", "foreground / background state; the front end's dm_focus_set, out of focus while a library applet is open", int, h_oe_GetFocus, void) { return atomic_load(&g_seen); }
-HLE_FORCE_BIG("_ZN2nn2oe20SetFocusHandlingModeENS0_17FocusHandlingModeE", "focus handling mode; 1 and 2 get focus notifications, 0 and 3 none (see g_focus_mode)", void, h_oe_SetFocusMode, int m) {   // PEANUTS: on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
+HLE_FORCE("_ZN2nn2oe20SetFocusHandlingModeENS0_17FocusHandlingModeE", "focus handling mode; 1 and 2 get focus notifications, 0 and 3 none (see g_focus_mode)", void, h_oe_SetFocusMode, int m) {
     atomic_store(&g_focus_mode, m); LOG("oe::SetFocusHandlingMode %d (%s)", m, focus_notifies() ? "focus notifications" : "suspended out of focus, no focus notifications");
 }
 
 // Notification: returns bool (w0), the host has no system notifications
-HLE_FORCE_BIG("_ZN2nn2oe25TryPopNotificationMessageEPj", "system notification queue; front end state changes are queued", unsigned, h_oe_TryPopMsg, uint32_t *msg) {   // PEANUTS: on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
+HLE_FORCE("_ZN2nn2oe25TryPopNotificationMessageEPj", "system notification queue; front end state changes are queued", unsigned, h_oe_TryPopMsg, uint32_t *msg) {
     pthread_once(&g_oe_once, oe_script_start);
     pthread_mutex_lock(&g_mq_lock);
     int ok = g_mqn > 0;
@@ -337,7 +344,7 @@ HLE_FORCE_BIG("_ZN2nn2oe25TryPopNotificationMessageEPj", "system notification qu
 }
 // The blocking form (Link's Awakening pops on a thread of its own, main+0xfa1ff8): the SDK's version waits on the system event oe::Initialize would have created,
 // and the host's oe::Initialize is a no-op, so it aborted on an uninitialized event. Wait for the host queue instead, then take the message the Try path's way
-HLE_FORCE_BIG("_ZN2nn2oe22PopNotificationMessageEv", "system notification queue (blocking); waits on the host queue", uint32_t, h_oe_PopMsg, void) {   // PEANUTS: on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
+HLE_FORCE("_ZN2nn2oe22PopNotificationMessageEv", "system notification queue (blocking); waits on the host queue", uint32_t, h_oe_PopMsg, void) {
     pthread_once(&g_oe_once, oe_script_start);   // DM_OE_SCRIPT also for games that only pop this way (Mario Kart 8 Deluxe): the wait below reaches the Try path only once a notification is queued
     uint32_t m = 0;
     for (;;) {
@@ -345,11 +352,7 @@ HLE_FORCE_BIG("_ZN2nn2oe22PopNotificationMessageEv", "system notification queue 
         while (!g_mqn) {
             dm_thread_native_wait(1);
             pthread_cond_wait(&g_mq_cond, &g_mq_lock);
-            // PEANUTS(upstream-candidate) begin: leave the native wait without holding g_mq_lock so a thread paused while waiting parks for resume without blocking notifications
-            pthread_mutex_unlock(&g_mq_lock);
             dm_thread_native_wait(0);
-            pthread_mutex_lock(&g_mq_lock);
-            // PEANUTS(upstream-candidate) end
         }
         pthread_mutex_unlock(&g_mq_lock);
         if (h_oe_TryPopMsg(&m)) return m;   // another thread may have taken it in between: wait again
@@ -401,15 +404,52 @@ static int dm_lang_code(const char *tag, char out[8]) {
     return c != NULL;
 }
 
-// The language the game is given: DM_LANG through dm_lang_code (en-US when unset), logged once with what it was mapped from
+// Whether the space separated list has the code
+static int lang_listed(const char *list, const char *code) {
+    size_t n = strlen(code);
+    for (const char *p = list; *p; ) {
+        while (*p == ' ') p++;
+        const char *q = p; while (*q && *q != ' ') q++;
+        if ((size_t)(q - p) == n && !strncmp(p, code, n)) return 1;
+        p = q;
+    }
+    return 0;
+}
+
+// The language a console gives a game: oe::GetDesiredLanguage returns one of the languages in the game's control data (its NACP), never the system's own when the game does not list it. A game
+// handed a language it has no data for is on its own: Ocarina of Time, given Thai (the table of its message archives has THth, its romfs has no Mals/THth), crashed in its opening reading a resource
+// that was not there (null object, main+0xa7ec18; issue #290; phone check of the link open). The profile's `languages` names what the game ships (a .nup has no control data). The nearest
+// listed one wins: the same language's other variant (en-GB for en-US, fr-CA for fr, es-419 for es, pt-BR for pt, the other Chinese script), else en-US, else en-GB, else the first of the list.
+// No list: no limit.
+// The profile's list is `list`; the language in `code` is replaced when the list does not have it. Returns 1 when it was replaced
+static int dm_lang_limit(const char *list, char code[8]) {
+    if (!*list || lang_listed(list, code)) return 0;
+    static const char *const near[][2] = {{"en-US", "en-GB"}, {"en-GB", "en-US"}, {"fr", "fr-CA"}, {"fr-CA", "fr"}, {"es", "es-419"}, {"es-419", "es"}, {"pt", "pt-BR"}, {"pt-BR", "pt"},
+                                           {"zh-Hans", "zh-Hant"}, {"zh-Hant", "zh-Hans"}};
+    const char *pick = NULL;
+    for (unsigned i = 0; i < sizeof near / sizeof *near && !pick; i++) if (!strcmp(code, near[i][0]) && lang_listed(list, near[i][1])) pick = near[i][1];
+    if (!pick && lang_listed(list, "en-US")) pick = "en-US";
+    if (!pick && lang_listed(list, "en-GB")) pick = "en-GB";
+    char first[8] = {0};
+    if (!pick) { size_t n = strcspn(list + strspn(list, " "), " "); memcpy(first, list + strspn(list, " "), n < 7 ? n : 7); pick = first; }
+    memset(code, 0, 8); strncpy(code, pick, 7);
+    return 1;
+}
+
+// The language the game is given: DM_LANG through dm_lang_code (en-US when unset), limited to the game's own languages (profile `languages`), logged once with what it was mapped from
 static void dm_lang(char out[8]) {
     const char *e = getenv("DM_LANG");
-    if (!e || !*e) { memset(out, 0, 8); strcpy(out, "en-US"); return; }
-    int ok = dm_lang_code(e, out);
+    char asked[8];
+    int ok = 1;
+    if (!e || !*e) { memset(out, 0, 8); strcpy(out, "en-US"); }
+    else ok = dm_lang_code(e, out);
+    memcpy(asked, out, 8);
+    int limited = dm_lang_limit(DM_GAME_LANGUAGES, out);
     static int once;
     if (!once++) {
-        if (!ok) LOG("[RED] DM_LANG=%s: no console language for it: en-US (the codes: ja, en-US, en-GB, fr, fr-CA, de, it, es, es-419, nl, pt, pt-BR, ru, ko, zh-Hans, zh-Hant, pl, th)", e);
-        else if (strcmp(e, out)) LOG("language: DM_LANG=%s is %s", e, out);
+        if (e && *e && !ok) LOG("[RED] DM_LANG=%s: no console language for it: en-US (the codes: ja, en-US, en-GB, fr, fr-CA, de, it, es, es-419, nl, pt, pt-BR, ru, ko, zh-Hans, zh-Hant, pl, th)", e);
+        else if (e && *e && strcmp(e, asked)) LOG("language: DM_LANG=%s is %s", e, asked);
+        if (limited) LOG("language: the game has no %s (profile languages: %s): %s, as a console gives a game only a language it lists", asked, DM_GAME_LANGUAGES, out);
     }
 }
 
@@ -423,7 +463,7 @@ HLE_FORCE("_ZN2nn2oe18GetDesiredLanguageEv", "system language query; value from 
 
 // The console's region (Animal Crossing: New Horizons 3.0.3): the SDK asks settings::system::GetRegionCode, which reaches set:sys. A region that fits the language the game is given:
 // 0 Japan, 1 the Americas, 2 Europe, 4 Hong Kong / Taiwan / Korea (nn::settings::system::RegionCode; 3 Australia and 5 China are left out, no language points at them alone)
-HLE_FORCE_BIG("_ZN2nn2oe13GetRegionCodeEv", "console region (set:sys); from DM_LANG", int, h_oe_GetRegion, void) {   // PEANUTS: on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
+HLE_FORCE("_ZN2nn2oe13GetRegionCodeEv", "console region (set:sys); from DM_LANG", int, h_oe_GetRegion, void) {
     char e[8]; dm_lang(e);
     int r = !strncmp(e, "ja", 2) ? 0 : !strncmp(e, "ko", 2) || !strncmp(e, "zh", 2) ? 4 : !strcmp(e, "en-US") || !strcmp(e, "fr-CA") || !strcmp(e, "es-419") || !strcmp(e, "pt-BR") ? 1 : 2;
     static int once; if (!once++) LOG("oe::GetRegionCode: %d for language %s", r, e);

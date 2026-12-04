@@ -10,7 +10,6 @@ void mtl_vbuf_stats(uint64_t *resolve, uint64_t *reuse, uint64_t *set, uint64_t 
 void mtl_set_depth_zero(int on);          // NVN depth mode: 1 = near is 0 (D3D / Metal), 0 = near is -w (GL, NVN's default); picks the vertex shaders' entry point (see shader_load in nvn_mtl.m)
 void mtl_set_origin_lower_left(int on);   // NVN window origin: 1 = lower left (GL, NVN's default), 0 = upper left (D3D / Metal); see nvn_mtl.m
 void mtl_set_queue_origin_lower_left(int on); // Raster flip captured at NVN queue creation; selected under the submit lock.
-void mtl_set_present_origin_lower_left(int on);   // PEANUTS: the presented window's origin, captured at nvnWindowInitialize (hle_nvn.c); the present and raw screenshots flip by it
 void bf_want_note(const char *key);
 
 // Memory pool: [mem, mem+size) is expanded outward to page boundaries to build a zero-copy buffer; look up the buffer and offset by GPU address (= CPU address)
@@ -19,7 +18,7 @@ void mtl_pool_del(const void *mem);
 // The GPU is given an address in [addr, addr+len) (a buffer, a pool's or a texture's address, a linear texture): the Vulkan replay places the pools there that it has not placed
 // yet, or the parts of a large pool that [addr, addr+len) touches (vka_mem.c; why names the ask in its log lines); Metal wraps every pool at mtl_pool_add, so this is a no-op there
 void mtl_pool_need(const void *addr, uint64_t len, const char *why);
-void mtl_pool_place(const void *addr, uint64_t len, const char *why);   // PEANUTS(upstream-candidate): as mtl_pool_need for a range the GPU never needs in one piece (a texture's storage): its parts are placed, never joined (vka_mem.c)
+void mtl_pool_place(const void *addr, uint64_t len, const char *why);   // as mtl_pool_need for a range the GPU never needs in one piece (a texture's storage): its parts are placed, never joined (vka_mem.c)
 int nvn_shader_pools_deferred(void);                 // hle_nvn.c "Shader-code pools": 1 = SHADER_CODE pools are not placed for their address (DM_VK_PLACE_SHADER_POOLS=0)
 int nvn_shader_code_readable(uint64_t a, uint64_t n);   // hle_nvn.c: [a, a+n) lies in one live shader-code pool of its table (read on the CPU as guest memory)
 // memory pool Finalize: evict the textures built on this pool (pool object address) from the storage-sharing table

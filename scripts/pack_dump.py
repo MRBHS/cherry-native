@@ -47,24 +47,14 @@ def program_id(npdm):   # the ACI0 program ID of main.npdm
 def in_nup(p): return nup.split(p) is not None   # a path inside a NUP file (romfs.Path), read through romfs.py
 
 
-# PEANUTS begin: direct NSP/XCI dump folder (nsp-direct.tsv beside extracted exefs/; zero RomFS copy)
-def is_direct(folder):
-    return isinstance(folder, Path) and (folder / 'nsp-direct.tsv').is_file()
-
-
-def _direct_manifest(folder):
-    pdir = str(Path(__file__).resolve().parents[1] / 'dm/peanuts')
-    if pdir not in sys.path: sys.path.insert(0, pdir)
-    import nsp_romfs
-    return nsp_romfs.parse_manifest(folder / 'nsp-direct.tsv')
-# PEANUTS end
-
-
 def clone(src, dst):   # an APFS clone on the same volume, else a copy (Windows has no cp); a file of a NUP package is written out
     if in_nup(src): dst.write_bytes(src.read_bytes()); return
     try: cloned = os.name != 'nt' and subprocess.run(['cp', '-c', src, dst], capture_output=True).returncode == 0
     except OSError: cloned = False
-    if not cloned: shutil.copy2(src, dst)
+    if not cloned:
+        shutil.copyfile(src, dst)
+        try: shutil.copystat(src, dst)
+        except OSError: pass   # exFAT/FAT storage through Android's FUSE refuses chmod/utime (issue #360): the data is what counts
 
 
 def same(f, d): return d.is_file() and (f.read_bytes() == d.read_bytes() if in_nup(f) else filecmp.cmp(f, d, shallow=False))
@@ -125,7 +115,7 @@ def is_dump(folder):   # whether a folder has the layout above: a main.npdm in b
     # packing the base version itself then fails on its missing romfs)
     ups, base = updates(folder).values(), base_dir(folder)
     return ((base / 'exefs/main.npdm').is_file() or any((v / 'exefs/main.npdm').is_file() for v in ups)) \
-        and (is_direct(folder) or (base / 'romfs').is_dir() or any((v / 'romfs').is_dir() for v in ups))   # PEANUTS: or nsp-direct.tsv (direct NSP/XCI RomFS)
+        and ((base / 'romfs').is_dir() or any((v / 'romfs').is_dir() for v in ups))
 
 
 def main_npdm(folder):   # the dump's main.npdm the title ID is read from: the base's, else the newest update's that has one (an update's NPDM carries the base's program ID)
@@ -145,7 +135,9 @@ def nup_scan(path):
     code = [p for p in base + sorted((p for p in n.packages if p.kind == nup.UPDATE), key=lambda p: -p.version) if p.exefs != nup.NONE and (pkg(p) / 'exefs/main.npdm').is_file()]
     if not code: raise Error(f'{path}: no package with exefs/main.npdm (neither the base nor an update)')
     app = program_id(pkg(code[0]) / 'exefs/main.npdm')
-    if app & 0xFFF: raise Error(f'{path}: base program ID {app:016X} is not a base title ID')   # a NUP file holds program 0 only (no program index in its packages)
+    # as scan(): the program's index is in the low byte. A NUP file's packages carry no program index, but one made from a folder whose base/ is a Switch 2 Edition's
+    # program 1 (exefs of 04004D300C5AE001) holds that program, whose profile is its own
+    if app & 0xF00: raise Error(f'{path}: base program ID {app:016X} is not a base title ID')
     vers = {p.version: pkg(p) for p in n.packages if p.kind == nup.UPDATE}
     if not any(p.romfs != nup.NONE for p in n.packages if p.kind in (nup.BASE, nup.UPDATE)): raise Error(f'{path}: no RomFS in the base or an update')
     dlc = {}
@@ -153,15 +145,15 @@ def nup_scan(path):
         if p.kind != nup.ADDON: continue
         if not 0 < (index := dlc_index(p.title_id, app)) <= 2000: raise Error(f'{path}: add-on {p.title_id:016X} is not a DLC of {app:016X}')
         if p.romfs == nup.NONE: raise Error(f'{path}: add-on {p.title_id:016X} has no RomFS')
-        dlc[app + 0x1000 + index] = pkg(p, '/romfs')
-    if str(n.path).endswith('.nsp'):   # NSP Box writes each DLC, and each version of the game, as an NSP of its own: the ones beside the game's that are of it (found by their content, whatever they are called)
-        for f in sorted(Path(n.path).parent.glob('*.nsp')):
+        dlc[(app & ~0xFF) + 0x1000 + index] = pkg(p, '/romfs')   # named in the game's range, as scan() names them
+    if True:   # NSP Box writes each DLC, and each version of the game, as an NSP of its own, and a .nup can be split the same way: the NSPs and .nup files beside the game's that are of it (found by their content, whatever they are called)
+        for f in sorted(g for ext in ('*.nsp', '*.nup') for g in Path(n.path).parent.glob(ext)):
             if str(f) == n.path: continue
             try: m = nup.open_nup(f)
             except (nup.Error, OSError): continue
             for p in m.packages:
                 if p.kind == nup.ADDON and 0 < (index := dlc_index(p.title_id, app)) <= 2000 and p.romfs != nup.NONE:
-                    dlc.setdefault(app + 0x1000 + index, romfs.Path(f'{m.path}:{p.selector}/romfs'))
+                    dlc.setdefault((app & ~0xFF) + 0x1000 + index, romfs.Path(f'{m.path}:{p.selector}/romfs'))
                 elif p.kind == nup.UPDATE and p.title_id == app and p.exefs != nup.NONE and p.romfs != nup.NONE:   # another version of the game, a snapshot of its own
                     vers.setdefault(p.version, romfs.Path(f'{m.path}:{p.selector}'))
     return app, vers, dlc
@@ -173,7 +165,6 @@ def version_dir(dump, vers, ver):   # the folder of a version scan() found: upda
 
 def version_part(dump, vers, ver, part):   # a version's exefs or romfs: its own when it has one (exefs with main, romfs with files), else the base's (an update overrides
     # the base part by part: the Android launcher's DumpLayout reads dumps the same way)
-    if part == 'romfs' and is_direct(dump): return romfs.Path(f'{dump / "nsp-direct.tsv"}:romfs')   # PEANUTS: direct NSP/XCI RomFS
     own = version_dir(dump, vers, ver) / part
     try: has = (own / 'main').is_file() if part == 'exefs' else own.is_dir() and any(True for _ in own.iterdir())
     except (OSError, nup.Error): has = False
@@ -206,13 +197,15 @@ def scan(dump):
         if not 0 < (index := dlc_index(tid, app)) <= 2000: raise Error(f'{d}: {tid:016X} is not a DLC of {app:016X}')
         dlc[(app & ~0xFF) + 0x1000 + index] = dlc_romfs(d)   # named in the game's range, as nup_scan names them
     dlc.update(patches)
-    # PEANUTS begin: add-on content from nsp-direct.tsv (direct NSP/XCI RomFS)
-    if is_direct(dump):
-        for idx, (tid, _) in sorted(_direct_manifest(dump).aoc.items()):
-            if 0 < idx <= 2000:
-                dlc.setdefault((app & ~0xFF) + 0x1000 + idx, romfs.Path(f'{dump / "nsp-direct.tsv"}:aoc/{idx}'))
-    # PEANUTS end
     return app, vers, dlc
+
+
+def split_addons(app, dlc):
+    """The add-on RomFS roots the shader split of program app reads beside its own RomFS (shader_split.py's add-on argument), from scan()'s {DLC title ID: its
+    RomFS}. A program n > 0 (app's low byte: a Switch 2 Edition's program 1) keeps its shaders in the application's add-ons (Kirby's 01004D300C5AF001, Wonder's
+    010015100B515001), so its profile's shader_map.tsv was split with them: all of them, in scan()'s order. Program 0's map is of the game alone. Both packers
+    take this: pack_android.py, with --program or on a dump whose base/ is the program itself, and the phone's split step (DM_SPLIT_DUMP)"""
+    return list(dlc.values()) if app & 0xFF else []
 
 
 def data_patch_of(d, tid):
@@ -267,7 +260,7 @@ def dlc_romfs(d):
 def dlc_required_version(rom):
     """The game version an add-on's RomFS needs: RequiredApplicationVersion of the content meta record beside it (a data patch's, else the add-on's: the package
     the RomFS came from), 0 when there is none (the flattened layout, a NUP file). On the console an add-on below it is not used"""
-    if in_nup(rom) or 'nsp-direct.tsv:' in str(rom): return 0   # PEANUTS: direct NSP/XCI add-on has no extracted meta/ folder
+    if in_nup(rom): return 0
     metas = [m for m in (rom.parent / 'meta', rom.parent.parent / 'meta') if m.is_dir()][:1]
     try: return max((cnmt.read(f).required_version for m in metas for f in sorted(m.glob('*.cnmt'))), default=0)
     except cnmt.Error as e: raise Error(str(e)) from None

@@ -82,7 +82,7 @@ public final class ModKitUi {
         String id = titleId.toUpperCase(Locale.ROOT);
         if (s.raw != null || s.old != null) {
             if (s.update == null) return row.make("Its mod kit needs a newer Peanuts Native.", null);
-            return shut(chip(a, row.make(s.raw != null ? "Made for another version of the game. Version " + s.update.version + " converts it, without adding it again."
+            return shut(chip(a, row.make(s.raw != null ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_made_for_another_version_of_the_game) + s.update.version + " converts it, without adding it again."
                     : "Converted without its mod kit's record. Add the mod's own download once more to get version " + s.update.version + " and its updates.",
                     Haptics.on(Haptics.Word.TICK, v -> { if (s.raw != null) act.convert(s.raw); else act.again(s.old); })), s.raw != null ? "Convert" : "Add again"), enabled);
         }
@@ -92,7 +92,7 @@ public final class ModKitUi {
         if (s.update != null) {
             String line = "";
             for (KitNotes.Note n : ModKits.notes(a, id, s.port)) if (n.version.equals(s.update.version) && !n.kind.equals(KitNotes.ABOUT)) { line = " " + n.text; break; }
-            r = chip(a, row.make(s.update.version + " is ready." + line, tap), "Update");
+            r = chip(a, row.make(s.update.version + " is ready." + line, tap), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_update));
         } else r = row.make(now + (s.newer != null ? ". Version " + s.newer.version + " needs a newer Peanuts Native." : ". What's new"), tap);
         return shut(r, enabled);
     }
@@ -127,10 +127,10 @@ public final class ModKitUi {
             PUi.add(wrap, KitsUi.version(a, v + (v.equals(s.version) ? ", in use" : k != null && !k.runs() ? ", needs a newer Peanuts Native" : ""), k == null ? null : KitsUi.day(k.date),
                     notes.subList(from, to), true), 10);
         }
-        if (notes.isEmpty()) PUi.add(wrap, PUi.body(a, "No notes for this mod kit yet."), 10);
-        android.app.AlertDialog.Builder d = PUi.sheet(a, "What's new in " + name, wrap).setNegativeButton(s.update != null ? "Later" : "Close", null);
-        if (s.update != null) d.setPositiveButton("Update to " + s.update.version, Feel.confirm((x, w) -> change.accept(s.update)));
-        if (s.back != null) d.setNeutralButton("Go back to " + s.back.version, Feel.confirm((x, w) -> change.accept(s.back)));
+        if (notes.isEmpty()) PUi.add(wrap, PUi.body(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_no_notes_for_this_mod_kit_yet)), 10);
+        android.app.AlertDialog.Builder d = PUi.sheet(a, "What's new in " + name, wrap).setNegativeButton(s.update != null ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_close), null);
+        if (s.update != null) d.setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_update_to) + s.update.version, Feel.confirm((x, w) -> change.accept(s.update)));
+        if (s.back != null) d.setNeutralButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_go_back_to) + s.back.version, Feel.confirm((x, w) -> change.accept(s.back)));
         d.show();
     }
 }

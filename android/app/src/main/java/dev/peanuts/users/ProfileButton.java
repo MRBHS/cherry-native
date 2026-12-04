@@ -88,7 +88,7 @@ public final class ProfileButton {
         });
         UserFace.rowIcon(a, profile, "user");
         card.addView(profile);
-        View change = PUi.button(a, "Switch profile", PUi.Kind.TONAL, Feel.button(v -> { pop.dismiss(); switchDialog(a, anchor, openSettings); }));
+        View change = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_switch_profile), PUi.Kind.TONAL, Feel.button(v -> { pop.dismiss(); switchDialog(a, anchor, openSettings); }));
         LinearLayout.LayoutParams lp = PUi.fill();
         lp.setMargins(PUi.dp(a, 8), PUi.dp(a, 6), PUi.dp(a, 8), PUi.dp(a, 8));
         card.addView(change, lp);
@@ -109,10 +109,10 @@ public final class ProfileButton {
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         int p = PUi.dp(a, 20);
         card.setPadding(p, p, p, p);
-        TextView title = PUi.text(a, "Switch profile", 22, R.color.bn_text, 800);
+        TextView title = PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_switch_profile), 22, R.color.bn_text, 800);
         title.setAccessibilityHeading(true);
         card.addView(title, PUi.wrap());
-        PUi.add(card, PUi.small(a, "Games you start here play as the user you pick."), 4, PUi.wrap());
+        PUi.add(card, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_games_you_start_here_play_as)), 4, PUi.wrap());
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(a);
         hs.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(a);
@@ -140,7 +140,7 @@ public final class ProfileButton {
             n.setMaxWidth(PUi.dp(a, 112));
             n.setPadding(0, PUi.dp(a, 6), 0, 0);
             c.addView(n, PUi.wrap());
-            c.addView(PUi.small(a, on ? "Playing now" : UsersPage.savesText(UsersPage.saves(a, u.uid))), PUi.wrap());
+            c.addView(PUi.small(a, on ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_playing_now) : UsersPage.savesText(UsersPage.saves(a, u.uid))), PUi.wrap());
             c.setOnClickListener(Feel.button(v -> {
                 d.dismiss();
                 if (!on) switchTo(a, u, anchor, openSettings);
@@ -178,7 +178,7 @@ public final class ProfileButton {
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setGravity(Gravity.CENTER_HORIZONTAL);
         mid.addView(new dev.peanuts.ui.CrackingPeanut(a), new LinearLayout.LayoutParams(PUi.dp(a, 180), PUi.dp(a, 180)));
-        TextView t = PUi.text(a, "Switching to " + u.name, 20, R.color.bn_text, 700);
+        TextView t = PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_switching_to) + u.name, 20, R.color.bn_text, 700);
         t.setPadding(0, PUi.dp(a, 12), 0, 0);
         mid.addView(t, PUi.wrap());
         cover.addView(mid, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));

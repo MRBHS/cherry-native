@@ -461,8 +461,9 @@ final class LibraryScanner {
      * A title whose base is a .nup without an icon of its own gets the one found here beside it ({@link #keep}).
      */
     static File icon(Context c, Title t) {
+        if (CoverArt.hasCustom(c, t.titleId) && CoverArt.validOrDelete(CoverArt.customFile(c, t.titleId))) return CoverArt.customFile(c, t.titleId);   // (289 F: the player's own picture first)
         File out = iconFile(c, t);
-        if (out.isFile() && out.length() > 0) { keep(c, t); return out; }
+        if (CoverArt.validOrDelete(out)) { keep(c, t); return out; }   // DEF-B B8: a cached picture that does not decode is fetched again
         Set<File> nups = new java.util.LinkedHashSet<>();   // a .nup that holds the base and its update is one file
         if (t.base != null && t.base.isNup()) nups.add(t.base.file);
         for (Source s : t.updates) if (s.isNup()) nups.add(s.file);
@@ -470,8 +471,18 @@ final class LibraryScanner {
             try { if (NupIcon.copyPng(NupIcon.beside(f), out)) return out; } catch (IOException | RuntimeException e) { Log.w("peanuts", "icon beside " + f.getName() + ": " + e); }
         }
         for (File f : nups) if (fromInside(f, out)) return out;
+        // EVOLVED: 274 §5 — a Switch 2 dump folder: its NACP icon (icon_<language>.dat, a JPEG, beside control.nacp) as the cover, kept at out (the cache) like the rest
+        if (t.base != null && t.base.file.isDirectory()) {
+            File icon = nacpIcon(t.base.file, 3);
+            Bitmap bm = icon == null ? null : BitmapFactory.decodeFile(icon.getPath());
+            if (bm != null) {
+                out.getParentFile().mkdirs();
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(out)) { bm.compress(Bitmap.CompressFormat.PNG, 100, o); keep(c, t); return out; }
+                catch (IOException e) { Log.w("peanuts", "dump icon: " + e); out.delete(); }
+            }
+        }
         ImporterPort imp = ImporterPort.get();
-        if (!imp.available() || !ImporterPort.ensureKeys(c)) return null;
+        if (!imp.available() || !ImporterPort.ensureKeys(c)) return CoverArt.fetchOnline(c, t.titleId, t.name, out) ? out : null;   // (289 F: Nintendo's search last)
         List<Source> all = new ArrayList<>();   // the base, else the NSPs/XCIs a .nup base was made from (Title.originals), then the updates
         if (t.base != null) all.add(t.base);
         all.addAll(t.originals);
@@ -494,6 +505,18 @@ final class LibraryScanner {
                 }
             } catch (IOException | RuntimeException e) { Log.w("peanuts", "icon direct " + t.base.file + ": " + e); }
         }
+        return CoverArt.fetchOnline(c, t.titleId, t.name, out) ? out : null;   // (289 F: Nintendo's search last, else the letter tile)
+    }
+
+    /** EVOLVED: 274 §5 — the first icon_*.dat (AmericanEnglish first) under a dump folder, depth levels down; null for none */
+    private static File nacpIcon(File dir, int depth) {
+        for (String l : CoverArt.nacpLanguages()) { File f = new File(dir, "icon_" + l + ".dat"); if (f.isFile()) return f; }   // (289 F: the device's language first)
+        File en = new File(dir, "icon_AmericanEnglish.dat");
+        if (en.isFile()) return en;
+        File[] fs = dir.listFiles();
+        if (fs == null) return null;
+        for (File f : fs) if (f.isFile() && f.getName().startsWith("icon_") && f.getName().endsWith(".dat")) return f;
+        if (depth > 0) for (File f : fs) if (f.isDirectory()) { File r = nacpIcon(f, depth - 1); if (r != null) return r; }
         return null;
     }
 

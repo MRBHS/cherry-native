@@ -37,10 +37,10 @@ public final class CatalogActivity extends Activity {
         frame.setBackgroundColor(PUi.col(this, dev.nxnative.android.R.color.bn_bg));
         setContentView(frame);
         LinearLayout content = PUi.page(this, frame, 640);
-        content.addView(PUi.header(this, PUi.back(this, v -> finish()), "Dual-screen companions", PUi.button(this, "Refresh", PUi.Kind.TONAL, v -> load())));
+        content.addView(PUi.header(this, PUi.back(this, v -> finish()), "Dual-screen companions", PUi.button(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_refresh), PUi.Kind.TONAL, v -> load())));
         // Install from file: a .dsmod.zip on the device, for when the catalog cannot be reached (it shows with the catalog or without it)
         LinearLayout fileCard = PUi.add(content, PUi.listCard(this), 12);
-        PUi.Setting file = new PUi.Setting(this, "", "Install from file", v -> pickFile()).value("A .dsmod.zip on this device. No internet needed.").chevron(this);
+        PUi.Setting file = new PUi.Setting(this, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_install_from_file), v -> pickFile()).value(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_a_dsmod_zip_on_this_device)).chevron(this);
         dev.peanuts.ui.Icons.tile((TextView) file.view.getChildAt(0), "pack-in");
         fileCard.addView(file.view);
         status = PUi.small(this, "");
@@ -51,7 +51,7 @@ public final class CatalogActivity extends Activity {
         forTitle = getIntent().getStringExtra(EXTRA_TITLE);
         if (forTitle == null) load();
         else {   // opened by a game's Companion section for its Install from file: the picker at once, and back to the game when it is done
-            status.setText("Pick the companion's .dsmod.zip file.");
+            status.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_pick_the_companion_s_dsmod_zip));
             if (saved == null) pickFile();
         }
     }
@@ -68,7 +68,7 @@ public final class CatalogActivity extends Activity {
         android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).addCategory(android.content.Intent.CATEGORY_OPENABLE)
                 .setType("*/*").putExtra(android.content.Intent.EXTRA_MIME_TYPES, ZIP_TYPES);
         try { startActivityForResult(i, REQ_FILE); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, "This device has no file picker.", Toast.LENGTH_LONG).show(); if (forTitle != null) finish(); }
+        catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_this_device_has_no_file_picker), Toast.LENGTH_LONG).show(); if (forTitle != null) finish(); }
     }
 
     @Override protected void onActivityResult(int request, int code, android.content.Intent data) {
@@ -76,7 +76,7 @@ public final class CatalogActivity extends Activity {
         if (request != REQ_FILE) return;
         android.net.Uri uri = code == RESULT_OK && data != null ? data.getData() : null;
         if (uri == null) { if (forTitle != null) finish(); return; }   // cancelled
-        status.setText("Reading the file…");
+        status.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_reading_the_file));
         new Thread(() -> {
             File zip = null; String err = null;
             String name = CompanionImport.displayName(this, uri);
@@ -92,11 +92,11 @@ public final class CatalogActivity extends Activity {
 
     /** Installs the copied file (deleted at the end, also when the answer is No to an older version) */
     private void installFile(File zip, String name, boolean allowOlder) {
-        status.setText("Installing from the file…");
+        status.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_installing_from_the_file));
         new Thread(() -> {
             CompanionImport.Done done = null; String err = null, older = null;
             try {
-                done = CompanionImport.install(this, zip, name, forTitle, allowOlder, (what, n, total) -> ui.post(() -> status.setText("Installing from the file… " + (total > 0 ? (n * 100 / total) + " %" : n + " files"))));
+                done = CompanionImport.install(this, zip, name, forTitle, allowOlder, (what, n, total) -> ui.post(() -> status.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_installing_from_the_file_2) + (total > 0 ? (n * 100 / total) + " %" : n + " files"))));
             } catch (CompanionFile.Refused e) {
                 if (CompanionFile.Refused.OLDER.equals(e.code)) older = e.getMessage(); else err = e.getMessage();
             } catch (java.io.IOException | RuntimeException e) { err = e.getMessage() == null ? e.toString() : e.getMessage(); }
@@ -105,9 +105,9 @@ public final class CatalogActivity extends Activity {
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) { zip.delete(); return; }
                 if (folder != null) {
-                    new AlertDialog.Builder(this).setTitle("Install an older version?").setMessage(folder + " Install it anyway? The installed version stays on this device, and Versions can switch back to it.")
-                            .setPositiveButton("Install older", (d, w) -> installFile(zip, name, true))
-                            .setNegativeButton("Cancel", (d, w) -> { zip.delete(); fileDone(null, null, false); })
+                    new AlertDialog.Builder(this).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_install_an_older_version)).setMessage(folder + " Install it anyway? The installed version stays on this device, and Versions can switch back to it.")
+                            .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_install_older), (d, w) -> installFile(zip, name, true))
+                            .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cancel), (d, w) -> { zip.delete(); fileDone(null, null, false); })
                             .setOnCancelListener(d -> { zip.delete(); fileDone(null, null, false); }).show();
                     return;
                 }
@@ -122,19 +122,19 @@ public final class CatalogActivity extends Activity {
         status.setText("");
         if (title == null) { if (forTitle != null) finish(); else load(); return; }
         if (ok) dev.peanuts.ui.Feel.accepted(this); else dev.peanuts.ui.Feel.refused(this);
-        new AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK", null)
+        new AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null)
                 .setOnDismissListener(d -> { if (forTitle != null) finish(); else load(); }).show();
     }
 
     private void load() {
-        status.setText("Loading the catalog…");
+        status.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_loading_the_catalog));
         list.removeAllViews();
         new Thread(() -> {
             List<Games.Entry> g = Games.load(this);
             List<Catalog.Item> it; String err = null;
             try { it = Catalog.fetch(); } catch (Exception e) { it = new ArrayList<>(); err = e.toString(); }
             final List<Catalog.Item> fit = it; final String ferr = err;
-            ui.post(() -> { games = g; items = fit; status.setText(ferr != null ? "The catalog could not be loaded. Check the connection, then open it again." : PUi.joined(fit.size() + " dual-screen companions in the catalog", g.size() + (g.size() == 1 ? " game" : " games") + " in your list")); render(); });
+            ui.post(() -> { games = g; items = fit; status.setText(ferr != null ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_catalog_could_not_be_loaded) : PUi.joined(fit.size() + " dual-screen companions in the catalog", g.size() + (g.size() == 1 ? " game" : " games") + " in your list")); render(); });
         }, "peanuts-catalog").start();
     }
 
@@ -143,7 +143,7 @@ public final class CatalogActivity extends Activity {
         // The user's games first, then every other companion
         List<Catalog.Item> rest = new ArrayList<>(items);
         if (!games.isEmpty()) {
-            PUi.add(list, PUi.section(this, "Your games"), 0);
+            PUi.add(list, PUi.section(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_your_games)), 0);
             LinearLayout card = PUi.add(list, PUi.listCard(this), 8);
             for (Games.Entry g : games) {
                 Catalog.Item hit = null;
@@ -152,11 +152,11 @@ public final class CatalogActivity extends Activity {
             }
         }
         if (!rest.isEmpty()) {
-            PUi.add(list, PUi.section(this, "For games you have not added yet"), games.isEmpty() ? 0 : PUi.SECTION_GAP);
+            PUi.add(list, PUi.section(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_for_games_you_have_not_added)), games.isEmpty() ? 0 : PUi.SECTION_GAP);
             LinearLayout card = PUi.add(list, PUi.listCard(this), 8);
             for (Catalog.Item i : rest) card.addView(row(null, i));
         }
-        if (games.isEmpty() && items.isEmpty()) PUi.add(list, PUi.body(this, "Nothing to show."), 0);
+        if (games.isEmpty() && items.isEmpty()) PUi.add(list, PUi.body(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_nothing_to_show)), 0);
     }
 
     private LinearLayout row(Games.Entry g, Catalog.Item item) {
@@ -172,7 +172,7 @@ public final class CatalogActivity extends Activity {
         dev.peanuts.ui.Icons.tile((TextView) s.view.getChildAt(0), "companion");
         if (hasVersions) s.chevron(this);
         if (item != null && root != null) {
-            Button b = PUi.button(this, installed == null ? "Install" : installed.equals(item.version) ? "Remove" : "Update", installed != null && installed.equals(item.version) ? PUi.Kind.DANGER : PUi.Kind.TONAL, null);
+            Button b = PUi.button(this, installed == null ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_install) : installed.equals(item.version) ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.cheats_remove) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_update), installed != null && installed.equals(item.version) ? PUi.Kind.DANGER : PUi.Kind.TONAL, null);
             File froot = root;
             b.setOnClickListener(v -> {
                 if ("Remove".contentEquals(b.getText())) {
@@ -184,7 +184,7 @@ public final class CatalogActivity extends Activity {
                             final String ferr = err;
                             ui.post(() -> {
                                 if (isFinishing() || isDestroyed()) return;
-                                Toast.makeText(this, ferr == null ? "Removed" : "Remove failed: " + ferr, ferr == null ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+                                Toast.makeText(this, ferr == null ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_removed) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_remove_failed) + ferr, ferr == null ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
                                 render();
                             });
                         }, "peanuts-companion-remove").start();
@@ -200,7 +200,7 @@ public final class CatalogActivity extends Activity {
     }
 
     private void install(Catalog.Item item, File root) {
-        status.setText("Installing " + item.packageName + " " + item.version + "…");
+        status.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_installing) + item.packageName + " " + item.version + "…");
         new Thread(() -> {
             String err = null;
             try {
@@ -210,8 +210,8 @@ public final class CatalogActivity extends Activity {
             final String ferr = err;
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;   // the screen closed during the download: no dialog on a gone window
-                if (ferr == null) { status.setText("Installed " + item.packageName + " " + item.version + " into " + root); Toast.makeText(this, "Start the game to use it", Toast.LENGTH_LONG).show(); }
-                else new AlertDialog.Builder(this).setTitle("Install failed").setMessage(ferr).setPositiveButton("OK", null).show();
+                if (ferr == null) { status.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_installed) + item.packageName + " " + item.version + " into " + root); Toast.makeText(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_start_the_game_to_use_it), Toast.LENGTH_LONG).show(); }
+                else new AlertDialog.Builder(this).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_install_failed)).setMessage(ferr).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null).show();
                 render();
             });
         }, "peanuts-install").start();

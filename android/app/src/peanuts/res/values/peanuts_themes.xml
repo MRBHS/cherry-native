@@ -45,12 +45,10 @@
         <item name="pnCard">#FF141210</item>
         <item name="pnCardStroke">#FF2A2622</item>
         <item name="pnTint">#FF221F1B</item>
-        <item name="pnBanana">#FFFFD43B</item>
-        <item name="pnBananaDeep">#FFF2B705</item>
-        <item name="pnOnBanana">#FF3B2611</item>
+        <item name="pnBanana">@color/cherry_accent</item><item name="pnBananaDeep">@color/cherry_accent_dark</item><item name="pnOnBanana">@color/cherry_on_accent</item>
         <item name="pnText">#FFF7F2EA</item>
         <item name="pnText2">#FFADA497</item>
-        <item name="pnAccent">#FFFFD43B</item>
+        <item name="pnAccent">@color/cherry_accent_soft</item>
         <item name="pnLeaf">#FF7FC79A</item>
         <item name="pnOnLeaf">#FF0E2117</item>
         <item name="pnDanger">#FFFF8A65</item>
@@ -197,12 +195,10 @@
         <item name="pnCard">#FF191714</item>
         <item name="pnCardStroke">#FF2C2925</item>
         <item name="pnTint">#FF242120</item>
-        <item name="pnBanana">#FFFFD43B</item>
-        <item name="pnBananaDeep">#FFF2B705</item>
-        <item name="pnOnBanana">#FF3B2611</item>
+        <item name="pnBanana">@color/cherry_accent</item><item name="pnBananaDeep">@color/cherry_accent_dark</item><item name="pnOnBanana">@color/cherry_on_accent</item>
         <item name="pnText">#FFF7F2EA</item>
         <item name="pnText2">#FFB8AFA3</item>
-        <item name="pnAccent">#FFFFD43B</item>
+        <item name="pnAccent">@color/cherry_accent_soft</item>
         <item name="pnLeaf">#FF7FC79A</item>
         <item name="pnOnLeaf">#FF0E2117</item>
         <item name="pnDanger">#FFFF8A65</item>
@@ -285,7 +281,7 @@
         <item name="pnWarnTint">#FFF4E6C2</item>
     </style>
 
-    <style name="PeanutsAccent.YellowDark" parent=""><item name="pnBanana">#FFFFD43B</item><item name="pnBananaDeep">#FFF2B705</item><item name="pnOnBanana">#FF3B2611</item><item name="pnAccent">#FFFFD43B</item></style>
+    <style name="PeanutsAccent.YellowDark" parent=""><item name="pnBanana">@color/cherry_accent</item><item name="pnBananaDeep">@color/cherry_accent_dark</item><item name="pnOnBanana">@color/cherry_on_accent</item><item name="pnAccent">@color/cherry_accent_soft</item></style>   <!-- 298: Cherry's accent where Peanuts had its yellow -->
     <style name="PeanutsAccent.OrangeDark" parent=""><item name="pnBanana">#FFFF9F5A</item><item name="pnBananaDeep">#FFF07F33</item><item name="pnOnBanana">#FF2E1404</item><item name="pnAccent">#FFFF9F5A</item></style>
     <style name="PeanutsAccent.CoralDark" parent=""><item name="pnBanana">#FFFF8A7A</item><item name="pnBananaDeep">#FFF0675A</item><item name="pnOnBanana">#FF3A0F0A</item><item name="pnAccent">#FFFF8A7A</item></style>
     <style name="PeanutsAccent.PinkDark" parent=""><item name="pnBanana">#FFFF8FC8</item><item name="pnBananaDeep">#FFF06AAE</item><item name="pnOnBanana">#FF3A0A24</item><item name="pnAccent">#FFFF8FC8</item></style>

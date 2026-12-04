@@ -155,10 +155,44 @@ public final class GamePage {
         if (GameAreas.AMIIBO.equals(area) && !GameAreas.AMIIBO.equals(next)) dev.peanuts.amiibo.AmiiboPage.leave();
     }
 
+    // ---- 296 (Cherry): the page in the app's language ----
+
+    private static String localizedFor;
+
+    /**
+     * The areas' labels and lines from resources (ui296_area_*), and GameAreas' English keys aliased to the texts the app shows: every string resource
+     * whose English text is a title, heading, group or value the table knows maps its shown text (PT-BR) back to it, so Cherry's translated rows land in
+     * their areas and groups. Once per locale
+     */
+    static void localize(android.content.Context c) {
+        android.content.res.Configuration cf = c.getResources().getConfiguration();
+        String loc = String.valueOf(cf.getLocales().get(0));
+        if (loc.equals(localizedFor)) return;
+        localizedFor = loc;
+        android.content.res.Configuration en = new android.content.res.Configuration(cf);
+        en.setLocale(java.util.Locale.ENGLISH);
+        android.content.res.Resources er = c.createConfigurationContext(en).getResources(), r = c.getResources();
+        java.util.Set<String> keys = GameAreas.keys();
+        for (java.lang.reflect.Field fd : dev.nxnative.android.R.string.class.getFields()) {
+            try {
+                int id = fd.getInt(null);
+                String e = er.getString(id);
+                if (keys.contains(e) || keys.contains(e.toLowerCase(java.util.Locale.ROOT))) GameAreas.alias(r.getString(id), e);
+            } catch (Exception ignored) {
+                // a resource with format arguments or none in English: not a row title
+            }
+        }
+        for (GameAreas.Area ar : GameAreas.ALL) {
+            int l = r.getIdentifier("ui296_area_" + ar.key, "string", c.getPackageName()), n = r.getIdentifier("ui296_area_" + ar.key + "_line", "string", c.getPackageName());
+            GameAreas.words(ar.key, l != 0 ? r.getString(l) : null, n != 0 ? r.getString(n) : null);
+        }
+    }
+
     // ---- The page ----
 
     /** GamePagePort.build: the page into content (upstream's scrolling column), the game at the left of it */
     public static void lay(Activity a, LinearLayout content, Facts f) {
+        localize(a);
         owner = a;
         facts = f;
         if (!f.titleId.equals(areaFor)) { areaFor = f.titleId; area = null; cameFrom = null; }
@@ -241,7 +275,7 @@ public final class GamePage {
         facts.setVisibility(View.GONE);
         PUi.add(col, facts, 6);
         if (f.edition) {
-            TextView ed = PUi.chip(a, "Switch 2 Edition");
+            TextView ed = PUi.chip(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_switch_2_edition));
             ed.setSingleLine(true);
             PUi.add(col, ed, 6, PUi.wrap());
         }
@@ -291,7 +325,7 @@ public final class GamePage {
 
     private static Button playButton(Activity a, Facts f) {
         playLabel = "Play";
-        Button b = PUi.button(a, "Play", PUi.Kind.PRIMARY, Feel.launch(v -> { dev.peanuts.local.LocalStart.clear(a); f.play.run(); }));   // a plain start: no Local start armed
+        Button b = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_play), PUi.Kind.PRIMARY, Feel.launch(v -> { dev.peanuts.local.LocalStart.clear(a); f.play.run(); }));   // a plain start: no Local start armed
         b.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, R.drawable.ic_play, R.color.bn_on_banana), null, null, null);
         b.setCompoundDrawablePadding(PUi.dp(a, 4));
         b.setGravity(Gravity.CENTER);
@@ -348,7 +382,7 @@ public final class GamePage {
         PUi.add(side, facts, 6);
         facts.setVisibility(View.GONE);
         if (f.edition) {
-            TextView ed = PUi.chip(a, "Switch 2 Edition");
+            TextView ed = PUi.chip(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_switch_2_edition));
             ed.setSingleLine(true);
             PUi.add(side, ed, 6, PUi.wrap());
         }
@@ -589,11 +623,11 @@ public final class GamePage {
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(PUi.dp(a, 10), 0, 0, 0);
-        TextView name = PUi.text(a, "Shader update", 14, R.color.bn_text, 600);
+        TextView name = PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_shader_update), 14, R.color.bn_text, 600);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(name);
-        TextView line = PUi.text(a, "Optional", 12, R.color.bn_text_2, 400);
+        TextView line = PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_optional), 12, R.color.bn_text_2, 400);
         line.setSingleLine(true);
         col.addView(line);
         t.addView(col, PUi.weight());
@@ -610,8 +644,8 @@ public final class GamePage {
 
     /** The shader update's words in the app's sheet: Update shaders (the card's own button, so upstream's action) or Later */
     private static void shaderSheet(Activity a, CharSequence words, View update) {
-        android.app.AlertDialog.Builder b = PUi.sheet(a, "Shader update available", PUi.body(a, words == null ? "" : words)).setNegativeButton("Later", null);
-        if (update != null) b.setPositiveButton("Update shaders", (d, w) -> update.performClick());
+        android.app.AlertDialog.Builder b = PUi.sheet(a, "Shader update available", PUi.body(a, words == null ? "" : words)).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later), null);
+        if (update != null) b.setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_update_shaders), (d, w) -> update.performClick());
         android.app.AlertDialog d = b.create();
         Feel.dialog(d);
         d.show();
@@ -815,12 +849,12 @@ public final class GamePage {
         List<String> order = GameAreas.groups(key);
         int filled = 0;
         for (String g : order) if (gs.containsKey(g) && !gs.get(g).isEmpty()) filled++;
-        String label = GameAreas.area(key).label;
+        String label = GameAreas.area(key).enLabel;
         for (String g : order) {
             List<View> rows = gs.get(g);
             if (rows == null || rows.isEmpty()) continue;
             boolean named = filled > 1 || !g.equals(label) && !g.equals(GameAreas.MORE);
-            if (named) PUi.add(body, PUi.section(a, g), body.getChildCount() == 0 ? 6 : 18);
+            if (named) PUi.add(body, PUi.section(a, GameAreas.shown(g)), body.getChildCount() == 0 ? 6 : 18);
             LinearLayout card = PUi.add(body, PUi.listCard(a), named ? 6 : (body.getChildCount() == 0 ? 4 : 12));
             for (View r : inOrder(got, rows)) card.addView(detach(r));
             String info = got.info.get(g);
@@ -879,6 +913,7 @@ public final class GamePage {
 
         boolean has(String key) {
             if (f.scanned) return key.equals(GameAreas.BUILD) || key.equals(GameAreas.FILES) || key.equals(GameAreas.HELP);   // the rest come with the first build
+            if (f.titleId != null && f.titleId.startsWith("04") && GameAreas.S1_AREAS.contains(key)) return false;   // 298 item 3 (c): Mods & Cheats, amiibo, Companion need the Peanuts engine
             switch (key) {
                 case GameAreas.BUILD: return f.sheet != null || rows.containsKey(key);
                 case GameAreas.MODS: return f.missing == null;   // its row was on the Game tab: a game with a profile (Mods & Cheats, Part D)
@@ -1000,6 +1035,7 @@ public final class GamePage {
         private boolean add(View row, String title, String heading) {
             if (values.containsKey(title)) return false;
             GameAreas.Place p = GameAreas.place(title, heading, tileText(row));
+            if (!GameAreas.shows(facts != null ? facts.titleId : null, title, p.area)) return true;   // 298 item 3 (c, e): the other console's row, or a Peanuts-only area on a Switch 2 title
             rows.computeIfAbsent(p.area, k -> new LinkedHashMap<>()).computeIfAbsent(p.group, k -> new ArrayList<>()).add(row);
             orderOf.put(row, p.order);
             placeOf.put(row, new String[] {title, p.area});

@@ -21,8 +21,8 @@ import romfs_image
 import pack_dump
 import nso
 
-TID = 0x010028600EBDA000   # Super Mario 3D World + Bowser's Fury: a profile in dm/games (modules main sdk)   # PEANUTS: upstream: Donkey Kong Bananza, a Switch 2 profile Peanuts does not carry
-VER = 262144
+TID = 0x040074A01BF12000   # Donkey Kong Bananza: a profile in dm/games (modules main sdk)
+VER = 458752
 DLC = TID + 0x1001
 
 
@@ -69,8 +69,8 @@ def dump(root):
         (d / 'romfs/Shader/big.bin').write_bytes(BIG)
         (d / 'romfs/Shader/deep/er/same1').write_bytes(b'same bytes ' * 50); (d / 'romfs/Shader/deep/er/same2').write_bytes(b'same bytes ' * 50)
     (root / f'updates/{VER}/romfs/only_in_update').write_text('new')
-    (root / 'dlc/010028600ebdb001/0/romfs').mkdir(parents=True)   # PEANUTS: the add-on of TID
-    (root / 'dlc/010028600ebdb001/0/romfs/dlcfile').write_text('dlc ' * 10)
+    (root / 'dlc/040074a01bf13001/0/romfs').mkdir(parents=True)
+    (root / 'dlc/040074a01bf13001/0/romfs/dlcfile').write_text('dlc ' * 10)
 
 
 def write_nup(src, out, *args):
@@ -113,7 +113,7 @@ class Read(Fixture):
         self.assertFalse((romfs.Path(f'{self.nup}:base/exefs') / '.listing').exists())   # the writer leaves dump-tool listings out (SPEC §6.3)
 
     def test_same_tree_as_the_folders(self):
-        for sel, folder in (('base', 'base'), (f'update/{VER}', f'updates/{VER}'), (f'addon/{DLC:016x}', 'dlc/010028600ebdb001/0')):   # PEANUTS: the add-on of TID
+        for sel, folder in (('base', 'base'), (f'update/{VER}', f'updates/{VER}'), (f'addon/{DLC:016x}', 'dlc/040074a01bf13001/0')):
             for sub in ('exefs', 'romfs'):
                 if not (self.dump / folder / sub).is_dir(): continue
                 want = {k: v for k, v in self.tree(self.dump / folder / sub).items() if not k.endswith('.listing')}
@@ -179,14 +179,10 @@ class Read(Fixture):
                 if peek >= io.DEFAULT_BUFFER_SIZE:   # buffered: the reader asks for its whole buffer
                     with romfs.open(p, 'rb') as f: self.assertEqual(f.read(4), BIG[:4])
                 with romfs.open(p, 'rb', buffering=0) as f:
-                    assert isinstance(f, nup._Zstd)   # PEANUTS(upstream-candidate): unbuffered compressed extent reader.
-                    self.assertEqual(f.read(4), BIG[:4])
-                    assert f.head is not None   # PEANUTS(upstream-candidate): a prefix read retains its small head.
-                    self.assertLessEqual(len(f.head), 4)
+                    self.assertEqual(f.read(4), BIG[:4]); self.assertLessEqual(len(f.head), 4)
                     f.seek(100); self.assertEqual(f.read(8), BIG[100:108])   # past the prefix kept: decoded again further, still not whole
                 self.assertEqual(load.call_count, 0)
                 with romfs.open(p, 'rb', buffering=0) as f:   # read on to the end: the whole file is loaded once and the prefix dropped
-                    assert isinstance(f, nup._Zstd)   # PEANUTS(upstream-candidate): inspect the compressed reader's cached head.
                     self.assertEqual(f.read(4), BIG[:4]); self.assertEqual(f.read(), BIG[4:]); self.assertIsNone(f.head)
                 self.assertEqual(load.call_count, 1)
                 with romfs.open(p, 'rb', buffering=0) as f:   # chunks that run past PEEK: the same bytes as one read
@@ -201,7 +197,7 @@ class RawOnly(Fixture):
 
     def test_no_zstd_module_needed(self):   # a raw-only file reads with no zstd module at all; a zstd file then names the missing module
         code = ('import sys; sys.modules["compression.zstd"] = None; sys.modules["backports"] = None; sys.path.insert(0, sys.argv[1]); import romfs, nup\n'
-                'p = romfs.Path(sys.argv[2] + ":update/262144/romfs"); print(sum(len(f.read_bytes()) for f in p.rglob("*") if f.is_file()))\n')   # PEANUTS: VER
+                'p = romfs.Path(sys.argv[2] + ":update/458752/romfs"); print(sum(len(f.read_bytes()) for f in p.rglob("*") if f.is_file()))\n')
         r = subprocess.run([sys.executable, '-I', '-c', code, str(REPO / 'dm/tools'), str(self.nup)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(int(r.stdout), sum(f.stat().st_size for f in (self.dump / f'updates/{VER}/romfs').rglob('*') if f.is_file()))
@@ -246,6 +242,28 @@ class Damaged(Fixture):
         except Exception: same = False
         self.assertFalse(same and m.verify(k))
 
+    def test_verify_names_every_damaged_file(self):   # Forgejo #291, #342: zeros over a run of extents (a cut or sparse copy): the CLI names each file, it does not stop at the first
+        d = bytearray(self.nup.read_bytes()); n = nup.open_nup(self.nup)
+        _, off, stored, _, _ = n.record(n.node(f'update/{VER}/romfs/Shader/big.bin'))
+        d[off:off + stored] = bytes(stored)
+        p = self.bad(bytes(d), 'hole.nup')
+        r = subprocess.run([sys.executable, str(REPO / 'dm/tools/nup.py'), str(p), 'verify', f'update/{VER}/romfs'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('big.bin', r.stdout); self.assertRegex(r.stdout, r'\d+ files, [1-9]\d* bad')
+
+    def test_extent_not_a_frame_says_what_it_holds(self):   # issue 445: "Unknown frame descriptor" alone did not say whether the copy or the writer was at fault
+        good = self.nup.read_bytes(); n = nup.open_nup(self.nup)
+        rel = f'update/{VER}/romfs/Shader/big.bin'
+        _, off, stored, _, codec = n.record(n.node(rel)); self.assertEqual(codec, nup.ZSTD)
+        for case, data, held in (('zeros', bytes(stored), 'zeros, not a zstd frame'), ('raw', BIG[:stored], 'bytes that are not a zstd frame \\(00 01 02 03'),
+                                 ('middle', good[off:off + 16] + bytes(stored - 16), 'a zstd frame damaged after its start')):
+            d = bytearray(good); d[off:off + stored] = data
+            p = self.bad(bytes(d), f'{case}.nup'); m = nup.Nup(p)
+            for small, peek in ((nup.SMALL, nup.PEEK), (nup.SMALL, 0), (1000, 0)):   # the prefix read, the whole load, the stream
+                with self.subTest(case, small=small, peek=peek), mock.patch.object(nup, 'SMALL', small), mock.patch.object(nup, 'PEEK', peek), \
+                        self.assertRaisesRegex(nup.Error, f"'big.bin', zstd extent at {off:#x} .*the extent holds {held}.*copy it again"):
+                    with m.open(m.node(rel)) as f: f.read(4); f.read()
+
 
 class Tools(Fixture):
     def test_pack_dump_scan(self):
@@ -254,6 +272,17 @@ class Tools(Fixture):
                          (TID, {VER: f'{self.nup}:update/{VER}'}, {DLC: f'{self.nup}:addon/{DLC:016x}/romfs'}))
         self.assertEqual(str(pack_dump.version_dir(self.nup, vers, 0)), f'{self.nup}:base')
         self.assertEqual(pack_dump.scan(self.dump)[0], app)
+
+    def test_program_1_nup(self):   # BananaNative #356: a .nup of a folder whose base/ is a Switch 2 Edition's program 1 is that program's, as the folder is; its add-ons index as the folder's
+        src = self.root / 'Edition'; self.addCleanup(shutil.rmtree, src, True)
+        (src / 'base/exefs').mkdir(parents=True); (src / 'base/romfs').mkdir(); (src / 'dlc' / f'{DLC:016x}/0/romfs').mkdir(parents=True)
+        (src / 'base/exefs/main').write_bytes(module(b'program 1')); (src / 'base/exefs/main.npdm').write_bytes(npdm(TID + 1))
+        (src / 'base/romfs/a.txt').write_text('program 0\'s RomFS'); (src / 'dlc' / f'{DLC:016x}/0/romfs/dlcfile').write_text('dlc')
+        n = write_nup(src, self.root / 'Edition.nup'); self.addCleanup(n.unlink)
+        for s in (src, n):
+            app, _, dlc = pack_dump.scan(s)
+            self.assertEqual((app, list(dlc), pack_dump.dlc_index(DLC, app)), (TID + 1, [DLC], 1), s)
+            self.assertEqual([str(r) for r in pack_dump.split_addons(app, dlc)], [str(dlc[DLC])], s)
 
     def test_pack_version_and_dlc_images_match_the_folder(self):
         out = self.root / 'packed'; self.addCleanup(shutil.rmtree, out, True)
@@ -273,7 +302,7 @@ class Tools(Fixture):
         try: import capstone, lz4.block   # noqa: F401  (pack_android.py checks them before any work)
         except ImportError: self.skipTest('no capstone / lz4 (android/environment.yml)')
         import pack_android
-        def fake_rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):   # PEANUTS: xmod, as rewrite() takes it   # the rewriter's input as it reads it (nso.py), as its output
+        def fake_rewrite(py, srcs, out, jobs, g, in_process=False):   # the rewriter's input as it reads it (nso.py), as its output
             for m, src in srcs.items():
                 (out / f'{m}.patched.bin').write_bytes(bytes(nso.read(str(pack_android.rewriter_src(src, out, m))).image)); (out / f'{m}.android.key').write_text(pack_android.rewrite_key(src, g) + '\n')
         packs = {}
@@ -284,7 +313,7 @@ class Tools(Fixture):
                 pack_android.main()
             packs[tag] = out
         rows = {t: (p / 'pack.tsv').read_text().splitlines() for t, p in packs.items()}
-        self.assertIn(f'romfs\tupdates/{VER}/romfs', rows['folder']); self.assertIn('aoc\t1\tdlc/010028600ebdb001/0/romfs', rows['folder'])   # PEANUTS: the add-on of TID
+        self.assertIn(f'romfs\tupdates/{VER}/romfs', rows['folder']); self.assertIn('aoc\t1\tdlc/040074a01bf13001/0/romfs', rows['folder'])
         self.assertIn(f'romfs\tGame.nup:update/{VER}/romfs', rows['nup']); self.assertIn(f'aoc\t1\tGame.nup:addon/{DLC:016x}/romfs', rows['nup'])
         strip = lambda rs: [r for r in rs if not r.startswith(('romfs\t', 'aoc\t'))]
         self.assertEqual(strip(rows['nup']), strip(rows['folder']))
@@ -339,7 +368,7 @@ class Descriptor(Fixture):
         try: import capstone, lz4.block   # noqa: F401
         except ImportError: self.skipTest('no capstone / lz4 (android/environment.yml)')
         import pack_android
-        def fake_rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):   # PEANUTS: xmod, as rewrite() takes it
+        def fake_rewrite(py, srcs, out, jobs, g, in_process=False):
             for m, src in srcs.items():
                 (out / f'{m}.patched.bin').write_bytes(bytes(nso.read(str(pack_android.rewriter_src(src, out, m))).image)); (out / f'{m}.android.key').write_text(pack_android.rewrite_key(src, g) + '\n')
         packs = {}
@@ -366,6 +395,7 @@ public final class BuildConfig {
     public static final String NX_DMSH_VK_CHAIN = "6607c8d19abc";
     public static final String NX_DMSH_VK_ABI = "01b52a48538b";
     public static final String NX_DMSH_VK_ABI_COMPAT = "";
+    public static final String NX_DMSH_VK_ABI_SAME = "";
 }
 '''
 
@@ -374,7 +404,7 @@ public final class BuildConfig {
         t = Path(tempfile.mkdtemp(prefix='nupjvm_'))
         try:
             (t / 'BuildConfig.java').write_text(self.STUB)
-            subprocess.run(['javac', '-d', str(t / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Nsp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs', 'PickedPath', 'CopyPlan')]
+            subprocess.run(['javac', '-d', str(t / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Nsp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs', 'PickedPath', 'CopyPlan', 'Words')]
                            + [str(REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/NupJvmTest.java'), str(t / 'BuildConfig.java')], check=True, capture_output=True, text=True)
             (t / 'run').mkdir()
             r = subprocess.run(['java', '-cp', str(t / 'classes'), 'dev.nxnative.android.NupJvmTest', str(REPO), str(t / 'run')] + ([sys.executable] if have_zstd() else []),

@@ -113,7 +113,7 @@ public final class AmiiboTab {
         list.setOrientation(LinearLayout.VERTICAL);
         box.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        box.addView(head(a, "When a game looks for an amiibo"));
+        box.addView(head(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_when_a_game_looks_for_an_amiibo)));
         RadioGroup when = new RadioGroup(a);
         String[] words = {"Suggest one of mine", "Only light up this tab", "Place my last one at once"};
         int now = PeanutsPrefs.amiiboWhen(a);
@@ -129,7 +129,7 @@ public final class AmiiboTab {
             if (i == now) when.check(r.getId());
         }
         box.addView(when);
-        TextView note = note(a, "Suggest shows a small card over the game after it has looked for a moment. The game keeps looking until you place one or it stops.");
+        TextView note = note(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_suggest_shows_a_small_card_over_the));
         box.addView(note);
         host.style(when);
         host.style(note);
@@ -206,25 +206,25 @@ public final class AmiiboTab {
             List<Object> found = new ArrayList<>();
             for (AmiiboStore.Own o : all) if (AmiiboPage.matches(db, db.get(o.id), q)) found.add(o);
             for (AmiiboDb.Amiibo x : db.all()) if (AmiiboPage.matches(db, x, q)) found.add(x);
-            list.addView(head(a, found.isEmpty() ? "No amiibo found" : found.size() == 1 ? "1 amiibo" : found.size() + " amiibo"));
+            list.addView(head(a, found.isEmpty() ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_no_amiibo_found) : found.size() == 1 ? "1 amiibo" : found.size() + " amiibo"));
             grid(a, list, found.subList(0, Math.min(found.size(), 48)), db);
             return;
         }
         List<AmiiboStore.Own> mine = AmiiboStore.forGame(all, titleId, fits);
-        list.addView(head(a, "Yours"));
-        if (mine.isEmpty()) list.addView(note(a, all.isEmpty() ? "None yet. Pick one below: it becomes yours, with its data for each game." : "None of yours fits this game. Pick one below or search."));
+        list.addView(head(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_yours)));
+        if (mine.isEmpty()) list.addView(note(a, all.isEmpty() ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_none_yet_pick_one_below_it_becomes) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_none_of_yours_fits_this_game_pick)));
         else grid(a, list, new ArrayList<>(mine), db);
         Set<String> own = new HashSet<>();
         for (AmiiboStore.Own o : mine) own.add(o.id);
         List<Object> rest = new ArrayList<>();
         for (AmiiboDb.Amiibo x : fit) if (!own.contains(x.id)) rest.add(x);
-        if (!rest.isEmpty()) { list.addView(head(a, "Fit this game")); grid(a, list, rest, db); }
+        if (!rest.isEmpty()) { list.addView(head(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_fit_this_game))); grid(a, list, rest, db); }
         else if (fit.isEmpty()) {   // a game AmiiboAPI does not list: every amiibo, the search narrows it
-            list.addView(head(a, "All amiibo"));
+            list.addView(head(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_all_amiibo)));
             List<Object> l = new ArrayList<>();
             for (AmiiboDb.Amiibo x : db.all()) { l.add(x); if (l.size() == 24) break; }
             grid(a, list, l, db);
-            list.addView(note(a, "Search for the one you want."));
+            list.addView(note(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_search_for_the_one_you_want)));
         }
         host.style(list);
     }
@@ -274,7 +274,7 @@ public final class AmiiboTab {
         if (own == null) return;
         dev.peanuts.ui.MenuFeel.select(a.getWindow().getDecorView().findFocus());
         if (AmiiboWatch.status().searching()) AmiiboWatch.place(own);
-        else if (!AmiiboWatch.placeAhead(own)) android.widget.Toast.makeText(a, "This game's build has no amiibo stand yet.", android.widget.Toast.LENGTH_LONG).show();
+        else if (!AmiiboWatch.placeAhead(own)) android.widget.Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_this_game_s_build_has_no_amiibo), android.widget.Toast.LENGTH_LONG).show();
     }
 
     // ---- views in the panel's look ----

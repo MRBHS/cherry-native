@@ -201,6 +201,14 @@ int vks_tile_bound(vks_img *s, uint32_t lv, uint32_t ly, uint32_t tx, uint32_t t
     pthread_mutex_lock(&g_ks); int r = *tile_at(s, lv, ly, tx, ty) != 0; pthread_mutex_unlock(&g_ks); return r;
 }
 uint32_t vks_tiled(const vks_img *s) { return s->tiled; }
+// DEF-B M1: the driver's first mip tail level of a sparse image (its color aspect; levels when it reports none), before any bind (vka_sparse_rule.h)
+uint32_t vks_mtfl(VkImage img, uint32_t levels) {
+    uint32_t n = 0; vk.vkGetImageSparseMemoryRequirements(V.dev, img, &n, NULL);
+    VkSparseImageMemoryRequirements sr[4]; if (n > 4) n = 4;
+    vk.vkGetImageSparseMemoryRequirements(V.dev, img, &n, sr);
+    for (uint32_t i = 0; i < n; i++) if (sr[i].formatProperties.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) return sr[i].imageMipTailFirstLod < levels ? sr[i].imageMipTailFirstLod : levels;
+    return levels;
+}
 uint64_t vks_img_bytes(vks_img *s) { pthread_mutex_lock(&g_ks); uint64_t b = (uint64_t)s->bound * TILE; pthread_mutex_unlock(&g_ks); return b; }
 
 // The image goes (img_destroy, the GPU done with it, before vkDestroyImage): its pending binds are dropped, the batches that bound into it waited for, its slots given back
@@ -262,6 +270,7 @@ void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineSta
                                                  .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = &pre};
             VkSubmitInfo psi = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &pti, .waitSemaphoreCount = g_sig ? 1 : 0, .pWaitSemaphores = &g_stl, .pWaitDstStageMask = &pst,
                                 .signalSemaphoreCount = 1, .pSignalSemaphores = &g_stl};
+            void vka_submit_flush_locked(void); vka_submit_flush_locked();   // (277: held parts first)
             VkResult r = vk.vkQueueSubmit(V.q, 1, &psi, VK_NULL_HANDLE);
             if (!r) {
                 g_sig = pre;

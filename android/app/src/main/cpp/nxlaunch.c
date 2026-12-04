@@ -28,15 +28,11 @@ int nxhost_main(int argc, char **argv);
 
 // ---- The host's launcher interface: the headers are the host's own, so a signature change there fails here at compile time; every entry point is weak ----
 #include "input_android.h"
-#include "../../../../../dm/peanuts/peanuts_local.h"   // PEANUTS: pn_local_ipv4_at (log_env)
 #include "vk_android.h"
 #pragma weak nxhost_env_changed
 void nxhost_env_changed(void);
 #pragma weak nxhost_set_window
 #pragma weak nxhost_vk_selftest
-#pragma weak nxhost_prewarm_progress   // PEANUTS: optional startup shader progress
-#pragma weak nxhost_prewarm_skip       // PEANUTS: Play anyway on the Preparing shaders screen
-void nxhost_prewarm_skip(void);
 #pragma weak nxhost_input_device_added
 #pragma weak nxhost_input_device_removed
 #pragma weak nxhost_input_key
@@ -57,14 +53,20 @@ void nxhost_motion_sens(float factor);
 #pragma weak nxhost_audio_interrupt
 #pragma weak nxhost_audio_route_changed
 #pragma weak nxhost_fps
+int nxhost_measure_status(char *buf, int n);   // EVOLVED: 271 (vka_perf.c): mesh route, driver, frame-step hold, GPU p50/p95, thermal
+#pragma weak nxhost_measure_status
+int nxhost_display_status(char *buf, int n);   // EVOLVED: 273 (vka_perf.c): the crop, scene and window the game really drew, DM_RES_SCALE refused
+#pragma weak nxhost_display_status
+JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_displayStatus(JNIEnv *env, jclass cls) {
+    (void)cls; char buf[160];
+    if (!nxhost_display_status || !nxhost_display_status(buf, sizeof buf)) return NULL;
+    return (*env)->NewStringUTF(env, buf);
+}
 #pragma weak nxhost_overlay_set
 #pragma weak nxhost_overlay_state
-#pragma weak nxhost_presentation_deadline_set   // PEANUTS: active display's compositor queue lead
-#pragma weak peanuts_ovl_block   // PEANUTS: dm/peanuts/peanuts_graph.c, in libnxhost: the overlay graph's bars painted by the host every game frame
-void peanuts_ovl_block(int slot, void *px, int w, int h, int stride);   // PEANUTS: its prototype
 #pragma weak nxhost_framegen_set
+#pragma weak nxhost_framegen_quality
 #pragma weak nxhost_framegen_status
-#pragma weak nxhost_framegen_enabled   // PEANUTS: requested state for the running display policy
 #pragma weak nxhost_picture_place
 #pragma weak nxhost_fps_cap_set
 #pragma weak nxhost_fps_cap_status
@@ -313,19 +315,6 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_ctrlButton(JNIEnv *env, 
 static ANativeWindow *g_window;
 static pthread_mutex_t g_win_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_win_ready;
-// PEANUTS begin: a start line into the run log with every device address as <lan> (a Peanuts Local join starts with DM_COOP=join:<address>:<port>; run logs
-// are what players attach to issues). The same rule as the host's own log lines (pn_local_ipv4_at)
-static void log_env(const char *k, const char *v) {
-    flockfile(stderr);
-    fprintf(stderr, "[nxlaunch] env %s=", k);
-    for (const char *p = v; *p;) {
-        size_t n = pn_local_ipv4_at(v, p);
-        if (n) { fputs("<lan>", stderr); p += n; } else fputc(*p++, stderr);
-    }
-    fputc('\n', stderr);
-    funlockfile(stderr);
-}
-// PEANUTS end
 
 // start(args, env, log path, cwd): args[0] is the program name (main.c reads args[1] as the pack folder), env is KEY=VALUE strings. 0 = started; the host runs on
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start(JNIEnv *env, jclass cls, jobjectArray args, jobjectArray envs, jstring log, jstring cwd) {
@@ -340,7 +329,7 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start(JNIEnv *env, jclas
     }
     for (jsize i = 0, n = (*env)->GetArrayLength(env, envs); i < n; i++) {
         char *kv = jstr(env, (jstring)(*env)->GetObjectArrayElement(env, envs, i)); char *eq = strchr(kv, '=');
-        if (eq) { *eq = 0; setenv(kv, eq + 1, 1); log_env(kv, eq + 1); }   // PEANUTS: log_env, no device address in the run log
+        if (eq) { *eq = 0; setenv(kv, eq + 1, 1); fprintf(stderr, "[nxlaunch] env %s=%s\n", kv, eq + 1); }
         free(kv);
     }
     pthread_mutex_lock(&g_win_mu);
@@ -448,13 +437,20 @@ JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_fps(JNIEnv *env, jcl
     return r ? JNI_TRUE : JNI_FALSE;
 }
 
+// EVOLVED: 271 — the overlay's measurement item (nxhost_measure_status): "mesh <route>; driver <name> <version>; hold <n> vsyncs; GPU p50/p95 <a>/<b> ms (<n> frames); thermal <s>",
+// null when this host does not have it
+JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_measureStatus(JNIEnv *env, jclass cls) {
+    (void)cls; char buf[640];   // (275 / 276: frame, recording, occlusion, RAM fields)
+    if (!nxhost_measure_status || !nxhost_measure_status(buf, sizeof buf)) return NULL;
+    return (*env)->NewStringUTF(env, buf);
+}
+
 // The overlay's blocks for the present to draw into the game's images (nxhost_overlay_set): px a direct ByteBuffer of stride-byte rows (an ARGB_8888 bitmap's pixels), null
 // empties the slot; false = the present does not draw it (or a host without it): the launcher's views show it. The state: 1 drawn, 0 not yet, -1 not drawn by the present
 JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_overlaySet(JNIEnv *env, jclass cls, jint slot, jobject px, jint w, jint h, jint stride) {
     (void)cls; if (!nxhost_overlay_set) return JNI_FALSE;
     const void *p = px ? (*env)->GetDirectBufferAddress(env, px) : NULL;
     if (p && (w <= 0 || h <= 0 || stride < w * 4 || (jlong)stride * h > (*env)->GetDirectBufferCapacity(env, px))) p = NULL;
-    if (peanuts_ovl_block) peanuts_ovl_block(slot, (void *)p, p ? w : 0, p ? h : 0, stride);   // PEANUTS: JNI entry points forwarded to dm/peanuts: the host keeps the block and paints the graph's bars into it
     return nxhost_overlay_set(slot, p, p ? w : 0, p ? h : 0, stride) ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_overlayState(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_overlay_state ? nxhost_overlay_state() : -1; }
@@ -464,6 +460,9 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_overlayState(JNIEnv *env
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenSet(JNIEnv *env, jclass cls, jboolean on, jint mult, jint target, jint flow) {
     (void)env; (void)cls; if (nxhost_framegen_set) nxhost_framegen_set(on, mult, target, flow);
 }
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenQuality(JNIEnv *env, jclass cls, jboolean quality) {
+    (void)env; (void)cls; if (nxhost_framegen_quality) nxhost_framegen_quality(quality);
+}
 JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_frameGenStatus(JNIEnv *env, jclass cls) {
     (void)cls; char buf[300], out[320];
     if (!nxhost_framegen_status) return (*env)->NewStringUTF(env, "-2 not in this host");
@@ -472,15 +471,49 @@ JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_frameGenStatus(JNIEnv
     return (*env)->NewStringUTF(env, out);
 }
 
-// PEANUTS: an unavailable requested-FG interface leaves display selection unrestricted.
-JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_frameGenEnabled(JNIEnv *env, jclass cls) {
-    (void)env; (void)cls; return nxhost_framegen_enabled ? nxhost_framegen_enabled() : -1;
-}
-
-// PEANUTS: negative/unavailable Java deadlines fall back to zero; older hosts safely ignore the hint.
+// EVOLVED: 274 §2 — the Peanuts launcher's native methods (igawa6/peanuts-native@4ae5c26 nxlaunch.c), over this host's equivalents; a host without one answers
+// as Peanuts' does (-1, 0, -2, nothing), never an UnsatisfiedLinkError
+#pragma weak nxhost_framegen_enabled
+int nxhost_framegen_enabled(void);                    // vka_framegen.c: the requested state
+#pragma weak nxhost_presentation_deadline_set
+void nxhost_presentation_deadline_set(uint64_t ns);   // vka_present.c
+#pragma weak nxhost_prewarm_progress
+int64_t nxhost_prewarm_progress(void);                // vka_pso.c: total << 32 | done while the prewarm runs
+#pragma weak nxhost_prewarm_skip
+void nxhost_prewarm_skip(void);                       // vka_pso.c: Play anyway
+#pragma weak nxhost_warm_status
+int nxhost_warm_status(void);                         // vka_pso.c
+#pragma weak nxhost_cheat_status
+size_t nxhost_cheat_status(char *out, size_t cap);    // hle_cheats.c
+#pragma weak nxhost_cheats_reload
+int nxhost_cheats_reload(void);                       // hle_cheats.c
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_frameGenEnabled(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_framegen_enabled ? nxhost_framegen_enabled() : -1; }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_presentationDeadlineSet(JNIEnv *env, jclass cls, jlong ns) {
+    (void)env; (void)cls; if (nxhost_presentation_deadline_set) nxhost_presentation_deadline_set(ns > 0 ? (uint64_t)ns : 0);
+}
+JNIEXPORT jlong JNICALL Java_dev_nxnative_android_Native_prewarmProgress(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_prewarm_progress ? nxhost_prewarm_progress() : 0; }
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_prewarmSkip(JNIEnv *env, jclass cls) { (void)env; (void)cls; if (nxhost_prewarm_skip) nxhost_prewarm_skip(); }
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_warmStatus(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_warm_status ? nxhost_warm_status() : -1; }
+// The placement undone (Native.unpinThreads): the threads pinThreads places (vk-replay, vk-enc, the game's) get every core again; the number given all cores
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_unpinThreads(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
-    if (nxhost_presentation_deadline_set) nxhost_presentation_deadline_set(ns > 0 ? (uint64_t)ns : 0);
+    cpu_set_t all; CPU_ZERO(&all);
+    int n = (int)sysconf(_SC_NPROCESSORS_CONF); if (n > CPU_SETSIZE) n = CPU_SETSIZE;
+    for (int c = 0; c < n; c++) CPU_SET(c, &all);
+    DIR *d = opendir("/proc/self/task"); if (!d) return 0;
+    int freed = 0; struct dirent *e;
+    while ((e = readdir(d))) {
+        int tid = atoi(e->d_name); if (tid <= 0) continue;
+        char path[64], name[32] = ""; snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+        FILE *f = fopen(path, "r"); if (!f) continue;
+        if (!fgets(name, sizeof name, f)) name[0] = 0;
+        fclose(f);
+        name[strcspn(name, "\n")] = 0;
+        if (strcmp(name, "vk-replay") && strcmp(name, "vk-enc") && strncmp(name, "0x", 2)) continue;
+        if (!sched_setaffinity(tid, sizeof all, &all)) freed++;
+    }
+    closedir(d);
+    return freed;
 }
 
 // The frame rate cap (nxhost_fps_cap_set / _status): "<cap> <rates> <game fps> <limit held>" (input_android.h), "-1 0 0" when this host has no cap
@@ -514,13 +547,14 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_openLog(JNIEnv *env, jcl
     (void)cls; char *lp = jstr(env, log); int r = log_open(lp); free(lp); return r;
 }
 JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_hasSelftest(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_vk_selftest != NULL; }
-// PEANUTS: the selftest's environment (the picked GPU driver: DM_VK_DRIVER), set before its Vulkan device is made and written to its log, as start does for a game
+// The selftest's environment (the picked GPU driver: DM_VK_DRIVER), set before its Vulkan device is made and written to its log, as start does for a game
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_selftestEnv(JNIEnv *env, jclass cls, jobjectArray envs) {
     (void)cls;
     for (jsize i = 0, n = envs ? (*env)->GetArrayLength(env, envs) : 0; i < n; i++) {
-        char *kv = jstr(env, (jstring)(*env)->GetObjectArrayElement(env, envs, i)); char *eq = strchr(kv, '=');
+        jstring s = (jstring)(*env)->GetObjectArrayElement(env, envs, i);
+        char *kv = jstr(env, s); char *eq = strchr(kv, '=');
         if (eq && eq > kv) { *eq = 0; setenv(kv, eq + 1, 1); fprintf(stderr, "[nxlaunch] env %s=%s\n", kv, eq + 1); }
-        free(kv);
+        free(kv); (*env)->DeleteLocalRef(env, s);
     }
 }
 // Blocks for about frames / 60 s: call it on a thread of its own. 0 = every check passed; -1 = this host has no selftest
@@ -581,7 +615,7 @@ static long cpu_max_khz(int c) {
     FILE *f = fopen(path, "r"); long v = 0; if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); }
     return v;
 }
-JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, jclass cls, jboolean separateMain) {   // PEANUTS
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
     static cpu_set_t fast, mid; static int ready;
     if (!ready) {
@@ -598,23 +632,6 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, 
         fprintf(stderr, "[nxlaunch] thread placement: the replay thread on %d core(s) at %ld MHz, the encoder and the game on %d%s\n",
                 CPU_COUNT(&fast), top / 1000, CPU_COUNT(&mid), CPU_EQUAL(&mid, &fast) ? " (the same: no middle cluster)" : "");
     }
-    // PEANUTS: With two fast cores, give replay and guest main one each. Leave the other guest threads on the middle cores.
-    cpu_set_t replay = fast, main_core = fast;
-    int isolate = separateMain && CPU_COUNT(&fast) == 2 && !CPU_EQUAL(&fast, &mid);
-    if (isolate) {
-        for (int c = 0; c < CPU_SETSIZE; ++c) {
-            if (!CPU_ISSET(c, &fast)) continue;
-            CPU_ZERO(&replay);
-            CPU_SET(c, &replay);
-            CPU_CLR(c, &main_core);
-            break;
-        }
-        static int reported;
-        if (!reported) {
-            fprintf(stderr, "[nxlaunch] thread placement: separate fast cores for Vulkan replay and guest main\n");
-            reported = 1;
-        }
-    }
     DIR *d = opendir("/proc/self/task"); if (!d) return 0;
     int placed = 0; struct dirent *e;
     while ((e = readdir(d))) {
@@ -627,36 +644,12 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, 
         if (!g) continue;   // not a placed thread; looked at again next time (a thread may be renamed after it starts)
         // Checked every call, not once: the replay thread starts under the name of the game thread that made it, and Android resets every thread to all cores
         // when it moves the app between foreground and background
-        const cpu_set_t *to = g == 1 ? &replay : &mid;
-        if (isolate && !strncmp(name, "0x1001 ", sizeof("0x1001 ") - 1)) to = &main_core;   // PEANUTS
-        cpu_set_t cur;
+        const cpu_set_t *to = g == 1 ? &fast : &mid; cpu_set_t cur;
         if (!sched_getaffinity(tid, sizeof cur, &cur) && CPU_EQUAL(&cur, to)) continue;
         if (!sched_setaffinity(tid, sizeof *to, to)) placed++;   // fails while a core is parked (core control at low load): the next call places it
     }
     closedir(d);
     return placed;
-}
-// PEANUTS: the placement undone (Native.unpinThreads): the threads pinThreads places get every core of the device again. GameActivity places them only while Android
-// has the game out of its top-app group (a tap on another app's window on the other screen); back in top-app the scheduler places them again. Android's move between
-// cpusets did not reset them (seen on the AYN Thor, 2026-11-24: the game's threads stayed on 3-6 as the top app). Returns the number given all cores
-JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_unpinThreads(JNIEnv *env, jclass cls) {
-    (void)env; (void)cls;
-    cpu_set_t all; CPU_ZERO(&all);
-    int n = (int)sysconf(_SC_NPROCESSORS_CONF); if (n > CPU_SETSIZE) n = CPU_SETSIZE;
-    for (int c = 0; c < n; c++) CPU_SET(c, &all);
-    DIR *d = opendir("/proc/self/task"); if (!d) return 0;
-    int freed = 0; struct dirent *e;
-    while ((e = readdir(d))) {
-        int tid = atoi(e->d_name); if (tid <= 0) continue;
-        char path[64], name[32] = ""; snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
-        FILE *f = fopen(path, "r"); if (!f) continue;
-        if (!fgets(name, sizeof name, f)) name[0] = 0; fclose(f);
-        name[strcspn(name, "\n")] = 0;
-        if (strcmp(name, "vk-replay") && strcmp(name, "vk-enc") && strncmp(name, "0x", 2)) continue;
-        if (!sched_setaffinity(tid, sizeof all, &all)) freed++;   // the kernel keeps them to the cpuset's cores
-    }
-    closedir(d);
-    return freed;
 }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_fpsLimitSet(JNIEnv *env, jclass cls, jint fps) { (void)env; (void)cls; if (nxhost_fps_limit_set) nxhost_fps_limit_set(fps); }
 // Full game speed at low frame rates, live from the in-game panel (Native.decoupleSet)
@@ -670,12 +663,7 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_cheatSet(JNIEnv *env, jc
     (void)cls; if (!nxhost_cheat_set) return -2;
     char *k = jstr(env, key); int r = k ? nxhost_cheat_set(k, on ? 1 : 0) : -1; free(k); return r;
 }
-// PEANUTS begin: every cheat's state for the in-game panel (Native.cheatStatus, as UTF-8 bytes: a cheat's name may hold a character outside the BMP) and a reload of the
-// merged cheat file while the game runs (Native.cheatsReload): dm/peanuts/peanuts_cheats.inc. A host without them: no bytes, -2
-#pragma weak nxhost_cheat_status
-size_t nxhost_cheat_status(char *out, size_t cap);
-#pragma weak nxhost_cheats_reload
-int nxhost_cheats_reload(void);
+// EVOLVED: 274 §2 — every cheat's state as UTF-8 bytes (Native.cheatStatusUtf8) and the cheat file read again while the game runs (Native.cheatsReload): hle_cheats.c
 JNIEXPORT jbyteArray JNICALL Java_dev_nxnative_android_Native_cheatStatusUtf8(JNIEnv *env, jclass cls) {
     (void)cls; if (!nxhost_cheat_status) return jbytes(env, "");
     size_t cap = 16384; char *b = malloc(cap); if (!b) return jbytes(env, "");
@@ -684,7 +672,6 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nxnative_android_Native_cheatStatusUtf8(JN
     jbyteArray a = jbytes(env, b); free(b); return a;
 }
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_cheatsReload(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_cheats_reload ? nxhost_cheats_reload() : -2; }
-// PEANUTS end
 // Game resolution of a game that sizes its scenes by the graphics scale, live from the in-game panel (Native.graphicsModeSet): the host changes the scale and operation mode
 // and posts the console's notifications (300, 30 / 31), which the game answers by querying them again
 #pragma weak nxhost_graphics_mode_set
@@ -715,12 +702,6 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_drsSet(JNIEnv *env, jcla
 #pragma weak nxhost_ndsr_status
 int nxhost_ndsr_status(void);   // vka_draw.c
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_ndsrStatus(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_ndsr_status ? nxhost_ndsr_status() : -1; }
-// PEANUTS: startup shader progress
-JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_prewarmSkip(JNIEnv *env, jclass cls) { (void)env; (void)cls; if (nxhost_prewarm_skip) nxhost_prewarm_skip(); }   // PEANUTS
-JNIEXPORT jlong JNICALL Java_dev_nxnative_android_Native_prewarmProgress(JNIEnv *env, jclass cls) {
-    (void)env; (void)cls;
-    return nxhost_prewarm_progress ? nxhost_prewarm_progress() : 0;
-}
 // The skipped-work notice (SkipNotice): "<percent> <causes>" once the replay's warning fired (DM_VK_SKIP_WARN), else ""
 #pragma weak nxhost_skip_status
 void nxhost_skip_status(char *buf, size_t n);   // vka_exec.c
@@ -729,7 +710,14 @@ JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_skipStatus(JNIEnv *en
     if (nxhost_skip_status) nxhost_skip_status(buf, sizeof buf);
     return (*env)->NewStringUTF(env, buf);
 }
-// PEANUTS: the "Preparing graphics" notice (dev.peanuts.ui.WarmNotice): pipelines still waiting while draws are skipped for them, 0 = none, -1 = this host cannot say
-#pragma weak nxhost_warm_status
-int nxhost_warm_status(void);   // vka_exec.c
-JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_warmStatus(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_warm_status ? nxhost_warm_status() : -1; }
+// The compiling-shaders screen (PrepareScreen): "<taken> <total> <seconds left or -1>" while the host's boot hold runs (DM_VK_PREPARE), else ""; skip ends the hold
+#pragma weak nxhost_pso_prepare_status
+#pragma weak nxhost_pso_prepare_skip
+void nxhost_pso_prepare_status(char *buf, size_t n);   // vka_pso.c
+void nxhost_pso_prepare_skip(void);
+JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_prepareStatus(JNIEnv *env, jclass cls) {
+    (void)cls; char buf[64] = "";
+    if (nxhost_pso_prepare_status) nxhost_pso_prepare_status(buf, sizeof buf);
+    return (*env)->NewStringUTF(env, buf);
+}
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_prepareSkip(JNIEnv *env, jclass cls) { (void)env; (void)cls; if (nxhost_pso_prepare_skip) nxhost_pso_prepare_skip(); }

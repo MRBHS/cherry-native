@@ -110,25 +110,11 @@ def is_image(path):
     except (OSError, TypeError): return False
 
 
-# PEANUTS begin: direct NSP/XCI RomFS via <dir>/nsp-direct.tsv:<romfs|aoc/N>[/<subpath>] (dm/peanuts/nsp_romfs.py)
-def _nsp_resolve(path):
-    pdir = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'peanuts')
-    if pdir not in sys.path: sys.path.insert(0, pdir)
-    import nsp_romfs
-    return nsp_romfs.resolve(path, _fd_ranges)
-# PEANUTS end
-
-
 def _resolve(path):
     p = _os.path.abspath(_os.fsdecode(path))
     if '.nup:' in p or '.nsp:' in p:
         found = _nup.resolve(p)
         if found: return _NupView(*found), ''
-    # PEANUTS begin: direct NSP/XCI RomFS manifest path
-    if 'nsp-direct.tsv:' in p:
-        found = _nsp_resolve(p)
-        if found: return found
-    # PEANUTS end
     parts = p.replace(_os.sep, '/').split('/') if _os.sep != '/' else p.split('/')   # Windows: abspath gives '\\'; the image is opened as 'C:/…/RomFS.img'
     for i, part in enumerate(parts):
         if not part.endswith('.img'): continue
@@ -193,8 +179,12 @@ else:
 def stat(path, **kwargs):
     resolved = _resolve(path)
     if not resolved: return _os.stat(path, **kwargs)
-    image, relative = resolved; k = image.find(relative)
-    a, b, _, _, t, _ = image.entry(k); s = image.stat
+    image, relative = resolved
+    return _entry_stat(image, image.find(relative))
+
+
+def _entry_stat(image, k):
+    _, b, _, _, t, _ = image.entry(k); s = image.stat
     return SimpleNamespace(st_mode=(_stat.S_IFREG | 0o444) if t else (_stat.S_IFDIR | 0o555), st_size=b if t else 0,
                            st_ino=image.ino(k), st_dev=s.st_dev, st_mtime=s.st_mtime, st_mtime_ns=s.st_mtime_ns,
                            st_ctime=s.st_ctime, st_ctime_ns=s.st_ctime_ns, st_atime=s.st_atime, st_atime_ns=s.st_atime_ns)
@@ -211,13 +201,13 @@ def isfile(path):
     except OSError: return False
 
 
-class _Entry:
-    def __init__(self, parent, name): self.name, self.path = name, _os.path.join(parent, name)
-    def stat(self, **kwargs): return stat(self.path)
-    def is_dir(self, **kwargs): return isdir(self.path)
-    def is_file(self, **kwargs): return isfile(self.path)
+class _Entry:   # an image entry as the scan that listed it found it: its type, size and inode come from that image's index, not from the path resolved again
+    def __init__(self, parent, name, image, k): self.name, self.path, self._image, self._k = name, _os.path.join(parent, name), image, k
+    def stat(self, **kwargs): return _entry_stat(self._image, self._k)
+    def is_dir(self, **kwargs): return not self._image.entry(self._k)[4]
+    def is_file(self, **kwargs): return bool(self._image.entry(self._k)[4])
     def is_symlink(self): return False
-    def inode(self): return self.stat().st_ino
+    def inode(self): return self._k + 1
     def __fspath__(self): return self.path
 
 
@@ -234,43 +224,24 @@ def scandir(path):
     resolved = _resolve(path)
     if not resolved: return _os.scandir(path)
     image, relative = resolved
-    return _Scan(_Entry(path, name) for name, _ in image.children(image.find(relative)))
+    return _Scan(_Entry(path, name, image, k) for name, k in image.children(image.find(relative)))
 
 
 def walk(top, topdown=True, onerror=None, followlinks=False):
-    # PEANUTS(upstream-candidate) begin: by the image's nodes. Each entry's is_dir was a stat of its whole path, which a .nup resolves again from its root
-    # (nup.find, a binary search a level): a walk of Animal Crossing's 103,400 RomFS files took about 10 s on an AYN Thor, and the split walks it three times
-    # (its files, runtime_nros, the Unreal check). The same names, in the same order, and the dirs a caller leaves in the list it was given are the ones walked
-    # (os.walk's)
-    resolved = _resolve(top)
-    if not resolved:
+    if not _resolve(top):
         yield from _os.walk(top, topdown=topdown, onerror=onerror, followlinks=followlinks); return
-    image, relative = resolved
-    try: top_node = image.find(relative)
-    except OSError as error:
-        if onerror: onerror(error)
-        return
-    def visit(path, k, rel):
-        try: kids = image.children(k)
+    def visit(path):
+        try:
+            dirs, files = [], []
+            with scandir(path) as entries:
+                for e in entries: (dirs if e.is_dir() else files).append(e.name)
         except OSError as error:
             if onerror: onerror(error)
             return
-        nodes, dirs, files = {}, [], []
-        for name, c in kids:
-            if image.entry(c)[4]: files.append(name)
-            else: dirs.append(name); nodes[name] = c
         if topdown: yield str(path), dirs, files
-        for name in dirs:
-            sub = f'{rel}/{name}' if rel else name
-            if name in nodes: yield from visit(_os.path.join(path, name), nodes[name], sub); continue
-            try: c = image.find(sub)   # a name the caller put into dirs: found from the top, as the walk before found each by its path (os.walk walks it too)
-            except OSError as error:
-                if onerror: onerror(error)
-                continue
-            yield from visit(_os.path.join(path, name), c, sub)
+        for name in dirs: yield from visit(_os.path.join(path, name))
         if not topdown: yield str(path), dirs, files
-    yield from visit(top, top_node, relative)
-    # PEANUTS end
+    yield from visit(top)
 
 
 class Path(type(_Path())):

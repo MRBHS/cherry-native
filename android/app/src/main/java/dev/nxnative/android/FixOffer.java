@@ -25,7 +25,7 @@ final class FixOffer {
 
     static synchronized List<FixFinder.Fix> fixes(Context c) {
         if (cache == null) {
-            try (InputStream in = c.getAssets().open(FixFinder.ASSET)) { cache = FixFinder.parse(new String(Streams.readAll(in), StandardCharsets.UTF_8)); }   // PEANUTS: Android 12 (Streams: the same call from API 33)
+            try (InputStream in = c.getAssets().open(FixFinder.ASSET)) { cache = FixFinder.parse(new String(Streams.readAll(in), StandardCharsets.UTF_8)); }
             catch (IOException e) { cache = new ArrayList<>(); }
         }
         return cache;
@@ -64,7 +64,7 @@ final class FixOffer {
             set[0] = !set[0];
             AdvancedSettings.set(c, f.name, target, set[0] ? f.value : null);
             line.setText(set[0] ? FixFinder.doneText(r, f, rec.get("name")) : FixFinder.offerText(r, f));
-            btn[0].setText(set[0] ? "Undo" : FixFinder.button(r));
+            btn[0].setText(set[0] ? Tx.s(R.string.err_undo) : FixFinder.button(r));
         }), 8);
         b.setView(box);
     }

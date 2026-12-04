@@ -269,7 +269,7 @@ public final class Rail {
         gameFoot.setVisibility(View.VISIBLE);
         gameRows.scrollTo(0, 0);
         head.setVisibility(View.GONE);   // Game's own header (the cover, the name) is the top, as in the game menu: its first row goes back to the game
-        title.setText("Game");
+        title.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_game));
         paintIcons();
         if (!focused()) focusable(false);
         moveBlock(gameItem, placed);
@@ -324,7 +324,7 @@ public final class Rail {
             int h = itemHeight();
             for (int i = 0; i < names.length; i++) {
                 int k = i;
-                View item = item(iconOf(names[i]), titleOf(names[i]) + " tab, " + (i + 1) + " of " + names.length);
+                View item = item(iconOf(names[i]), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_tab_of, titleOf(names[i]), i + 1, names.length));
                 item.setOnClickListener(v -> { if (this.show != null && (k != selected || onGame)) pick(k); });
                 items.add(item);
                 if (i == names.length - 1) {   // the menu's own settings, at the bottom of the rail
@@ -415,7 +415,7 @@ public final class Rail {
         if (ring == null) {
             android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
             g.setStroke(Look.dp(c, 2), Look.YELLOW);
-            g.setColor(0x14FFD54F);
+            g.setColor(0x14E3132B);
             g.setCornerRadius(Look.dp(c, 12));
             ring = new android.graphics.drawable.InsetDrawable(g, Look.dp(c, 9), Look.dp(c, 5), Look.dp(c, 9), Look.dp(c, 5));
         }
@@ -448,5 +448,17 @@ public final class Rail {
     }
 
     /** A tab's title in the header ("General", the menu's own settings, reads Menu settings) */
-    public static String titleOf(String tab) { return "General".equals(tab) ? "Menu settings" : tab; }
+    public static String titleOf(String tab) { return "General".equals(tab) ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_tab_menu_settings) : labelOf(tab); }
+
+    /** 296: a tab's name (its key, English) as the app shows it */
+    public static String labelOf(String tab) {
+        switch (tab) {
+            case "Performance": return dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_tab_performance);
+            case "Display": return dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_tab_display);
+            case "Controls": return dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_tab_controls);
+            case "General": return dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_tab_general);
+            case "Mods": return dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_tab_mods);
+            default: return tab;
+        }
+    }
 }

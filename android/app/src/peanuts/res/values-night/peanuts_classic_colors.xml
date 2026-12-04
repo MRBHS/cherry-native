@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Classic: copies of upstream's bn_* night set (main/res/values-night/colors.xml), which the theme colour lists replace. peanuts/tests/test_themes.py checks that they stay equal -->
-    <color name="pn_classic_bg">#FF17120C</color>
-    <color name="pn_classic_card">#FF241C14</color>
-    <color name="pn_classic_card_stroke">#FF3A2E20</color>
-    <color name="pn_classic_tint">#FF3A2D17</color>
-    <color name="pn_classic_banana">#FFFFD43B</color>
-    <color name="pn_classic_banana_deep">#FFF2B705</color>
-    <color name="pn_classic_on_banana">#FF3B2611</color>
-    <color name="pn_classic_text">#FFFFF1D2</color>
-    <color name="pn_classic_text_2">#FFCDB48C</color>
-    <color name="pn_classic_accent">#FFFFD43B</color>
+    <!-- Cherry (the Classic slot): Cherry Native's cherry palette, which replaced the copies of upstream's bn_* night set (main/res/values-night/colors.xml), which the theme colour lists replace. peanuts/tests/test_themes.py checks that they stay equal -->
+    <color name="pn_classic_bg">#FF121214</color>
+    <color name="pn_classic_card">#FF2A2A30</color>
+    <color name="pn_classic_card_stroke">#FF3A3A42</color>
+    <color name="pn_classic_tint">#FF37373F</color>
+    <color name="pn_classic_banana">@color/cherry_accent</color>
+    <color name="pn_classic_banana_deep">@color/cherry_accent_dark</color>
+    <color name="pn_classic_on_banana">@color/cherry_on_accent</color>
+    <color name="pn_classic_text">#FFF2F2F4</color>
+    <color name="pn_classic_text_2">#FFB4B4BC</color>
+    <color name="pn_classic_accent">@color/cherry_accent_soft</color>
     <color name="pn_classic_leaf">#FF7FC79A</color>
     <color name="pn_classic_on_leaf">#FF10241A</color>
     <color name="pn_classic_danger">#FFFF9670</color>

@@ -15,26 +15,6 @@ On the Mac: a new game through Tom Nook's counter (name entry on the game's own 
 | `pad_layout full` | `game.tsv` | the 3D layout: the D-pad holds the tool ring and the right stick turns the camera |
 | `shader_groups` `/Shader/` `/System/` `/Effect/` `/Model/` `/Layout/` `/Swkbd/` | `game.tsv` | see [Files and shaders](#files-and-shaders) |
 
-## 60 fps <!-- PEANUTS: the 60 fps choice, with tmouh's speed fix -->
-
-Android's Frame rate cap offers **Game owned** (the game's own 30 fps, the game as it is, the default) and **60 fps**, which starts the game with
-["ACNH 60 FPS + SpeedFix"](https://github.com/tmouh/acnh-60fps) v1.4.5 by **tmouh** (CC BY-NC 4.0, [speedfix60/NOTICE.md](speedfix60/NOTICE.md)): the game's
-per-frame speeds halved and its frame counts doubled, so it plays at normal speed at 60 fps. Thanks to tmouh. Nothing to install: a pick applies at the next start.
-
-- **Code**: `patches.py` `VARIANT_CUTS['60']` for main build `ff1d1c05…` (3.0.3) reads [speedfix60/main.tsv](speedfix60/main.tsv), the mod's 6,810-record IPS
-  converted to cut rows with the game's original bytes (`dm/tools/ips_rows.py`); the pack's `60/main.*` is main rewritten a second time with them
-  (`variant 60 main 60fps`). Another main build gets no variant.
-- **Game data**: the mod changes four files (`Bcsv/ItemNpcFtrActionParam.bcsv`, `Bcsv/ItemNpcWherearenFtrActionParam.bcsv`, `Bcsv/NpcInterest.bcsv`,
-  `Pack/StaticParam.pack`). [speedfix60/romfs.tsv](speedfix60/romfs.tsv) holds only the changed bytes, with each original file's size and SHA-256
-  (`dm/tools/romfs_rows.py`); the pack step applies them to the player's own 3.0.3 files into `<pack>/60/romfs/` and lists the variant in `pack.tsv` only when
-  every file matched. The start passes that folder first in `DM_ROMFS_OVERLAY`.
-- **Mods**: a mod that ships one of those files (ACNH Combined's River Hopping ships `Pack/StaticParam.pack`) has its changes merged into the variant's copy at
-  each start, except the values the variant changes too; before, the variant's copy hid the mod's whole file at 60 fps
-  ([A frame rate variant's game data hides a mod's copy of the same file](../../../docs/reference/packing.md#a-frame-rate-variants-game-data-hides-a-mods-copy-of-the-same-file-android)). <!-- PEANUTS: VariantMerge -->
-- **Pacing**: one frame a display tick (`DM_PRESENT_INTERVAL=display`), which does what the mod's `sdk` patch does on the console (swap interval 2 to 1 inside NVN
-  code the host replaces); that patch is not used.
-- Measured on an AYN Thor with the mod imported (before the built-in choice): 60 fps, 16.7 ms frames.
-
 ## Rewriter
 
 - **Resolved: a `B()` assertion at a spin wait, a branch into the patch area beyond the ±128 MB a `b` reaches.** Its `main` was the first module to put branches out of range of the patch area: 63 MB of text and 51 halfword jump tables (`ldrh wE, [xT, xI, lsl #1]; …; adr x18, #L; add x18, x18, xE, lsl #2; br x18`). Each got a landing pad for every one of the 65,536 values an entry can hold (768 KB a table), whatever the switch's size: 40 MB, and the spin-wait stubs placed after them were out of reach. `half_count` now pads only up to a table's largest entry; 7 of the 51 cannot be read and keep all 65,536. The patch area went from 42 MB to 7.9 MB.
@@ -75,13 +55,13 @@ per-frame speeds halved and its frame counts doubled, so it plays at normal spee
 
 General host changes first needed here; each applies to every game:
 
+- **The audio render thread paced by the clock** (`hle_audren.c`): [Sound that drags and crackles: frames rendered in the output's bursts (Android)](../../../docs/reference/audio.md#sound-that-drags-and-crackles-frames-rendered-in-the-outputs-bursts-android).
 - **The host's shaders compiled when the host is built** (`dm/gfx/msl`, `host_msl_lib`): the HUD's `Compiled 2 shaders … 102.70ms` in play on an iPhone 17 Pro Max came from clear-triangle libraries compiled from source when a new room first issued a scissored clear; [The host's own shaders compiled from source at run time](../../../docs/reference/shaders.md#the-hosts-own-shaders-compiled-from-source-at-run-time).
 - **Halfword jump tables padded to their largest entry** (`half_count` in `patch_nso.py`): [Halfword jump table landing pads sized to the largest entry](../../../docs/reference/rewriter.md#halfword-jump-table-landing-pads-sized-to-the-largest-entry).
 - **Yields that make progress return at once** (`thr_yield` in `hle_thread.c`): [Yields that make progress return at once (`thr_yield`)](../../../docs/reference/threads.md#yields-that-make-progress-return-at-once-thr_yield) and [development.md, Power](../../../docs/development.md#power) ("Yield loops").
 - **The game's own HIPC clients answered by host sessions** (`hle_sf.c`, `DM_SF_TRACE`), **device save data and shared transactions** (`mount_ex`), **`fs::Commit` with a mount list or a `CommitOption`**, and the adjustable user clock, region code and SDK 20 album and steady-clock calls: [Game-linked HIPC clients of system services](../../../docs/reference/services.md#game-linked-hipc-clients-of-system-services), [Device save data on the account save's directory](../../../docs/reference/services.md#device-save-data-on-the-account-saves-directory), [`fs::Commit` with a list of mounts](../../../docs/reference/services.md#fscommit-with-a-list-of-mounts), [Steady clock, clock snapshots and user clocks](../../../docs/reference/services.md#steady-clock-clock-snapshots-and-user-clocks), [Region code from the language](../../../docs/reference/services.md#region-code-from-the-language), [Album calls fail with no album](../../../docs/reference/services.md#album-calls-fail-with-no-album).
 - **16 output slots for video movie decoders** (`MD_NOUT_VIDEO` in `hle_movie.c`): [Video output slots: how far the extractor gets ahead](../../../docs/reference/movies.md#video-output-slots-how-far-the-extractor-gets-ahead).
 - **Functions with function constants specialized by the pipeline** (`fn_spec`): the HUD's `Compiled 2 shaders … Consider adopting MTL4Compiler` during play on the iPhone with Metal 4 pipelines on: [Functions with function constants specialized by the pipeline, not the library](../../../docs/reference/shaders.md#functions-with-function-constants-specialized-by-the-pipeline-not-the-library).
-- **A mod's copy of a frame rate variant's file merged into the variant's** (`VariantMerge`): ACNH Combined's River Hopping did nothing at 60 fps; [A frame rate variant's game data hides a mod's copy of the same file](../../../docs/reference/packing.md#a-frame-rate-variants-game-data-hides-a-mods-copy-of-the-same-file-android). <!-- PEANUTS -->
 - [The alpha test through a library of its own](../../../docs/reference/rendering.md#the-alpha-test-through-a-library-of-its-own): the island map's corruption (issue #73) improved with an alpha test in a downstream runtime (PR #430).
 
 ## Open
@@ -90,5 +70,3 @@ General host changes first needed here; each applies to every game:
 - `game.tsv` still describes the game as "In bring-up", while it plays on the iPhone.
 - A save on the Mac (the end of the first day) has not been reached.
 - The keyboard's 8 geometry shaders do not translate.
-
-- <!-- PEANUTS --> The [targeted shader split](../../../android/SHADERS.md#targeted-split) uses [502 observed RomFS files](shader_files.tsv) out of 103,400 on 3.0.3. A full split took 124.0 s and the targeted one 4.3 s on a PC; the targeted tables match the full scan's and the profile's byte for byte.

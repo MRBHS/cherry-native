@@ -1,12 +1,8 @@
 # Monster Sanctuary (`0100A0F00DA68000`)
 
-<!-- PEANUTS: a Peanuts Native profile and note (Banana Native has none for this title). -->
-
 Update 2.1.0 (v524288) over the base game (1.0.0, v0), SDK 9.4.1. **Unity 2018.4.23f1** (IL2CPP) with FMOD, rendering with **NVN**. Modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`. The closest profiles are [FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition](../0100CE4010AAC000/README.md) (Unity 2018.4.2f1, SDK 8.2.1) and [Raging Loop](../010020400E1C2000/README.md) (Unity 2018.3.10f1).
 
-**Status: provisional. Packed on a PC; it runs on an AYN Thor (the owner's play, 2026-11-18, with no measurements kept).** The profile is the survey's (`scripts/build_ipa_from_nsp.py` with `dm/games/profile_guess.py`); nothing in it is measured, and the game has not been booted anywhere, on a phone or on the Mac. It is not in any list of supported games.
-
-The companion of eden-duo-companions (package `MonsterSanctuary`) is made for this build: its load plan is under `guest/8EA928B6AA10C84F9E69129C45BCAAAF…`, the `main` of v524288. Whether it loads was not checked.
+**Status (current): provisional.** Peanuts Native (igawa6/peanuts-native) wrote the profile from the survey (`scripts/build_ipa_from_nsp.py` with `dm/games/profile_guess.py`) and packed the game on a PC; its owner played it in Peanuts Native on an AYN Thor (2026-11-18) with no measurements or log kept. Nothing in the profile is measured; this tree's build has not run it, on a phone or on the Mac. No readiness rows: the game is not marked as supported on Android.
 
 ## Builds
 
@@ -47,17 +43,8 @@ The rewriter took all three modules without an error.
 
 ## Open
 
-- Everything a run would show: whether it boots, the memory layout, the depth mode, frame pacing, input, sound, saves, the companion.
+- Everything a measured run would show: the memory layout, the depth mode, frame pacing, input, sound, saves. The owner's play in Peanuts Native says it boots and plays there; no log of it was kept.
 - In the first run's log, two lines decide the memory keys: `SetHeapSize OOM: req … > cap …` (the heap region of 128 MB is too small: the heap check would move `mem_alias`) and `[mem] SetHeapSize … + modules … > app pool` (`mem_used`, above).
 - SDK 9.4.1 is older than most profiles' (the survey's note: NVN object sizes, API version and service layouts differ by SDK). The host decides the shared font form and the NVN API version from the SDK version; no profile key was set for them here.
 - `main` carries Nintendo's NEX and Pia network libraries (online play). Nothing of them was looked at.
 - `bf_want.tsv` and `pso_manifest.tsv` are empty. No `patches.py`.
-
-<!-- PEANUTS begin: picture shapes -->
-## Picture shapes (Android)
-
-**Untested.** Game settings › Display offers **Fill the screen** on 2.1.0 through 2 `aspect_plan` rows that nobody has seen on a device (`aspect_plan_untested 1`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
-
-<!-- PEANUTS end -->
-
-- <!-- PEANUTS --> The [targeted shader split](../../../android/SHADERS.md#targeted-split) uses [2 observed RomFS files](shader_files.tsv) out of 44 on 2.1.0. A full split took 17.6 s and the targeted one 11.6 s on a PC; the targeted tables match the full scan's and the profile's byte for byte.

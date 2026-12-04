@@ -79,9 +79,9 @@ public final class GameAreasJvmTest {
         for (String t : GameAreas.titles()) yes(GameAreas.place(t, null, null).icon != null, t + " has an icon");
 
         // the groups of an area in their order, More last
-        eq("[Driver, Picture, Speed, More]", GameAreas.groups(GameAreas.GRAPHICS));
+        eq("[Driver, Preset, Picture, Speed, More]", GameAreas.groups(GameAreas.GRAPHICS));
         eq("[Pack, On this device, More]", GameAreas.groups(GameAreas.FILES));
-        eq("[Prepare, More]", GameAreas.groups(GameAreas.BUILD));   // PEANUTS: upstream's Prepare rows, in the Build area
+        eq("[Prepare, Shaders, More]", GameAreas.groups(GameAreas.BUILD));   // PEANUTS: upstream's Prepare rows, in the Build area
         eq("[More]", GameAreas.groups(GameAreas.MODS));
 
         // icons that follow the value

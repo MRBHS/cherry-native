@@ -51,9 +51,10 @@ typedef struct qs_sub {
     int w0kind; volatile uint32_t *w0word; uint32_t w0mode, w0value; uint64_t w0fence;   // its first wait when no event signal comes before it (1 event, 2 sync; 0 none): asked before replay
     volatile uint32_t *gword; uint32_t gmode, gvalue;                                    // the wait it was gated at last (asked again when the replay reaches it: passes)
     const volatile uint32_t *aword; uint32_t amode, avalue;                              // the wait asked last (a second ask of the same wait, after its park or before the replay, is not counted again)
+    int reordered;                                                                       // EVOLVED: 275 item 4 — its producer's queue went first once (qs_poll)
 } qs_sub;
 typedef struct { uint64_t serial; qs_sub *head, *tail; int n; } qs_queue;   // head: parked at its wait; the rest wait behind it
-typedef struct { volatile uint32_t *word; uint32_t value; uint64_t fence, frame; } qs_ev;   // an event word as the replay leaves it, until fence completes (frame: the game's frame of the submission that replayed the signal)
+typedef struct { volatile uint32_t *word; uint32_t value; uint64_t fence, frame, serial; } qs_ev;   // serial (EVOLVED: 275 item 4): the queue whose replay signalled it   // an event word as the replay leaves it, until fence completes (frame: the game's frame of the submission that replayed the signal)
 typedef struct { const volatile uint32_t *word; int cpu; } qs_gw;                     // an event word's releases by memory in a row (QS_GATE_LEARN: a CPU event)
 
 typedef struct qs {
@@ -81,6 +82,12 @@ typedef struct qs {
     uint64_t n_pass_queued, n_pass_old, n_pass_mem;
     const volatile uint32_t *pass_word; uint32_t pass_mode, pass_value; int pass_src;   // pass_src: 1 queued, 2 queued from an earlier frame, 3 memory
     int force_why;                            // the valve of the release in progress (note 4)
+    // EVOLVED: 275 item 4 — the cause of a park released by time (the timeout callback reads them): the queue that last signalled the word (0: none seen), whether a
+    // signal of it was replayed for the waiting frame (recorded), whether that queue has submissions waiting in its list (queued), frames since its last signal (-1 never)
+    uint64_t to_prod; int to_recorded, to_queued; int64_t to_frames; uint64_t n_reorder;
+    // EVOLVED: 277 item 3 — DM_VK_FLOW_REORDER (the worker sets it before each poll; 1 by default): a queued producer's queue goes first (qs_poll); 0: the park runs out
+    // its time as in 275. park_ns_sum: the time parks held their queue until released (by their wait or by time)
+    int reorder; uint64_t park_ns_sum;
 } qs;
 
 static inline int qs_pred(uint32_t cur, uint32_t mode, uint32_t target) { return mode == 0 ? cur == target : (uint32_t)(cur - target) < 0x80000000u; }   // NVNeventWaitMode
@@ -181,7 +188,7 @@ static inline void qs_event_replayed(qs *sc, volatile uint32_t *w, uint32_t mode
         uint32_t k = qs_ev_slot(w, sc->evcap); while (sc->ev[k].word) k = (k + 1) & (sc->evcap - 1);
         e = &sc->ev[k]; e->word = w; sc->nev++;
     }
-    e->value = mode == 1 ? base + v : v; e->fence = sc->cur->fence; e->frame = sc->cur->frame;
+    e->value = mode == 1 ? base + v : v; e->fence = sc->cur->fence; e->frame = sc->cur->frame; e->serial = sc->cur->serial;
 }
 
 // ---------- Waits (asked by the replay at a WAIT record of sc->cur) ----------
@@ -287,7 +294,28 @@ static inline int qs_poll(qs *sc) {
             int ok = qs_released(sc, s);
             if (!ok && sc->park_ns && sc->now(sc->ctx) - s->t_park > sc->park_ns) {
                 if (!qs_room(sc)) { n++; moved = 1; continue; }
+                // EVOLVED: 275 item 4 — why the producer did not come. When the queue that signals this word is itself parked with submissions behind it, the producer is
+                // waiting there in submission order: that queue goes first (its park released) and this wait stays parked, once per park
+                sc->to_prod = 0; sc->to_recorded = sc->to_queued = 0; sc->to_frames = -1;
+                if (s->wkind == 1) {
+                    qs_ev *e = qs_ev_find(sc, s->word);
+                    if (e) {
+                        sc->to_prod = e->serial; sc->to_recorded = e->frame >= s->frame; sc->to_frames = (int64_t)s->frame - (int64_t)e->frame;
+                        qs_queue *pq = NULL; for (int j = 0; j < sc->nq; j++) if (sc->q[j].serial == e->serial && &sc->q[j] != q) pq = &sc->q[j];
+                        sc->to_queued = pq && pq->head;
+                        // EVOLVED: 276 item 7 — any queued producer (275 asked for more than one submission in its list, so the log's case, its head alone, never went
+                        // first: "recorded=no queued=yes ... 0 producers put first"). Each time one submission of that queue goes, so this always moves; the wait stays parked
+                        if (pq && pq->head && pq->n >= 1 && !sc->to_recorded && sc->reorder) {
+                            sc->n_reorder++; s->reordered++; s->t_park = sc->now(sc->ctx);   // its wait gets a new park time
+                            qs_sub *ps = pq->head; pq->head = ps->next; if (!pq->head) pq->tail = NULL; pq->n--; ps->next = NULL;
+                            int f = sc->force; sc->force = 1; qs_run_one(sc, pq, ps); sc->force = f;
+                            qs_drain_queue(sc, pq);
+                            n++; moved = 1; continue;
+                        }
+                    }
+                }
                 if (sc->timeout) sc->timeout(sc->ctx, s);
+                sc->park_ns_sum += sc->now(sc->ctx) - s->t_park;
                 if (s->wkind == 1) qs_gw_note(sc, s->word, 0);
                 sc->n_force[QS_WHY_TIMEOUT]++;
                 // Released: the rest of this submission runs with its waits passed, then its queue goes on (a later submission's wait may park it again)
@@ -297,6 +325,7 @@ static inline int qs_poll(qs *sc) {
                 n++; moved = 1; continue;
             }
             if (!ok) continue;
+            sc->park_ns_sum += sc->now(sc->ctx) - s->t_park;   // (277 item 3)
             if (s->wkind == 1) qs_gw_note(sc, s->word, !qs_ev_inflight(sc, s->word));
             sc->n_release++; n++; moved = 1;
             if (sc->note) sc->note(sc->ctx, 1, s);

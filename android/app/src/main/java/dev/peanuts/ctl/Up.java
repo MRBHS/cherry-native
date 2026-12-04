@@ -291,7 +291,7 @@ final class Up {
     /** One game's own choice of a launcher setting removed (Prefs.gameKey): the game follows the default again */
     private static void forget(Context c, String key, String titleId) throws ReflectiveOperationException {
         String k = str(call(k("Prefs"), null, "gameKey", new Class<?>[] {String.class, String.class}, key, titleId));
-        prefs(c, "launcher").edit().remove(k).commit();
+        dev.nxnative.android.SplitPrefs.of(c).edit().remove(k).commit();   // DEF-B B1
     }
 
     /** The installed GPU drivers' folder names (GpuDriver.installed), the names set gpu_driver takes */

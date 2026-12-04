@@ -33,9 +33,6 @@ import java.util.regex.Pattern;
  * names a game; nothing exists at that path.
  */
 final class Nup {
-    // PEANUTS: #639: the control.nacp record's SupportedLanguageFlag (Nacp.languages, kept here so Nup builds without Nacp); 0 when the record is too short
-    private static int nacpLanguages(byte[] b, int at, int len) { return len < 0x3030 || at < 0 || at + 0x3030 > b.length ? 0 : (b[at + 0x302C] & 0xff) | (b[at + 0x302D] & 0xff) << 8 | (b[at + 0x302E] & 0xff) << 16 | (b[at + 0x302F] & 0xff) << 24; }
-
     static final int BASE = 0, UPDATE = 1, ADDON = 2;
     static final long NONE = 0xFFFFFFFFL;
     static final String EXT = ".nup";
@@ -338,14 +335,16 @@ final class Nup {
      */
     static List<Nup> companions(File game) {
         List<Nup> out = new ArrayList<>();
-        if (game == null || !game.getName().endsWith(EXT_NSP)) return out;
+        if (game == null || extOf(game.getName()) == null) return out;   // a game finds the NUP files and NSPs beside it (an update, DLC)
         File parent = game.getAbsoluteFile().getParentFile();
-        File[] l = parent == null ? null : parent.listFiles(f -> f.isFile() && f.getName().endsWith(EXT_NSP) && !f.getName().startsWith("."));
+        File[] l = parent == null ? null : parent.listFiles(f -> f.isFile() && extOf(f.getName()) != null && !f.getName().startsWith("."));
         if (l == null) return out;
         long app;
+        boolean full;   // the game has a base package: the updates of a .nup beside it are versions of it (else they are games of their own)
         try {
             Nup me = open(game);
             if (me.base() == null && me.newest() == null) return out;
+            full = me.base() != null;
             app = Long.parseUnsignedLong(me.programId(), 16);
         } catch (IOException | RuntimeException e) {
             return out;
@@ -354,16 +353,18 @@ final class Nup {
         for (File f : l) {
             if (f.getAbsoluteFile().equals(game.getAbsoluteFile())) continue;
             try {
-                Nup n = open(f);
+                Nup n = peek(f);   // the package records only: a .nup beside the game that is not of it is not hashed
+                boolean nupFile = f.getName().endsWith(EXT);
+                if (nupFile && n.base() != null) continue;   // a .nup with a base package is a game of its own, not a part of this one
                 boolean mine = false;
                 for (Pkg p : n.packages) {
                     long idx = p.titleId - app - 0x1000;
                     if (p.kind == ADDON && idx > 0 && idx <= 2000) mine = true;
-                    else if ((p.kind == BASE || p.kind == UPDATE) && p.titleId == app) mine = true;
+                    else if ((p.kind == BASE || p.kind == UPDATE) && p.titleId == app && (full || !nupFile)) mine = true;
                 }
-                if (mine) out.add(n);
+                if (mine) out.add(open(f));
             } catch (IOException | RuntimeException e) {
-                // not a plaintext NSP of this game
+                // not a NUP file of this game
             }
         }
         return out;
@@ -371,7 +372,7 @@ final class Nup {
 
     /** The file that holds a package of a game: the game's own, else the companion NSP that has it (null selector: the game's own) */
     static File holder(File game, String selector) {
-        if (selector == null || !game.getName().endsWith(EXT_NSP)) return game;
+        if (selector == null || extOf(game.getName()) == null) return game;
         try {
             if (open(game).find(selector) != null) return game;
         } catch (IOException e) {
@@ -582,7 +583,6 @@ final class Nup {
     static final class Meta {
         byte[] icon;
         String version, title, publisher;
-        int languages;   // the control.nacp record's (type 2) SupportedLanguageFlag, 0 without one   // PEANUTS: #639
 
         /**
          * Reads a meta block: a list of records, each a type, a size and the data. In the spec the icon is type 3, the version 4, the title 5 and the publisher 6.
@@ -611,7 +611,6 @@ final class Nup {
                 if (n > b.length - o - 8) break;
                 int at = o + 8, len = (int) n;
                 switch (t) {
-                    case 2: m.languages = nacpLanguages(b, at, len); break;   // PEANUTS: #639
                     case 3: if (len > 4 && (b[at] & 0xff) == 0xFF && (b[at + 1] & 0xff) == 0xD8 || len > 8 && (b[at] & 0xff) == 0x89 && b[at + 1] == 'P') m.icon = Arrays.copyOfRange(b, at, at + len); break;   // the spec asks to check the image's first bytes rather than trust the type
                     case 4: m.version = text(b, at, len); break;
                     case 5: m.title = text(b, at, len); break;
@@ -658,7 +657,6 @@ final class Nup {
             if (out.publisher == null) out.publisher = m.publisher;
         }
         out.version = u != null && u.version != null ? u.version : a != null ? a.version : null;
-        out.languages = u != null && u.languages != 0 ? u.languages : a != null ? a.languages : 0;   // PEANUTS: #639
         return out;
     }
 

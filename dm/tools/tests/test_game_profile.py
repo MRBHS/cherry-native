@@ -45,15 +45,17 @@ class PsoGPU(unittest.TestCase):
 
 class RomfsCheck(unittest.TestCase):
     def test_valid_rows(self):
-        for rows in ('romfs_check\tSystem/RegionLangMask.txt\t4\tmain\n', 'romfs_check\tSystem/RegionLangMask.txt\t2\tNormal\nromfs_check\ta/b.txt\t1\tJPja USen\n'):
+        for rows in ('romfs_check\tSystem/RegionLangMask.txt\t4\tmain\n', 'romfs_check\tSystem/RegionLangMask.txt\t2\tNormal\nromfs_check\ta/b.txt\t1\tJPja USen\n',
+                     'romfs_check\tFs.bin.zst\tkey:ReleaseName\t002\n'):
             self.assertEqual(header(rows), (0, ''), rows)
 
     def test_rejected_rows(self):
         for rows in ('romfs_check\tSystem/RegionLangMask.txt\t4\n', 'romfs_check\t/abs.txt\t1\tmain\n', 'romfs_check\ta/../b.txt\t1\tmain\n',
-                     'romfs_check\ta.txt\t0\tmain\n', 'romfs_check\ta.txt\tx\tmain\n', 'romfs_check\ta.txt\t1\ta|b\n', 'romfs_check\ta.txt\t1\t \n'):
+                     'romfs_check\ta.txt\t0\tmain\n', 'romfs_check\ta.txt\tx\tmain\n', 'romfs_check\ta.txt\t1\ta|b\n', 'romfs_check\ta.txt\t1\t \n',
+                     'romfs_check\ta.bin\tkey:\t002\n', 'romfs_check\ta.bin\tkey:a-b\t002\n'):
             rc, out = header(rows)
             self.assertNotEqual(rc, 0, rows)
-            self.assertIn(': romfs_check takes <path in the RomFS> <line, from 1>', out, rows)
+            self.assertIn(': romfs_check takes <path in the RomFS> <line, from 1, or key:<name> of a MessagePack map>', out, rows)
 
 
 
@@ -75,6 +77,37 @@ class SceneArg(unittest.TestCase):
             rc, out = header(rows)
             self.assertNotEqual(rc, 0, rows)
             self.assertIn(msg, out, rows)
+
+
+class TexCopyStaging(unittest.TestCase):   # tex_copy_staging (hle_nvn.c copy_keep): <main build ID>:<aligned return address offset>, and the two defines it makes
+    def header_text(self, rows):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ID).mkdir()
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return (Path(d, ID) / 'game.h').read_text()
+
+    def test_row(self):
+        h = self.header_text('tex_copy_staging\t93a79c77da81f7f15db021c5c7431eb4:0x32bd78\n')
+        self.assertIn('#define DM_GAME_TEX_COPY_STAGING_BUILD "93a79c77da81f7f15db021c5c7431eb4"\n', h)
+        self.assertIn('#define DM_GAME_TEX_COPY_STAGING_PC 0x32bd78\n', h)
+
+    def test_none(self):   # without the key: no call site, so no copy keeps its bytes
+        h = self.header_text('')
+        self.assertIn('#define DM_GAME_TEX_COPY_STAGING_BUILD ""\n', h)
+        self.assertIn('#define DM_GAME_TEX_COPY_STAGING_PC 0\n', h)
+
+    def test_rejected_rows(self):
+        for rows in ('tex_copy_staging\t93a79c77da81f7f15db021c5c7431eb4\n',            # no offset
+                     'tex_copy_staging\t93a79c77da81f7f15db021c5c7431eb:0x32bd78\n',     # a build ID one digit short
+                     'tex_copy_staging\t93A79C77DA81F7F15DB021C5C7431EB4:0x32bd78\n',    # build IDs are lower case, as fixups.tsv writes them
+                     'tex_copy_staging\t93a79c77da81f7f15db021c5c7431eb4:0x32bd7a\n',    # not an instruction boundary
+                     'tex_copy_staging\t93a79c77da81f7f15db021c5c7431eb4:0x0\n',
+                     'tex_copy_staging\t93a79c77da81f7f15db021c5c7431eb4:3325304\n'):    # the offset is hexadecimal
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn(': tex_copy_staging takes a main build ID and an aligned return address offset', out, rows)
 
 
 RC = 'render_cfg\t0123456789abcdef0123456789abcdef\t0x223e0b0\t2\t16\t0x0\t0x8\t2048x1152/1024x576,1920x1080/960x540\toriginal=2048x1152\tmax_render=1280x720\tmin=720\n'
@@ -249,65 +282,128 @@ class LowRam(unittest.TestCase):
         self.assertIn("below the profile's app_pool (1 MiB)", out)
 
 
+class FrameGen(unittest.TestCase):   # the fg_* rows (the motion-vector frame generator, vka_fgprof.c): one value a row, each checked; none of them, no lines
+    PRE, LAY = 'fg_ui_pre\t4e9941d610533734\n', 'fg_ui_layer\tc478e7c70173f0b8\n'
+
+    def text(self, rows):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ID).mkdir()
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            out = Path(d, ID) / 'game.h'
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(out)], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            return r.returncode, (r.stderr + r.stdout).strip(), out.read_text() if out.exists() else ''
+
+    def test_none_no_lines(self):
+        rc, out, h = self.text('')
+        self.assertEqual((rc, out), (0, ''))
+        self.assertNotIn('DM_GAME_FG_', h)
+
+    def test_valid(self):
+        rc, out, h = self.text('dlss_standin\t1\nfg_mv\ton\n' + self.PRE + self.LAY + 'fg_feature\tuiflow\nfg_feature\tuigate\nfg_feature\tcut\n'
+                               'fg_tune\tratio\t0.05\nfg_tune\tcut_mv\t0.220848056537\n')
+        self.assertEqual((rc, out), (0, ''))
+        for line in ('#define DM_GAME_FG_MV 1', '#define DM_GAME_FG_UI_PRE 0x4e9941d610533734ull', '#define DM_GAME_FG_UI_LAYER 0xc478e7c70173f0b8ull',
+                     '#define DM_GAME_FG_FEATURES 0x43', '#define DM_GAME_FG_TUNE_RATIO 0.05', '#define DM_GAME_FG_TUNE_CUT_MV 0.220848056537'):
+            self.assertIn(line, h)
+
+    def test_ui_rules(self):   # the three UI-flow rules of the motion-vector gate: bits 7, 8, 9
+        rc, out, h = self.text('dlss_standin\t1\nfg_mv\ton\n' + self.PRE + self.LAY + 'fg_feature\tuiflow\nfg_feature\tuigate\nfg_feature\tuipick\nfg_feature\tuicons\n'
+                               'fg_feature\tuismall\n')
+        self.assertEqual((rc, out), (0, ''))
+        self.assertIn('#define DM_GAME_FG_FEATURES 0x383', h)
+
+    def test_rejected(self):
+        for rows, msg in (('fg_mv\ton\n', 'needs dlss_standin 1'), ('fg_mv\tyes\n', 'fg_mv must be on or off'), ('fg_repeat\tx\n', 'unknown frame generation key'),
+                          (self.PRE, 'go together'), ('fg_ui_pre\t4E9941D610533734\n' + self.LAY, 'fg_ui_pre takes one fragment shader key'),
+                          (self.PRE + self.LAY + 'fg_ui_blend\ttransmittance\n', 'unknown frame generation key'), ('fg_feature\tuiflow,static\n', 'fg_feature takes one of'),
+                          ('fg_feature\tuiflow\n', 'need the UI layer'), (self.PRE + self.LAY + 'fg_feature\tuigate\n', 'uigate is a rule of uiflow'),
+                          (self.PRE + self.LAY + 'fg_feature\tuiflow\nfg_feature\tuipick\n', 'uipick is a rule of uigate'),
+                          (self.PRE + self.LAY + 'fg_feature\tuiflow\nfg_feature\tuismall\n', 'uismall is a rule of uigate'),
+                          ('fg_feature\tstaticz\n', 'staticz is a rule of static'), ('fg_feature\tcut\nfg_feature\tcut\n', 'cut twice'),
+                          ('fg_tune\tratio=0.05\n', 'fg_tune takes <name> <value>'), ('fg_tune\tfill\t7\n', 'fg_tune fill takes a whole number from 0 to 6'),
+                          ('fg_tune\tuisinteg\t1\n', '(0 or 2)'), ('fg_tune\ttol\t40\nfg_tune\ttol\t41\n', 'fg_tune tol twice'), ('fg_mv\ton\nfg_mv\toff\n', 'one row at most')):
+            rc, out, _ = self.text(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn(msg, out, rows)
 
 
-class FpsModes(unittest.TestCase):
-    def test_checked_modes(self):
-        for rows in ('fps_modes\t30,60,120\n', 'fps_modes\t20,30,40,60,90,120\n'):
-            self.assertEqual(header(rows), (0, ''))
+class SkipLayers(unittest.TestCase):   # skip_layers (DM_VK_SKIP_FS through the launcher's Speedhack): keys found to be visible elsewhere stay out
+    def test_oot_castle_town_material_out(self):
+        sys.path.insert(0, str(REPO / 'dm/games')); sys.path.insert(0, str(REPO / 'dm/tools'))
+        import game
+        keys = [k for row in game.load('0400486024DEC000').values('skip_layers') for v in row for k in v.split(',')]
+        # 5684f5e658eda176 is a lit material in Castle Town that nothing covers: dropped, it left white-green glowing slabs (docs/reference/rendering.md
+        # "Hidden layers that are not hidden everywhere")
+        self.assertNotIn('5684f5e658eda176', keys)
+        self.assertTrue(all(len(k) == 16 and int(k, 16) >= 0 for k in keys))
+class PlaceCoalescePct(unittest.TestCase):   # place_coalesce_pct (vka_mem.c coalesce_pressure): a percentage, -1 when unset (the host's default)
+    def test_rows(self):
+        for rows, want in (('', '-1'), ('place_coalesce_pct\t0\n', '0'), ('place_coalesce_pct\t75\n', '75')):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, ID).mkdir()
+                (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+                r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn('#define DM_GAME_PLACE_COALESCE_PCT ' + want + '\n', (Path(d, ID) / 'game.h').read_text())
 
-    def test_reject_unsupported_or_ambiguous_modes(self):
-        for modes in ('30,120', '60,30,120', '30,60,60,120', '30,60,144', '30 60 120'):
-            rc, out = header('fps_modes\t' + modes + '\n')
-            self.assertNotEqual(rc, 0)
-            self.assertIn('fps_modes must be unique ascending', out)
+    def test_rejected(self):
+        for rows in ('place_coalesce_pct\t-1\n', 'place_coalesce_pct\t101\n', 'place_coalesce_pct\tmost\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('place_coalesce_pct must be', out, rows)
 
-    def test_static_plan_requires_selected_mode(self):
-        plan = 'fps_plan_120\t909e904af78ac1b8deefe97ab2ccdb51\tm0xdb8544\t00102e1e\t00102c1e\n'
-        self.assertEqual(header('fps_modes\t30,60,120\n' + plan), (0, ''))
-        rc, out = header(plan)
+
+class TurnipEnv(unittest.TestCase):   # turnip_env (vka_driver.c turnip_env): Mesa variables as NAME=value words, the header's string
+    def macro(self, rows):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ID).mkdir()
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return [ln for ln in (Path(d, ID) / 'game.h').read_text().splitlines() if 'TURNIP_ENV' in ln]
+
+    def test_rows(self):
+        self.assertEqual(self.macro(''), ['#define DM_GAME_TURNIP_ENV ""'])
+        self.assertEqual(self.macro('turnip_env\tFD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1\n'), ['#define DM_GAME_TURNIP_ENV "FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1"'])
+        self.assertEqual(self.macro('turnip_env\tTU_DEBUG=sysmem,nolrz  TU_AUTOTUNE_ALGO=profiled\n'), ['#define DM_GAME_TURNIP_ENV "TU_DEBUG=sysmem,nolrz TU_AUTOTUNE_ALGO=profiled"'])
+
+    def test_rejected(self):
+        for rows in ('turnip_env\tDM_VK_X=1\n', 'turnip_env\tTU_DEBUG\n', 'turnip_env\tTU_DEBUG=\n', 'turnip_env\tTU_DEBUG=a"b\n', 'turnip_env\tTU_DEBUG=a;b\n', 'turnip_env\ttu_debug=sysmem\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('turnip_env takes', out, rows)
+
+
+class ShaderCovers(unittest.TestCase):
+    BASE = ('build\tv0\t1.0.0\tmain=' + 'a' * 32 + '\n'
+            'build\tv65536\t1.1.0\tmain=' + 'b' * 32 + '\n'
+            'shader_versions\tv0\n')
+
+    def test_valid_shader_covers(self):
+        rc, out = header(self.BASE + 'shader_covers\tv65536\n')
+        self.assertEqual((rc, out), (0, ''))
+
+    def test_rejected_shader_covers(self):
+        rc, out = header(self.BASE + 'shader_covers\tv131072\n')
         self.assertNotEqual(rc, 0)
-        self.assertIn('requires fps_modes including 120', out)
-
-
-class OptionGroups(unittest.TestCase):   # PEANUTS: option_group rows and group=<name> (one radio choice); a shared code word only inside one group
-    B = 'c55f6b8aefa54324c8e3debe0912c57c'
-    BASE = 'build\tv1\t1.0\tmain=' + B + '\n' + 'option_group\tdraw\tDraw distance\tHow far detail reaches.\n'
-
-    def rows(self, a='restart group=draw', b='restart group=draw', words=('0x100\t11111111\t22222222', '0x100\t11111111\t33333333')):
-        return (self.BASE + f'option\tDM_A\tHigh\tFar.\t{a}\n' + f'option\tDM_B\tUltra\tFarther.\t{b}\n'
-                + f'option_patch\tDM_A\t{self.B}\t{words[0]}\n' + f'option_patch\tDM_B\t{self.B}\t{words[1]}\n')
-
-    def test_group_shares_word(self):
-        self.assertEqual(header(self.rows()), (0, ''))
-
-    def test_shared_word_outside_group(self):
-        rc, out = header(self.rows(b='restart') + 'option\tDM_C\tX\tY.\trestart group=draw\n')
+        self.assertIn('shader_covers names unregistered build(s): v131072', out)
+        rc, out = header(self.BASE + 'shader_covers\tv0\n')
         self.assertNotEqual(rc, 0)
-        self.assertIn('repeats a main code word', out)
+        self.assertIn('shader_covers repeats shader_versions: v0', out)
 
-    def test_shared_word_other_expected(self):
-        rc, out = header(self.rows(words=('0x100\t11111111\t22222222', '0x100\t44444444\t33333333')))
-        self.assertNotEqual(rc, 0)
-        self.assertIn('repeats a main code word', out)
-
-    def test_same_option_twice(self):
-        rc, out = header(self.rows() + f'option_patch\tDM_A\t{self.B}\t0x100\t11111111\t55555555\n')
-        self.assertNotEqual(rc, 0)
-        self.assertIn('repeats a main code word', out)
-
-    def test_group_rules(self):
-        for rows, msg in ((self.rows(a='restart group=other'), 'without an option_group row'),
-                          (self.rows(a='live group=draw'), 'must be a restart option'),
-                          (self.rows(a='restart group=draw implies=DM_X'), 'must be a restart option'),
-                          (self.rows(b='restart'), 'needs at least two options'),
-                          (self.rows() + 'option_group\tdraw\tAgain\tAgain.\n', 'option_group takes'),
-                          (self.rows() + 'option\tDM_C\tC\tC.\trestart implies=DM_A\n', 'a member of group'),
-                          (self.rows(a='restart group=Draw'), 'option group takes')):
-            with self.subTest(msg=msg):
-                rc, out = header(rows)
-                self.assertNotEqual(rc, 0)
-                self.assertIn(msg, out)
+    def test_repository_profiles_shader_coverage_keys_are_valid(self):
+        sys.path.insert(0, str(REPO / 'dm/games'))
+        import game
+        for d in sorted((REPO / 'dm/games').iterdir()):
+            if not (d / 'game.tsv').is_file(): continue
+            g = game.Game(d)
+            builds, sv, cov = g.builds(), g.words('shader_versions', ''), g.words('shader_covers', '')
+            self.assertTrue(sv, f'{g.id}: missing shader_versions')
+            for v in sv:
+                self.assertIn(v, builds, f'{g.id}: shader_versions {v} is not a registered build')
+            for v in cov:
+                self.assertIn(v, builds, f'{g.id}: shader_covers {v} is not a registered build')
+                self.assertNotIn(v, sv, f'{g.id}: shader_covers repeats shader_versions {v}')
 
 
 if __name__ == '__main__':

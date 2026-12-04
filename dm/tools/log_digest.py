@@ -31,7 +31,6 @@ from typing import Any, Optional
 REPO = Path(__file__).resolve().parents[2]
 RULES_TSV = REPO / 'dm/tools/log_rules.tsv'
 NOISE_TSV = REPO / 'dm/tools/log_noise.tsv'
-ERRORS_TSV = REPO / 'dm/tools/errors.tsv'
 SYMPTOMS_MD = REPO / 'docs/agents/symptoms.md'
 CUT = 200                 # printed line length
 MAX_GROUPS = 15           # [RED] / error groups shown
@@ -78,14 +77,13 @@ def read_tsv(path, cols):
             continue
         f += [''] * (len(cols) - len(f))
         r: dict = dict(zip(cols, f)); r['line'] = n
-        r['rx'] = re.compile(_java_safe(r['regex'] if 'regex' in r else r['when']))
+        r['rx'] = re.compile(_java_safe(r['regex']))
         rows.append(r)
     return rows
 
 
 def load_rules(path=RULES_TSV): return read_tsv(path, ('id', 'kind', 'regex', 'cause', 'meaning', 'doc'))
 def load_noise(path=NOISE_TSV): return read_tsv(path, ('id', 'regex', 'note'))
-def load_errors(path=ERRORS_TSV): return read_tsv(path, ('id', 'when', 'cause', 'player', 'do', 'doc'))
 
 
 def _skip_class(rx, k):
@@ -533,6 +531,73 @@ def gfx_lines(g):
     return o
 
 
+# ---------------------------------------------------------------- the audio section
+# What a sound report needs from a log without reading it: the renderer's windows (the lines say how many of the last frames were not silent), the Opus decoders' windows and events, the
+# movie decoders' starts / stops / finalizes (a movie's sound is the game's own, so these times are what to line the sound up with), and the SDK 21 OutputStream's write lines.
+# Each label keeps its count, its first and its last line; the timeline keeps up to AUDIO_TIMELINE movie decoder events in order; the renderer's silent stretches are listed.
+AUDIO = (
+    ('renderer output', r'\[dm\] audren: rendered \d+ frames', True),
+    ('Opus decoders', r'\[dm\] \[codec\] Opus at ', False),
+    ('Opus decoder events', r'\[dm\] \[codec\] Opus decoder ', True),
+    ('OutputStream', r'\[dm\] audio #\d+ OutputStream at ', True),
+)
+AUDIO_RX = [(label, re.compile(p), first) for label, p, first in AUDIO]
+AUDIO_TIMELINE = 40
+TIMELINE_RX = re.compile(r'^\[dm\] \[codec\] (?:(?:AV1|VP8|VP9|H\.264) decoder \d+ (?:at [\d.]+ s:|started at|stopped or flushed at|finalized at|: end of stream))')
+RENDERED_RX = re.compile(r'^\[dm\] audren: rendered (\d+) frames, (\d+) of them not silent(?: \(the last (\d+): (\d+) not silent, peak (\d+) of 32767, at ([\d.]+) s\))?')
+
+
+class Audio:
+    def __init__(self):
+        self.seen = {}; self.timeline = []; self.more = 0; self.silent = []; self.prev = (0, 0)   # prev: (frames, not silent) at the last renderer line
+
+    def feed(self, n, line):
+        if not line.startswith(('[dm] audren: rendered ', '[dm] [codec] ', '[dm] audio #')): return
+        if TIMELINE_RX.match(line):
+            if len(self.timeline) < AUDIO_TIMELINE: self.timeline.append((n, line))
+            else: self.more += 1
+            return
+        m = RENDERED_RX.match(line)
+        if m:
+            f, ns = int(m.group(1)), int(m.group(2))
+            w, wns = (int(m.group(3)), int(m.group(4))) if m.group(3) else (f - self.prev[0], ns - self.prev[1])
+            if w > 0 and wns == 0 and f > 200:   # a window of the renderer that was silent from end to end (the first second is the game's start-up)
+                if self.silent and self.silent[-1][2] == self.prev[0]: self.silent[-1][2] = f; self.silent[-1][3] = n   # a stretch: windows next to each other join
+                else: self.silent.append([self.prev[0], n, f, n])
+            self.prev = (f, ns)
+        for label, rx, first in AUDIO_RX:
+            if rx.match(line):
+                st = self.seen.get(label)
+                if st is None: self.seen[label] = [1, (n, line) if first else None, (n, line)]
+                else: st[0] += 1; st[2] = (n, line)
+                return
+
+    def summary(self):
+        out = []
+        for label, _p, _f in AUDIO:
+            st = self.seen.get(label)
+            if not st: continue
+            e = {'label': label, 'count': st[0], 'last_line': st[2][0], 'last': redact(st[2][1], 300)}
+            if st[1] and st[1][0] != st[2][0]: e['first_line'], e['first'] = st[1][0], redact(st[1][1], 300)
+            out.append(e)
+        tl = [{'line': n, 'text': redact(t, 260)} for n, t in self.timeline]
+        sl = [{'from_frame': a, 'to_frame': c, 'line': n} for a, _n0, c, n in self.silent[:12]]
+        return {'sections': out, 'timeline': tl, 'timeline_more': self.more, 'silent': sl} if out or tl else {}
+
+
+def audio_lines(a):
+    o = []
+    strip = lambda t: re.sub(r'^\[dm\] (?:\[codec\] )?', '', t)
+    for e in a.get('sections', []):
+        if 'first' in e: o.append(f"{e['label']} ×{e['count']}, first L{e['first_line']}: {strip(e['first'])}")
+        o.append(f"{e['label']}" + ('' if 'first' in e else f" ×{e['count']}") + f", last L{e['last_line']}: {strip(e['last'])}")
+    for x in a.get('silent', []):
+        o.append(f"renderer silent from end to end in frames {x['from_frame']}–{x['to_frame']} (up to L{x['line']}; 5 ms a frame, so {(x['to_frame'] - x['from_frame']) * 0.005:.0f} s)")
+    for t in a.get('timeline', []): o.append(f"L{t['line']}: {strip(t['text'])}")
+    if a.get('timeline_more'): o.append(f"+{a['timeline_more']} more movie decoder events")
+    return o
+
+
 # ---------------------------------------------------------------- the digest
 
 ADV_RX = re.compile(r'^(?:\[nxlaunch\] )*\[adv\] (.*)$')   # GameActivity's [adv] lines (AdvancedSettings.notes): KEY=value (source), or "none: ..."
@@ -557,6 +622,7 @@ HDR = [
     ('game', re.compile(r'^\[nxlaunch\] nxnative .*?; (.+ [0-9A-F]{16} version \d+)')),
     ('device', re.compile(r'^\[nxlaunch\] device ([^;]+)')),
     ('host_build', re.compile(r'^\[dm\] build: (commit .+)$')),
+    ('max_map_count', re.compile(r'^\[dm\] (?:\[RED\] )?vm\.max_map_count: (.+)$')),
     ('readiness', re.compile(r'^\[nxlaunch\] (?:\[nxlaunch\] )?\[readiness\] [0-9A-F]{16}: (.+)$')),
     ('gpu_driver_picked', re.compile(r'^\[nxlaunch\] GPU driver: (.+?) \(picked in the launcher')),
     ('vk_driver', re.compile(r'^\[dm\] \[vk\] driver: (.+)$')),
@@ -570,104 +636,6 @@ APP_ID_RX = re.compile(r'/Android/data/([\w.]+)/files')
 CRASH_RX = re.compile(r'^\[dm\] CRASH sig=(\d+)(.*)$')
 GAME_MOD = re.compile(r'^(main|sdk|subsdk\d*|rtld)\+0x[0-9a-f]+$')
 JAVA_CRASH_RX = re.compile(r'\[RED\] crash: uncaught exception on thread (.+?), the game process ends')
-
-# ---------------------------------------------------------------- the error catalogue (dm/tools/errors.tsv; LogDigest.java does the same, test_android_logdigest.py compares)
-# A crash's facts: the CRASH line's addresses with the library a stripped one is in, the fault line, the guest address space, the modules the log names
-ADDR_FIELD = re.compile(r'\b(addr|pc|lr|sp)=(\S+)(?: \(([^()\s+]+\+0x[0-9a-f]+)\))?')
-FAULT_RX = re.compile(r'^\[dm\] fault: code -?\d+ \((?:SEGV_|BUS_)?(\w+)[:)].*?, (read|write),')
-# the host's crash thread line (crash.c): the guest thread that crashed, its last SVC and the guest code that made it (the game code nearest a pc in the host or a driver)
-CRASH_THREAD = '[dm] crash thread: '
-GUEST_RX = re.compile(r"^thread \S+ '(.*)', last svc (\S+) from (\S+), last svcs")
-GUEST_AS_RX = re.compile(r'^\[dm\] guest AS (0x[0-9a-f]+) \+(0x[0-9a-f]+)')
-MODULE_RX = re.compile(r'^\[dm\] (?:NRO (\S+) loaded|(\S+): (?:reloc |gates ))')
-MOD_MODULE_RX = re.compile(r'^\[dm\] (\S+) comes from a mod')
-READY_RX = re.compile(r'\[readiness\] [0-9A-F]{16}: (PASS|WARN|FAIL)')
-SYM_RX = re.compile(r'^([^+\s]+)\+0x[0-9a-f]+$')
-GAME_NAME = re.compile(r'^(?:main|sdk|subsdk\d*|rtld)$')
-HOST_LIB = re.compile(r'nxhost|nxlaunch|dmhost|^Java_|^JNI_')
-DRIVER_LIB = re.compile(r'(?i)vulkan|freedreno|turnip|adreno|gsl|glnext|vklayer|mali|xclipse|sgpu|^vk[A-Z]')
-SIG_NAMES = {4: 'SIGILL', 5: 'SIGTRAP', 6: 'SIGABRT', 7: 'SIGBUS', 11: 'SIGSEGV', 14: 'SIGALRM'}
-REASON_NAMES = {-1: 'none', 0: 'unknown', 1: 'exit_self', 2: 'signaled', 3: 'low_memory', 4: 'crash', 5: 'crash_native', 6: 'anr', 7: 'initialization_failure',
-                8: 'permission_change', 9: 'excessive_resource_usage', 10: 'user_requested', 11: 'user_stopped', 12: 'dependency_died', 13: 'other', 14: 'freezer',
-                15: 'package_state_change', 16: 'package_updated'}
-
-
-def where(tok, lib, ctx, addr=False, fault='-', sp=None):
-    """What an address of the CRASH line is in (errors.tsv's fact words): tok as crash.c prints it, lib the stripped library in its parentheses"""
-    if not tok: return '-'
-    m = SYM_RX.match(tok)
-    if m:   # a module (crash.c module_of) or a symbol (dladdr)
-        n = m.group(1)
-        if n in ctx['mods']: return ('code:' if addr else 'mod:') + n
-        if n in ctx['game'] or GAME_NAME.match(n): return ('code:' if addr else 'game:') + n
-        lib = n
-    if lib:
-        lib = lib.split('+')[0]
-        if addr: return 'lib:' + lib
-        return ('host:' if HOST_LIB.search(lib) else 'driver:' if DRIVER_LIB.search(lib) else 'system:') + lib
-    try: v = int(tok, 16)
-    except ValueError: return 'wild'
-    if v < 0x10000: return 'null' if addr else 'zero'
-    if addr:
-        if sp is not None and abs(v - sp) < 0x10000: return 'stack'
-        g = ctx['guest']
-        if g and g[0] <= v < g[0] + g[1]: return 'guest-unmapped' if fault == 'maperr' else 'guest'
-    return 'wild'
-
-
-def crash_fact(c, ctx):
-    """errors.tsv's fact line for a crash (c: the digest's first CRASH block, or None)"""
-    if not c: return f"crash sig=- fault=- access=- pc=- lr=- addr=- ready={ctx['ready']}"
-    f = c['fields']
-    sp = int(f['sp'][0], 16) if 'sp' in f and re.match(r'^0x[0-9a-f]+$', f['sp'][0]) else None
-    w = {k: where(f[k][0], f[k][1], ctx, k == 'addr', c['fault'], sp) if k in f else '-' for k in ('pc', 'lr', 'addr')}
-    return f"crash sig={c['sig'] if c['sig'] is not None else '-'} fault={c['fault']} access={c['access']} pc={w['pc']} lr={w['lr']} addr={w['addr']} ready={ctx['ready']}"
-
-
-def exit_info(rec):
-    """Android's exit reason, status and whether the process was in the background, from the exit record (reason -1 without one)"""
-    try: reason = int(rec.get('android_reason', -1))
-    except ValueError: reason = -1
-    try: status = int(rec.get('android_status', 0))
-    except ValueError: status = 0
-    bg = int(rec.get('android_importance', '100') or 100) > 200 if rec.get('android_importance', '').isdigit() else False
-    return reason, status, bg
-
-
-def end_fact(kind, rule, reason, status, bg):
-    return f"end kind={kind} rule={rule or '-'} android={REASON_NAMES.get(reason, str(reason))} status={status} bg={1 if bg else 0}"
-
-
-def match_error(errors, fact):
-    """The first catalogue row whose when matches the fact, its {n} filled from the match: {id, cause, player, do, doc}, or None"""
-    for r in errors:
-        m = r['rx'].search(fact)
-        if m:
-            def fill(s): return re.sub(r'\{(\d)\}', lambda g: (m.group(int(g.group(1))) if int(g.group(1)) <= (m.re.groups or 0) else '') or '', s)
-            return {'id': r['id'], 'cause': fill(r['cause']), 'player': fill(r['player']), 'do': fill(r['do']), 'doc': r['doc']}
-    return None
-
-
-def at(f, k):
-    """A CRASH field for the technical line: a stripped library's address as library+offset"""
-    tok, lib = f[k]
-    return lib or tok
-
-
-def crash_tech(eid, c, game_frame):
-    if not c: return f'{eid}: no CRASH line in the log'
-    f = c['fields']
-    parts = [SIG_NAMES.get(c['sig'], f"signal {c['sig']}")]
-    if 'addr' in f:
-        a = f['addr'][0]
-        parts.append((f"{c['access']} of {a}" if c['access'] != '-' else f'address {a}') + (f" ({c['fault']})" if c['fault'] != '-' else ''))
-    for k in ('pc', 'lr'):
-        if k in f: parts.append(f'{k} {at(f, k)}')
-    if game_frame and game_frame not in (f.get('pc', ('',))[0], f.get('lr', ('',))[0]): parts.append(f'game frame {game_frame}')
-    g = GUEST_RX.match(c.get('guest') or '')
-    if g: parts.append(f"guest call {g.group(3)} (svc {g.group(2)}, thread '{g.group(1)}')")
-    return f'{eid}: ' + ', '.join(parts)
-
 
 # logcat
 LC_RX = re.compile(r'^(?:\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+)?(?:(\d+)\s+(\d+)\s+([VDIWEFA])\s+([^:]*?)\s*: |([VDIWEFA])/([^(]*?)\(\s*(\d+)\): )(.*)$')
@@ -695,9 +663,8 @@ class Digest:
         self.flags = collections.Counter()
         self.perf = Perf()
         self.gfx = Gfx()
+        self.audio = Audio()
         self.tomb = None
-        self.ctx = {'mods': set(), 'game': set(), 'guest': None, 'ready': '-'}   # what errors.tsv's crash facts need from the log's other lines
-        self.errors = load_errors()
 
     # -- the run log
     def feed(self, line):
@@ -734,6 +701,7 @@ class Digest:
             if m: self.last_time = float(m.group(1) or m.group(2))
         self.perf.feed(n, line)
         self.gfx.feed(n, line)
+        self.audio.feed(n, line)
         if 'graceful exit' in line: self.flags['graceful'] += 1
         i = self.rules_rx.search(line)
         if i >= 0: self._hit(i, n, line, 'log')
@@ -745,20 +713,6 @@ class Digest:
         elif self.java is not None and len(self.java['trace']) < 8 and '[RED] crash: ' in line and n > self.java['line']:
             self.java['trace'].append(redact(line.split('[RED] crash: ', 1)[1]))
         self.before.append((n, line))
-        self.context(line)
-
-    def context(self, line):
-        """The lines a crash's facts need: the guest address space, the modules (the game's, a mod's) and the readiness check's result"""
-        if line.startswith('[dm] '):
-            m = GUEST_AS_RX.match(line)
-            if m: self.ctx['guest'] = (int(m.group(1), 16), int(m.group(2), 16)); return
-            m = MOD_MODULE_RX.match(line)
-            if m: self.ctx['mods'].add(m.group(1)); return
-            m = MODULE_RX.match(line)
-            if m: self.ctx['game'].add(m.group(1) or m.group(2)); return
-        if '[readiness] ' in line:
-            m = READY_RX.search(line)
-            if m: self.ctx['ready'] = m.group(1).lower()
 
     def _hit(self, i, n, line, src):
         h = self.rule_hits.get(i)
@@ -784,18 +738,13 @@ class Digest:
         rest = m.group(2) if m else ''
         f = dict(re.findall(r'\b(addr|pc|lr|sp)=(\S+)', rest))
         self.crash = {'line': n, 'text': line, 'sig': int(m.group(1)) if m else None, 'pc': f.get('pc'), 'lr': f.get('lr'), 'addr': f.get('addr'),
-                      'before': [(bn, bl) for bn, bl in self.before if self.noise_rx.search(bl) < 0], 'bt': [], 'stack_scan': [],
-                      'fields': {k: (v, lib) for k, v, lib in ADDR_FIELD.findall(rest)}, 'fault': '-', 'access': '-', 'guest': None}
+                      'before': [(bn, bl) for bn, bl in self.before if self.noise_rx.search(bl) < 0], 'bt': [], 'stack_scan': []}
         self.crash_wait = 80
 
     def _crash_more(self, n, line):
         self.crash_wait -= 1
         c = self.crash
         if c is None: self.crash_wait = 0; return
-        if line.startswith('[dm] fault: ') and c['fault'] == '-':
-            m = FAULT_RX.match(line)
-            if m: c['fault'], c['access'] = (m.group(1).lower() if m.group(1) != 'other' else '-'), m.group(2)
-        if line.startswith(CRASH_THREAD) and c['guest'] is None: c['guest'] = line[len(CRASH_THREAD):]
         if line.startswith('[dm] bt:') and not c['bt']: c['bt'] = line[8:].split()[:8]
         elif line.startswith('[dm] stack scan') and not c['stack_scan']: c['stack_scan'] = re.findall(r'\[[+-]\d+\](\S+)', line)[:6]
         if c['bt'] and c['stack_scan']: self.crash_wait = 0
@@ -849,8 +798,12 @@ class Digest:
     def verdict(self, rec):
         """ExitNotice.cause's order, with what the log, the logcat and the record give"""
         st = rec.get('state')
-        reason, status, bg = exit_info(rec)
+        try: reason = int(rec.get('android_reason', -1))
+        except ValueError: reason = -1
+        try: status = int(rec.get('android_status', 0))
+        except ValueError: status = 0
         desc = rec.get('android_description', '').lower()
+        bg = int(rec.get('android_importance', '100') or 100) > 200 if rec.get('android_importance', '').isdigit() else False
         gpu = self.first_rule(('driver',))
         oom = self.first_rule(('oom',))
         lmk = self.flags['logcat_lmk'] > 0 or reason == R_LOW_MEMORY or any(w in desc for w in ('lmk', 'low memory', 'lowmemory', 'oom'))
@@ -884,24 +837,6 @@ class Digest:
         if kind == 'cut_short' and last is not None and last < 8: out['sentence'] += f' It stopped before stage {last + 1}.'
         return out
 
-    def error(self, v, rec):
-        """The run's end in errors.tsv's words: {id, cause, player, do, doc, fact, tech}, or None (stopped by the player, a normal exit)"""
-        if v['kind'] in ('stopped', 'normal_exit'): return None
-        reason, status, bg = exit_info(rec)
-        c = self.crash
-        fact = crash_fact(c, self.ctx) if v['kind'] == 'crashed' else end_fact(v['kind'], v['rule'], reason, status, bg)
-        e = match_error(self.errors, fact)
-        if e is None: return None
-        if v['kind'] == 'crashed':
-            game = next((f for f in [c['pc'], c['lr']] + c['bt'] if f and GAME_MOD.match(f)), None) if c else None
-            tech = crash_tech(e['id'], c, game)
-        else:
-            tech = f"{e['id']}: {v['label']}" + (f', Android {REASON_NAMES.get(reason, str(reason))} status {status}' if reason != -1 else '') + (', in the background' if bg else '')
-            hit = next((i for i in self.rule_hits if self.rules[i]['id'] == v['rule']), None)
-            if hit is not None: tech += f", [{v['rule']}]" + (f" L{self.rule_hits[hit][1]}" if self.rule_hits[hit][1] else '') + f': {redact(self.rule_hits[hit][3], 160)}'
-        e.update(fact=fact, tech=redact(tech, 400))
-        return e
-
     def symptom_matches(self):
         texts = [(g[1], k) for k, g in ((k, self.groups[k]) for k in self.group_order)]
         if self.crash: texts += [(n, normalise(t)) for n, t in self.crash['before'] + [(self.crash['line'], self.crash['text'])] if self.noise_rx.search(t) < 0]
@@ -926,7 +861,7 @@ class Digest:
         header = {'app_build': h.get('app_build'), 'app_version': h.get('app_version'), 'app_id': self.app_id, 'device': h.get('device'),
                   'gpu': rd.split('; driver ')[0].split('; ', 1)[-1] if rd else None, 'driver': (h.get('vk_driver') or (rd.split('; driver ', 1)[1].split(', driver ID')[0] if '; driver ' in rd else None)),
                   'driver_kind': drv, 'driver_id': int(did.group(1)) if did else None, 'readiness': rd.split(';')[0] if rd else None,
-                  'game': h.get('game'), 'game_build_id': self.build_id, 'host_build': h.get('host_build'), 'sdk': h.get('sdk'), 'shader_library': h.get('shader_library'),
+                  'game': h.get('game'), 'game_build_id': self.build_id, 'host_build': h.get('host_build'), 'sdk': h.get('sdk'), 'max_map_count': h.get('max_map_count'), 'shader_library': h.get('shader_library'),
                   'switches': switches(self.env)}
         header = {k: (redact(v) if isinstance(v, str) else [redact(x) for x in v] if isinstance(v, list) else v) for k, v in header.items()}
         header = {k: v for k, v in header.items() if v not in (None, [], '')}
@@ -943,7 +878,7 @@ class Digest:
             game = next((f for f in [c['pc'], c['lr']] + bt if f and GAME_MOD.match(f)), None)
             crash = {'line': c['line'], 'signal': c['sig'], 'pc': c['pc'], 'lr': c['lr'], 'addr': c['addr'], 'first_game_frame': game, 'backtrace': bt,
                      'stack_scan': c['stack_scan'], 'text': redact(c['text']), 'before': [{'line': n, 'text': redact(t)} for n, t in c['before'][-3:]],
-                     'count': self.crash_n, 'thread': None, 'guest': redact(c['guest']) if c['guest'] else None}
+                     'count': self.crash_n, 'thread': None}
         if self.tomb:
             t = self.tomb
             crash = crash or {}
@@ -959,10 +894,9 @@ class Digest:
                   'lines': sum(g['count'] for g in groups) + self.untracked}
         if self.expected_n: errors['expected_stubs'] = {'lines': self.expected_n, 'groups': len(self.expected)}
         rules = sorted((self._rule(i) for i in self.rule_hits), key=lambda r: (r['first_line'] or 10 ** 12, r['id']))
-        v = self.verdict(rec)
         return {'file': name, 'bytes': size, 'lines': self.n, 'key_lines_dropped': self.dropped_keys, 'header': header, 'stage': stage,
-                'error': self.error(v, rec), 'verdict': v, 'crash': crash, 'errors': errors, 'symptoms': self.symptom_matches(), 'rules': rules,
-                'adv': self.adv if self.adv_seen else None, 'perf': self.perf.summary(), 'graphics': self.gfx.summary(), 'tail': [{'line': n, 'text': redact(t)} for n, t in self.tail]}
+                'verdict': self.verdict(rec), 'crash': crash, 'errors': errors, 'symptoms': self.symptom_matches(), 'rules': rules,
+                'adv': self.adv if self.adv_seen else None, 'perf': self.perf.summary(), 'graphics': self.gfx.summary(), 'audio': self.audio.summary(), 'tail': [{'line': n, 'text': redact(t)} for n, t in self.tail]}
 
 
 ADV_TITLE = 'Settings changed from the defaults'
@@ -975,21 +909,14 @@ def adv_lines(adv):
     return [f'-- {ADV_TITLE} ({len(adv)})'] + [f'  {x}' for x in adv]
 
 
-def error_lines(e):
-    """The digest's first block: the error's id with what the player is told, then its technical line and fact (errors.tsv)"""
-    if not e: return []
-    return ['-- error', f"  {e['id']}: {e['player']}", f"  do: {e['do']}", f"  tech: {e['tech']}", f"  fact: {e['fact']}"]
-
-
 def render(d):
     o = [f"== log digest: {d['file']} ({d['lines']} lines, {d['bytes'] / 1e6:.1f} MB)"]
-    o += error_lines(d.get('error'))
     h = d['header']
     if h:
         o.append('-- header')
         for k, label in (('app_build', 'app'), ('app_version', 'version'), ('app_id', 'app id'), ('device', 'device'), ('gpu', 'GPU'), ('driver', 'driver'),
                          ('driver_kind', 'driver kind'), ('driver_id', 'driver ID'), ('readiness', 'readiness'), ('game', 'game'), ('game_build_id', 'game build ID'),
-                         ('host_build', 'host'), ('sdk', 'SDK'), ('shader_library', 'shader library')):
+                         ('host_build', 'host'), ('sdk', 'SDK'), ('max_map_count', 'memory maps limit'), ('shader_library', 'shader library')):
             if k in h: o.append(f'  {label}: {h[k]}')
         if 'switches' in h: o.append('  switches: ' + ' '.join(h['switches']))
     o += adv_lines(d.get('adv'))
@@ -1009,7 +936,6 @@ def render(d):
             for b in c['before']: o.append(f"  L{b['line']}: {b['text']}")
             o.append(f"  L{c['line']}: {c['text']}" + (f'  (+{c["count"] - 1} more CRASH lines)' if c['count'] > 1 else ''))
             if c['first_game_frame']: o.append(f"  first game frame: {c['first_game_frame']}")
-            if c.get('guest'): o.append(f"  guest: {c['guest']}")
             if c['backtrace']: o.append('  bt: ' + ' '.join(c['backtrace']))
             if c['stack_scan']: o.append('  stack scan: ' + ' '.join(c['stack_scan']))
             if c.get('thread'): o.append(f"  thread: {c['thread']} (logcat)")
@@ -1042,6 +968,8 @@ def render(d):
     if p: o.append('-- performance'); o += [f'  {x}' for x in p]
     g = gfx_lines(d.get('graphics') or [])
     if g: o.append('-- graphics'); o += [f'  {x}' for x in g]
+    au = audio_lines(d.get('audio') or {})
+    if au: o.append('-- audio'); o += [f'  {x}' for x in au]
     if d['tail']:
         o.append(f"-- tail (last {len(d['tail'])} lines)")
         o += [f"  L{t['line']}: {t['text']}" for t in d['tail']]

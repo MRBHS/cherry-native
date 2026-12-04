@@ -46,7 +46,7 @@ final class CustomTheme {
     static final int[] GROUND_BG = {0xFF0E0D0C, 0xFF0B1020, 0xFF0C1511, 0xFFF4F1EC}, GROUND_QUIET = {0xFFB8AFA3, 0xFFA9B4C8, 0xFFA6B8AD, 0xFF59606A};
     static final String[] ACCENTS = {"yellow", "orange", "coral", "pink", "violet", "blue", "cyan", "green", "lime", "silver"};
     /** Each accent's colour on the dark grounds (PeanutsAccent.*Dark), in ACCENTS' order: the swatches, and what a picture's colours are matched to */
-    static final int[] ACCENT_COLOURS = {0xFFFFD43B, 0xFFFF9F5A, 0xFFFF8A7A, 0xFFFF8FC8, 0xFFB9A4FF, 0xFF8DB8FF, 0xFF6FD8E8, 0xFF8EDDB0, 0xFFCBE36A, 0xFFE4E0D8};
+    static final int[] ACCENT_COLOURS = {0xFFE3132B /* 298: Cherry's accent where Peanuts had its yellow */, 0xFFFF9F5A, 0xFFFF8A7A, 0xFFFF8FC8, 0xFFB9A4FF, 0xFF8DB8FF, 0xFF6FD8E8, 0xFF8EDDB0, 0xFFCBE36A, 0xFFE4E0D8};
     /** The background colours offered when the background is a colour */
     static final int[] COLOURS = {0xFF2B3A55, 0xFF1F4E5F, 0xFF2F5D3A, 0xFF5C4A1E, 0xFF6B2E2E, 0xFF5A2D5E, 0xFF3B3355, 0xFF3A3A3A,
             0xFFC9D6E8, 0xFFE8D9C4, 0xFFD5E8D4, 0xFFF0D3DC};
@@ -240,7 +240,7 @@ final class CustomTheme {
         p(c).edit().putBoolean("missing_told", true).apply();
         Log.w(TAG, "Custom's picture is gone: " + pictureFile(c));
         Context app = c.getApplicationContext();
-        UI.post(() -> Toast.makeText(app, "Custom's picture is no longer here. Choose it again in Settings › App › Look › Theme.", Toast.LENGTH_LONG).show());
+        UI.post(() -> Toast.makeText(app, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_custom_s_picture_is_no_longer_here), Toast.LENGTH_LONG).show());
     }
 
     /** Every view that shows the background draws again (a setting changed that needs no new colours) */

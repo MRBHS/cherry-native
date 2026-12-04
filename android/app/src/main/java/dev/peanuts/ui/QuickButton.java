@@ -99,21 +99,21 @@ public final class QuickButton {
         int k = key(a);
         if (k == 0) { setUp(a, done); return; }
         new AlertDialog.Builder(a)
-                .setTitle("Quick menu button: " + name(k))
+                .setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_quick_menu_button_2) + name(k))
                 .setItems(new CharSequence[] {"Change the button", "Remove it"}, (d, w) -> {
                     if (w == 0) setUp(a, done);
                     else { PeanutsPrefs.quickKey(a, 0); if (done != null) done.run(); }
                 })
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), null)
                 .show();
     }
 
     /** Waits for the button: the controller's next press is it (Back cancels); a button games use asks first */
     public static void setUp(Activity a, Runnable done) {
         AlertDialog d = new AlertDialog.Builder(a)
-                .setTitle("Press a button")
-                .setMessage("Press the button on your controller that should open the quick menu in a game. Back cancels.")
-                .setNegativeButton("Cancel", null)
+                .setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_press_a_button))
+                .setMessage(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_press_the_button_on_your_controller_that))
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), null)
                 .create();
         d.setOnKeyListener((dlg, k, e) -> {
             if (k == KeyEvent.KEYCODE_BACK || !fromController(e)) return false;   // Back cancels; a keyboard's keys and the screen's work the dialog
@@ -131,10 +131,10 @@ public final class QuickButton {
     private static void warn(Activity a, int k, Runnable done) {
         new AlertDialog.Builder(a)
                 .setTitle(name(k) + " is a button games use")
-                .setMessage("While it opens the quick menu, the game no longer gets this button: whatever the game does with it stops working. "
+                .setMessage(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_while_it_opens_the_quick_menu_the)
                         + "A button games leave free, such as an extra button on the back of the controller, is better.")
-                .setPositiveButton("Use it anyway", (x, w) -> take(a, k, done))
-                .setNegativeButton("Pick another", (x, w) -> setUp(a, done))
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_use_it_anyway), (x, w) -> take(a, k, done))
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_pick_another), (x, w) -> setUp(a, done))
                 .show();
     }
 

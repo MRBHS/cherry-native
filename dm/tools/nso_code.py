@@ -19,7 +19,8 @@ def eh_frame_hdr(img):
 
 def _read(img, o, enc, ehs):
     fmt, app = enc & 0xF, enc & 0x70
-    if fmt == 0x3: v, sz = struct.unpack_from('<I', img, o)[0], 4
+    if fmt == 0x1: v, end = _uleb(img, o); sz = end - o
+    elif fmt == 0x3: v, sz = struct.unpack_from('<I', img, o)[0], 4
     elif fmt == 0xB: v, sz = struct.unpack_from('<i', img, o)[0], 4
     elif fmt in (0x0, 0x4): v, sz = struct.unpack_from('<Q', img, o)[0], 8
     elif fmt == 0xC: v, sz = struct.unpack_from('<q', img, o)[0], 8
@@ -85,9 +86,62 @@ def fde_ranges(img):
     return sorted(out)
 
 
-def data_blocks(img, text_end, md, map_pieces=None):   # PEANUTS(upstream-candidate): map_pieces
-    """Sorted [(start, end)] of the data blocks in text [0, text_end) (see the module docstring). md: a capstone AArch64 disassembler.
-    map_pieces([(s, e)]) → [count_undecodable(img, s, e, md)], optional: counts the pieces elsewhere (patch_nso.py: in worker processes)"""
+def landing_pads(img):
+    """{landing pad: [(start, end) of the calls it catches]} from every FDE's LSDA (.gcc_except_table, C++ exceptions): the unwinder enters a landing pad from one of those
+    calls, with the callee-saved registers as the call left them. Empty for a module without exception tables. Only a CIE with a personality routine ('P') has such an
+    LSDA: one with 'L' alone points at the runtime's own data (Absolum main, .NET NativeAOT: 'zLR'), and a table whose records leave its function is not one either"""
+    ehs, _ = eh_frame_hdr(img)
+    cies, out = {}, {}
+
+    def cie(c):   # (FDE pointer encoding, LSDA encoding or None, augmented)
+        if c not in cies:
+            p = c + 8; ver = img[p]; p += 1
+            aug = img[p:img.index(b'\0', p)]; p += len(aug) + 1
+            _, p = _uleb(img, p)
+            while img[p] & 0x80: p += 1
+            p += 1
+            p = p + 1 if ver == 1 else _uleb(img, p)[1]
+            enc, lenc = 0, None
+            if aug.startswith(b'z'):
+                _, p = _uleb(img, p)
+                for ch in aug[1:]:
+                    if ch == ord('R'): enc = img[p]; p += 1
+                    elif ch == ord('P'): pe = img[p]; p += 1; p += _read(img, p, pe, ehs)[1]
+                    elif ch == ord('L'): lenc = img[p]; p += 1
+            cies[c] = (enc, lenc, aug.startswith(b'z') and b'P' in aug)
+        return cies[c]
+
+    for _, f in fde_table(img):
+        try:
+            cptr = f + 4
+            enc, lenc, z = cie(cptr - struct.unpack_from('<I', img, cptr)[0])
+            if lenc is None or lenc == 0xFF or not z: continue
+            st, s = _read(img, f + 8, enc, ehs); p = f + 8 + s
+            ln, s = _read(img, p, enc & 0xF, ehs); p += s
+            _, p = _uleb(img, p)   # augmentation length
+            lsda, _ = _read(img, p, lenc, ehs)
+            if not lsda: continue
+            p = lsda; lpe = img[p]; p += 1
+            lpstart = st
+            if lpe != 0xFF: lpstart, s = _read(img, p, lpe, ehs); p += s
+            tte = img[p]; p += 1
+            if tte != 0xFF: _, p = _uleb(img, p)
+            cse = img[p]; p += 1
+            n, p = _uleb(img, p); end = p + n; got = []
+            while p < end:
+                cs, s = _read(img, p, cse & 0xF, ehs); p += s
+                cl, s = _read(img, p, cse & 0xF, ehs); p += s
+                lp, s = _read(img, p, cse & 0xF, ehs); p += s
+                _, p = _uleb(img, p)   # action
+                if cs + cl > ln or (lp and not st <= lpstart + lp < st + ln): raise ValueError('a call site outside its function')
+                if lp: got.append((lpstart + lp, (st + cs, st + cs + cl)))
+            for pad, r in got: out.setdefault(pad, []).append(r)
+        except (ValueError, IndexError, struct.error): continue   # a table this reader does not know: its pads stay unseen, as without exception tables
+    return out
+
+
+def data_blocks(img, text_end, md):
+    """Sorted [(start, end)] of the data blocks in text [0, text_end) (see the module docstring). md: a capstone AArch64 disassembler"""
     # An NRO's text includes its header: the build ID at +0x40 is arbitrary bytes, not instructions. FFX/X-2's magic_0898_2015.nro has a literal ldr x18 there.
     # Keep the entry branch and MOD0 pointer (+0..+8), but never scan the reserved word or NRO0 header (+8..+0x80), even when this gap is shorter than DATA_MIN.
     nro = img[0x10:0x14] == b'NRO0'
@@ -98,30 +152,12 @@ def data_blocks(img, text_end, md, map_pieces=None):   # PEANUTS(upstream-candid
         last = max(last, e)
     if last < text_end: gaps.append((last, text_end))
     out = [(8, 0x80)] if nro else []
-    gaps = [(s, e) for s, e in (((s + 3) & ~3, e & ~3) for s, e in gaps) if e - s >= DATA_MIN]
-    # PEANUTS(upstream-candidate): the gaps in pieces of at most 4 MB, whose counts add up; map_pieces (patch_nso.py in_parallel) counts them in worker processes
-    pieces = [(p, min(p + 0x400000, e)) for s, e in gaps for p in range(s, e, 0x400000)]
-    counts = map_pieces(pieces) if map_pieces else [count_undecodable(img, p, q, md) for p, q in pieces]
-    per = dict.fromkeys(gaps, 0); k = 0
     for s, e in gaps:
-        for p in range(s, e, 0x400000): per[(s, e)] += counts[k]; k += 1
-    for s, e in gaps:
-        if per[(s, e)] * 4 > (e - s) // 4: out.append((s, e))
+        s, e = (s + 3) & ~3, e & ~3
+        if e - s < DATA_MIN: continue
+        undecodable = sum(1 for a in range(s, e, 4) if next(md.disasm_lite(bytes(img[a:a + 4]), a), None) is None)
+        if undecodable * 4 > (e - s) // 4: out.append((s, e))
     return out
-
-
-# PEANUTS(upstream-candidate): the words capstone cannot decode in [s, e), counted in runs. An AArch64 word decodes on its own, so a run of disasm_lite over the
-# range stops exactly at the next undecodable word: the same count as asking word by word, with one call per undecodable word instead of one per word. Before,
-# the per-word calls were 83 % of the rewriter's load phase on Minecraft Dungeons II's main (115 MB of text, 51.7 million calls: 388 of 469 s under cProfile)
-def count_undecodable(img, s, e, md):
-    n, a = 0, s
-    while a < e:
-        end = min(e, a + 0x10000)   # 64 KB at a time: a run's copy of the bytes stays small where data words are dense
-        last = a - 4
-        for last, _, _, _ in md.disasm_lite(bytes(img[a:end]), a): pass
-        a = last + 4
-        if a < end: n += 1; a += 4
-    return n
 
 
 if __name__ == '__main__':

@@ -1076,6 +1076,32 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             context.Copy(selected, hintIndex);
             context.BranchIfTrue(lblFound, hintFits);
 
+            // EVOLVED: 273 — DM_VK_GMEM_PIDX (erickmendes22/Swap2-Native@dbdc11c's page index, ported to this lookup): with DMSH_GMEM_PIDX=1 at translation, the host's
+            // page index after the table (vka_gmem_pidx.h: header [base page, count], then one entry number per 4 KiB page) names the entry; a page it does not cover,
+            // an invalid header, or a candidate whose range does not hold the address goes on to the search. Shaders translated without it are unchanged
+            if (Environment.GetEnvironmentVariable("DMSH_GMEM_PIDX") != "0"   /* EVOLVED: 273 — on by default (the identity changes with §12 anyway) */)
+            {
+                Operand page = context.BitwiseOr(context.ShiftLeft(addrHigh, Const(20)), context.ShiftRightU32(addrLow, Const(12)));
+                Operand indexHeader = Const((1 << GmemMapLog2) * GmemMapEntryWords);
+                Operand indexBase = MapWord(indexHeader, 0);
+                Operand indexCount = MapWord(indexHeader, 1);
+                Operand offset = context.ISubtract(page, indexBase);
+                Operand covered = context.BitwiseAnd(
+                    context.ICompareLessUnsigned(addrHigh, Const(1 << 12)),
+                    context.BitwiseAnd(context.ICompareLessOrEqualUnsigned(indexBase, page),
+                        context.BitwiseAnd(context.ICompareLessOrEqualUnsigned(indexCount, Const(1 << 19)), context.ICompareLessUnsigned(offset, indexCount))));
+                Operand indexMiss = Label();
+                context.BranchIfFalse(indexMiss, covered);
+                Operand candidate = MapWord(context.IAdd(indexHeader, context.IAdd(Const(4), offset)), 0);
+                Operand valid = context.BitwiseAnd(context.ICompareNotEqual(candidate, Const(0)), context.ICompareLessUnsigned(candidate, Const(1 << GmemMapLog2)));
+                context.BranchIfFalse(indexMiss, valid);
+                Operand entryAt = context.IMultiply(candidate, Const(GmemMapEntryWords));
+                context.BranchIfFalse(indexMiss, context.BitwiseAnd(AtOrBelow(MapWord(entryAt, 1), MapWord(entryAt, 0)), Below(MapWord(entryAt, 3), MapWord(entryAt, 2))));
+                context.Copy(selected, candidate);
+                context.Branch(lblFound);
+                context.MarkLabel(indexMiss);
+            }
+
             // The last entry whose start is at or below the address (entry 0 starts at 0, so there always is one)
             Operand index = Const(0);
 

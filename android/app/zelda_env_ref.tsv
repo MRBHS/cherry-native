@@ -1,0 +1,19 @@
+# preset	mode	factor	upscaler	vrs	cover	meshOff	cap	hold60	vegetation	ramSaver
+# BUILD-A: the Zelda presets (GameDisplay). meshOff=false in Fidelity (mesh on, as up to 291), true in Performance and Low End (env DM_VK_MESH=0 + DM_VK_MESH_EMU=0). Change on purpose only.
+PERFORMANCE_60	HANDHELD	0.67	fsr1	2	light	true	60	true	false	false
+FIDELITY_30	DOCK	0.67	fsr1	2	light	false	30	false	true	false
+LOW_END_30	HANDHELD	0.5	fsr1	2	light	true	30	false	false	true
+# engine	file	literal that must be in the file (the host's default for the key)
+@engine	dm/gfx/vk_android/vka_present.c	"DM_VK_PACE30_RESERVE", 1)
+@engine	dm/gfx/vk_android/vka_present.c	"DM_VK_PACE30_REANCHOR", 0)
+@engine	dm/gfx/vk_android/vka_present.c	"DM_VK_PACE30_SLACK_MS", 0)
+@engine	dm/gfx/vk_android/vka_perf.c	"DM_VK_FID30_ADPF", 0)
+@engine	dm/gfx/vk_android/vka_perf.c	if (!pct && g_adpf_span > g_adpf_work) g_adpf_work = g_adpf_span;
+@engine	dm/gfx/vk_android/vka_perf.c	if (!(e && *e) && g_s && g_pipe && !g_pipe_refused) return 0; return bw_mode_env();
+@engine	dm/gfx/vk_android/vka_perf.c	"DM_VK_BUSY_WAIT", !ZELDA_OR_OPT("BUSY_WAIT") ? 0 : 1); }
+@engine	dm/gfx/vk_android/vka_dev.c	ZELDA_OR_OPT("FLOOR_AUTO") && !perf60 ? 0 : 1
+@engine	dm/gfx/vk_android/vka_exec.c	"DM_VK_MESH_EMU_COND", 0)
+@engine	dm/gfx/vk_android/vka_perf.c	"DM_VK_THREAD_ADPF", VKA_IS_ZELDA() ? 0 : -1)
+@engine	dm/gfx/vk_android/vka_perf.c	if (g_s && g_pipe && !g_pipe_off && gpu > 0 && tot > 0 && (tot < gpu || (rc > 0 && tot < rc))) {
+@engine	dm/gfx/vk_android/vka_perf.c	H.create_cfg && VKA_ENV("DM_VK_ADPF_PIPELINE", 1) && !g_pipe_off) {
+@engine	dm/gfx/vk_android/vka_dev.c	int v = VKA_ENV("DM_VK_GPU_FLOOR_MODE", -1); if (v >= 0) return v;

@@ -10,7 +10,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <pthread.h>   // PEANUTS: concurrent image read/size/close test
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -122,6 +121,17 @@ static void nup_tests(const char *root) {
         h_fs_CloseFile(h);
         CHECK(a->z[0].refs == 0 && a->z[0].buf, "closed, the bytes stay cached within the budget");
     }
+    // Forgejo #291, #342: a copy of the .nup with zeros where a file's extent is (a cut or sparse copy) is read as it is: the zstd file does not decode and the
+    // red line says its extent is all zeros (the decoder's own error strings are stripped); a raw file reads as zeros
+    {   nup_aux *a = g_mnt[0].img->aux; uint64_t zo = a->z[0].off, zs = a->z[0].stored; static uint8_t zb[8192]; char zp[1100];
+        memcpy(zb, b, n); CHECK(zo + zs <= n, "the zstd extent is inside the fixture"); memset(zb + zo, 0, (size_t)zs);
+        snprintf(zp, sizeof zp, "%s/zeroed.nup", root); nup_write(zp, zb, n);
+        g_nmnt = 0; snprintf(spec, sizeof spec, "%s:update/65536/romfs", zp); setenv("DM_ROMFS", spec, 1);
+        CHECK(h_fs_MountRom("rom", NULL, 0) == RES_OK && g_mnt[0].img, "a .nup whose zstd extent is zeros still mounts (the TOC is intact)");
+        char why[400] = ""; const uint8_t *r = nup_z_get(g_mnt[0].img, 0, why, sizeof why);
+        CHECK(!r && strstr(why, "all zeros") && strstr(why, "begins 00 00 00 00") && !strstr(why, "stripped"), "a zeroed zstd extent fails and says it is all zeros: %s", why);
+        uint64_t h; CHECK(h_fs_OpenFile(&h, "rom:/data/z", MODE_READ) != RES_OK, "the game's open of it fails");
+    }
     g_nmnt = 0; setenv("DM_NUP_CACHE_MB", "0", 1);
     snprintf(spec, sizeof spec, "%s:base", np); setenv("DM_ROMFS", spec, 1);
     CHECK(h_fs_MountRom("rom", NULL, 0) == RES_OK && read_fs("rom:/top.txt", got, sizeof got) && !strcmp(got, "base-top"), ":base selects the base");
@@ -164,14 +174,6 @@ static void nup_tests(const char *root) {
         snprintf(ln, sizeof ln, "%s/4.img", aocd); { FILE *f = fopen(ln, "wb"); fwrite("DMROMFS1", 1, 8, f); fclose(f); }
         CHECK(!dm_aoc_usable(4) && h_fs_MountAoc("aocz", 4, NULL, 0) == RES_TARGET_NOT_FOUND, "a cut-off image is not usable, and its mount is not found");
         CHECK(h_fs_MountAoc("aocn", 1, NULL, 0) == RES_OK && read_fs("aocn:/d.txt", got, sizeof got) && !strcmp(got, "dlc"), "the readable add-on still reads");
-        {   char ovd[1200], of[1300]; snprintf(ovd, sizeof ovd, "%s/aocmod", root); mkdir(ovd, 0755);   // PEANUTS: a mod's files for add-on 1 (#633)
-            snprintf(of, sizeof of, "%s/d.txt", ovd); FILE *f = fopen(of, "wb"); fputs("mod", f); fclose(f);
-            setenv("DM_AOC_OVERLAY_2", "/nonexistent", 1); setenv("DM_AOC_OVERLAY_1", ovd, 1);
-            CHECK(h_fs_MountAoc("aoco", 1, NULL, 0) == RES_OK && read_fs("aoco:/d.txt", got, sizeof got) && !strcmp(got, "mod"), "add-on 1 reads its mod's file first (got %s)", got);
-            unsetenv("DM_AOC_OVERLAY_1"); unsetenv("DM_AOC_OVERLAY_2");
-            CHECK(h_fs_MountAoc("aocp", 1, NULL, 0) == RES_OK && read_fs("aocp:/d.txt", got, sizeof got) && !strcmp(got, "dlc"), "without it, the add-on's own file");
-            unlink(of); rmdir(ovd);
-        }
         for (int i = 2; i <= 4; i++) { snprintf(ln, sizeof ln, "%s/%d.%s", aocd, i, i == 4 ? "img" : "nup"); unlink(ln); }
         unsetenv("DM_AOC_DIR");
     }
@@ -202,19 +204,17 @@ static void nup_tests(const char *root) {
     }
     g_nmnt = 0; unsetenv("DM_ROMFS");
 }
-
-// PEANUTS begin: worker for lock-free image I/O test
-typedef struct { uint64_t h; int ok; } io_arg;
-static void *io_worker(void *vp) {
-    io_arg *a = vp; int64_t sz = 0; size_t nr = 0; char b[16] = {0};
-    if (h_fs_GetFileSize(&sz, a->h) == RES_OK && sz == 5 &&
-        h_fs_ReadFile(&nr, a->h, 0, b, sizeof b - 1) == RES_OK && nr == 5 && !strcmp(b, "only1")) {
-        h_fs_CloseFile(a->h);
-        a->ok = 1;
-    }
+// A stand-in for the SDK's own mount table: one RAM disk, and what the host asks of it (Unmount of an SDK-owned mount, GitHub issue #1012)
+extern void *(*t_guest_sym)(const char *);
+static int g_sdk_cache_mounted, g_sdk_asked, g_sdk_unmounts, g_sdk_no_is_mounted;
+static int sdk_is_mounted(const char *name) { g_sdk_asked++; return g_sdk_cache_mounted && !strcmp(name, "cache"); }
+static void sdk_unmount(const char *name) { g_sdk_unmounts++; if (!g_sdk_cache_mounted || strcmp(name, "cache")) abort(); g_sdk_cache_mounted = 0; }   // as the SDK's: not mounted aborts
+static void *sdk_sym(const char *name) {
+    if (!strcmp(name, "_ZN2nn2fs9IsMountedEPKc")) return g_sdk_no_is_mounted ? NULL : (void *)sdk_is_mounted;
+    if (!strcmp(name, "_ZN2nn2fs7UnmountEPKc")) return (void *)sdk_unmount;
     return NULL;
 }
-// PEANUTS end
+
 int main(void) {
     char root[1024], save[1100], work[1200], p[1200];
     const char *sp = getenv("TMPDIR"); snprintf(root, sizeof root, "%s/t_fs.XXXXXX", sp ? sp : "/private/tmp");
@@ -223,11 +223,29 @@ int main(void) {
     snprintf(rom, sizeof rom, "%s/rom", root); snprintf(overlay, sizeof overlay, "%s/overlay", root); snprintf(rdata, sizeof rdata, "%s/data", rom); snprintf(odata, sizeof odata, "%s/data", overlay);
     mkdir(rom, 0755); mkdir(overlay, 0755); mkdir(rdata, 0755); mkdir(odata, 0755);
     snprintf(fn, sizeof fn, "%s/same", rdata); put(fn, "base"); snprintf(fn, sizeof fn, "%s/same", odata); put(fn, "overlay"); snprintf(fn, sizeof fn, "%s/base", rdata); put(fn, "only-base"); snprintf(fn, sizeof fn, "%s/over", odata); put(fn, "only-overlay");
+    {   // *.zs game files for the zstd head check below (written before the mount, which lists the folders once)
+        FILE *f; snprintf(fn, sizeof fn, "%s/good.zs", rdata); f = fopen(fn, "wb"); fwrite("\x28\xb5\x2f\xfd" "rest", 1, 8, f); fclose(f);
+        snprintf(fn, sizeof fn, "%s/skip.zs", rdata); f = fopen(fn, "wb"); fwrite("\x53\x2a\x4d\x18" "rest", 1, 8, f); fclose(f);
+        snprintf(fn, sizeof fn, "%s/zero.zs", rdata); f = fopen(fn, "wb"); fwrite("\0\0\0\0\0\0\0\0", 1, 8, f); fclose(f);
+        snprintf(fn, sizeof fn, "%s/sub.zs", rdata); f = fopen(fn, "wb"); fwrite("\0\0\0\0\0\0\0\0", 1, 8, f); fclose(f);
+        snprintf(fn, sizeof fn, "%s/tiny.zs", rdata); put(fn, "ab");
+    }
     setenv("DM_ROMFS", rom, 1); setenv("DM_ROMFS_OVERLAY", overlay, 1); CHECK(h_fs_MountRom("rom", NULL, 0) == RES_OK, "mount RomFS with two layers (base + overlay)");
     CHECK(read_fs("rom:/data/same", got, sizeof got) && !strcmp(got, "overlay"), "the overlay file wins"); CHECK(read_fs("rom:/data/base", got, sizeof got) && !strcmp(got, "only-base"), "falls back to the base when the overlay lacks the file");
     uint64_t rh; CHECK(h_fs_OpenFile(&rh, "rom:/data/same", MODE_WRITE) == RES_FAIL, "the two-layer mount refuses writes");
     CHECK(read_fs("rom:\\data\\over", got, sizeof got) && !strcmp(got, "only-overlay") && read_fs("rom:\\data\\base", got, sizeof got) && !strcmp(got, "only-base"), "backslashes separate as slashes do, in both layers");
     CHECK(h_fs_OpenFile(&rh, "rom:/data/base", MODE_READ) == RES_OK && rh && !(rh & 15), "a folder file's handle is 16-byte aligned, as a Horizon FileAccessor pointer is (%#llx)", (unsigned long long)rh); h_fs_CloseFile(rh);
+    {   // a damaged *.zs in a RomFS folder (its first bytes zeros: a copy that stopped or was cut) is answered as a damaged image entry is: "not found", or the substitute
+        // romfs_substitute names; a good one (zstd magic 28 b5 2f fd, or a skippable frame) and a short one open as they are
+        CHECK(read_fs("rom:/data/good.zs", got, sizeof got) && !memcmp(got, "\x28\xb5\x2f\xfd" "rest", 8), "a zstd file in a folder opens as it is");
+        CHECK(read_fs("rom:/data/skip.zs", got, sizeof got) && !memcmp(got + 4, "rest", 4), "so does one that begins with a skippable frame");
+        CHECK(read_fs("rom:/data/tiny.zs", got, sizeof got) && !strcmp(got, "ab"), "a file shorter than a magic is not judged");
+        CHECK(h_fs_OpenFile(&rh, "rom:/data/zero.zs", MODE_READ) == RES_PATH_NOT_FOUND, "a *.zs in a folder that begins with zeros is answered \"not found\"");
+        setenv("DM_ROMFS_SUBST", "data/sub.zs=data/good.zs", 1);
+        CHECK(read_fs("rom:/data/sub.zs", got, sizeof got) && !memcmp(got, "\x28\xb5\x2f\xfd" "rest", 8), "and served as its substitute when romfs_substitute names one");
+        CHECK(h_fs_OpenFile(&rh, "rom:/data/zero.zs", MODE_READ) == RES_PATH_NOT_FOUND, "a damaged file with no substitute named stays \"not found\"");
+        unsetenv("DM_ROMFS_SUBST");
+    }
     g_nmnt = 0;
     unsetenv("DM_ROMFS_OVERLAY");
     {   // game files that are neither a folder nor a file (a stale path, a fifo) stop the rom mount with a FATAL line, in a child so the abort does not end this test
@@ -252,7 +270,13 @@ int main(void) {
         CHECK(read_fs("rom:/data/a", got, sizeof got) && !strcmp(got, "hello"), "reads a file"); CHECK(read_fs("rom:/data/../data/c", got, sizeof got) && !strcmp(got, "xy"), "reads the next file, through ..");
         uint64_t h; size_t n = 0; int64_t sz = 0; char b[16] = {0};
         CHECK(h_fs_OpenFile(&h, "rom:/data/a", MODE_READ) == RES_OK && h_fs_ReadFile(&n, h, 3, b, 10) == RES_OK && n == 2 && !memcmp(b, "lo", 2), "a read stops at the end of the file (got %zu)", n);
-        CHECK(h_fs_GetFileSize(&sz, h) == RES_OK && sz == 5 && h_fs_GetFileOpenMode(h) == MODE_READ, "size 5, open for reading"); h_fs_CloseFile(h);
+        CHECK(h_fs_GetFileSize(&sz, h) == RES_OK && sz == 5 && h_fs_GetFileOpenMode(h) == MODE_READ, "size 5, open for reading");
+        // the overloads without a bytes-read output must read in full: a short read is a failure, with or without read options
+        { const uint32_t opt = 0; memset(b, 0, sizeof b);
+          CHECK(h_fs_ReadFileExact(h, 1, b, 4) == RES_OK && !memcmp(b, "ello", 4) && h_fs_ReadFileExactOpt(h, 0, b, 5, &opt) == RES_OK && !memcmp(b, "hello", 5), "full reads without a byte count succeed");
+          CHECK(h_fs_ReadFileExact(h, 3, b, 10) != RES_OK && h_fs_ReadFileExactOpt(h, 3, b, 10, &opt) != RES_OK, "short reads without a byte count fail"); }
+        h_fs_CloseFile(h);
+        CHECK(h_fs_GetFileSize(&sz, 0) == RES_FAIL, "a null handle fails (the log names it)");
         // entry 4: its index has low bits set, which Metroid Prime 4's file device masks off (handle & ~7) as it may of a Horizon pointer
         CHECK(h_fs_OpenFile(&h, "rom:/data/c", MODE_READ) == RES_OK && !(h & 15) && h_fs_ReadFile(&n, h & ~7ull, 0, b, 10) == RES_OK && n == 2 && !memcmp(b, "xy", 2), "entry 4 still reads after its handle's low bits are masked off (%#llx)", (unsigned long long)h);
         CHECK(h_fs_GetFileSize(&sz, h & ~7ull) == RES_OK && sz == 2, "and is 2 bytes"); h_fs_CloseFile(h & ~7ull);
@@ -283,6 +307,20 @@ int main(void) {
         size_t cache = 0;
         CHECK(h_fs_QueryAocCache(&cache, 2) == RES_OK && cache == 176, "DLC image reports Horizon table size (176, got %zu)", cache);
         CHECK(h_fs_MountAoc("aoc", 2, NULL, 0) == RES_OK && read_fs("aoc:/data/a", got, sizeof got) && !strcmp(got, "hello"), "DLC mounts and reads directly from its image");
+        {   // one mount name for each add-on in turn, unmounted in between (Pokémon Friends' AocVersionCheker: "AVCtitle")
+            memcpy(img + 32, "HELLO", 5); snprintf(fn, sizeof fn, "%s/3.img", root); f = fopen(fn, "wb"); fwrite(img, 1, sizeof img, f); fclose(f); memcpy(img + 32, "hello", 5);
+            int before = g_nmnt;
+            CHECK(h_fs_MountAoc("AVC", 2, NULL, 0) == RES_OK && read_fs("AVC:/data/a", got, sizeof got) && !strcmp(got, "hello"), "the first add-on under a name");
+            h_fs_Unmount("AVC"); CHECK(!h_fs_IsMounted("AVC"), "Unmount releases an add-on's name");
+            CHECK(!h_fs_IsMounted("") && !read_fs(":/data/a", got, sizeof got), "a released entry answers to no name, the empty one included");
+            CHECK(h_fs_MountAoc("AVC", 3, NULL, 0) == RES_OK && read_fs("AVC:/data/a", got, sizeof got) && !strcmp(got, "HELLO"), "the next add-on under that name shows its own files (got %s)", got);
+            h_fs_Unmount("AVC");
+            CHECK(h_fs_MountAoc("AVC", 2, NULL, 0) == RES_OK && read_fs("AVC:/data/a", got, sizeof got) && !strcmp(got, "hello") && g_nmnt == before + 2,
+                  "the first add-on again takes its entry back (%d entries for two add-ons)", g_nmnt - before);
+            CHECK(h_fs_MountAoc("AVC", 3, NULL, 0) == RES_OK && read_fs("AVC:/data/a", got, sizeof got) && !strcmp(got, "hello"), "a name still in use keeps its target, as before");
+            CHECK(h_fs_MountRom("rom", NULL, 0) == RES_OK, "mount the RomFS"); h_fs_Unmount("rom");
+            CHECK(h_fs_IsMounted("rom") && read_fs("rom:/data/c", got, sizeof got) && !strcmp(got, "xy"), "Unmount leaves the RomFS mounted, as every mount but an add-on's");
+        }
         unsetenv("DM_AOC_DIR"); g_nmnt = 0;
         {   // a file the image marks damaged (IMG_ENT_DAMAGED) still reads, and the mount counts it and the first open names it once
             romfs_img *clean = img_open(ip); CHECK(clean && !clean->damaged, "a clean image has no damaged files"); romfs_image_close(clean);
@@ -435,123 +473,76 @@ int main(void) {
         snprintf(p, sizeof p, "%s/a", save); CHECK(same(p, "pending"), "committed a = pending");
         g_test_users = 1;
     }
-
-    // PEANUTS begin: Unmount of add-on content, detached image slots, generation numbers, duplicate mounts, and lock-free image I/O
-    printf("⑩ Unmount of add-on content (multi-DLC): folder, RomFS image, slot reuse, and open handles\n");
-    {   extern int g_test_users; g_test_users = 1; g_nmnt = 0;
-        char aocd[1100], d1[1200], d2[1200], f[1300];
-        snprintf(aocd, sizeof aocd, "%s/aocd", root); mkdir(aocd, 0755);
-        snprintf(d1, sizeof d1, "%s/1", aocd); mkdir(d1, 0755);
-        snprintf(d2, sizeof d2, "%s/2", aocd); mkdir(d2, 0755);
-        snprintf(f, sizeof f, "%s/dlc1.txt", d1); put(f, "one");
-        snprintf(f, sizeof f, "%s/shared.txt", d1); put(f, "from1");
-        snprintf(f, sizeof f, "%s/dlc2.txt", d2); put(f, "two");
-        snprintf(f, sizeof f, "%s/shared.txt", d2); put(f, "from2");
-        setenv("DM_AOC_DIR", aocd, 1);
-
-        CHECK(h_fs_MountAoc("aoc", 1, NULL, 0) == RES_OK, "mount add-on 1 folder as aoc:");
-        CHECK(read_fs("aoc:/dlc1.txt", got, sizeof got) && !strcmp(got, "one"), "reads add-on 1's file");
-        CHECK(read_fs("aoc:/shared.txt", got, sizeof got) && !strcmp(got, "from1"), "reads add-on 1's shared file");
-        h_fs_Unmount("aoc");
-        CHECK(!h_fs_IsMounted("aoc"), "Unmount frees aoc: even with one user");
-        CHECK(h_fs_MountAoc("aoc", 2, NULL, 0) == RES_OK && g_nmnt == 1, "mount add-on 2 folder as aoc:, reusing slot 0");
-        CHECK(read_fs("aoc:/dlc2.txt", got, sizeof got) && !strcmp(got, "two"), "reads add-on 2's file");
-        CHECK(read_fs("aoc:/shared.txt", got, sizeof got) && !strcmp(got, "from2"), "reads add-on 2's shared file");
-        uint64_t fh = 0;
-        CHECK(h_fs_OpenFile(&fh, "aoc:/dlc1.txt", MODE_READ) != RES_OK, "add-on 1's file is no longer on aoc:");
-        h_fs_Unmount("aoc");
-
-        // RomFS images 1.img (/a="dlc1", /u="only1") and 2.img (/a="dlc2", /u="only2")
-        char aoci[1100], ip1[1200], ip2[1200], ip3[1200];
-        snprintf(aoci, sizeof aoci, "%s/aoci", root); mkdir(aoci, 0755);
-        snprintf(ip1, sizeof ip1, "%s/1.img", aoci); snprintf(ip2, sizeof ip2, "%s/2.img", aoci); snprintf(ip3, sizeof ip3, "%s/3.img", aoci);
-        {   uint8_t img[32 + 9 + 3 * 24 + 2] = {0}; uint64_t hd[3] = {41, 3 * 24 + 2, 3};
-            img_ent e[3] = {{1, 2, 0, 0, 0, 0}, {32, 4, 0, 1, 1, 0}, {36, 5, 1, 1, 1, 0}};
-            memcpy(img, "DMROMFS1", 8); memcpy(img + 8, hd, sizeof hd); memcpy(img + 32, "dlc1only1", 9); memcpy(img + 41, e, sizeof e); memcpy(img + 41 + sizeof e, "au", 2);
-            FILE *fp = fopen(ip1, "wb"); fwrite(img, 1, sizeof img, fp); fclose(fp);
-            memcpy(img + 32, "dlc2only2", 9);
-            fp = fopen(ip2, "wb"); fwrite(img, 1, sizeof img, fp); fclose(fp);
-            fp = fopen(ip3, "wb"); fwrite("DMROMFS1", 1, 8, fp); fclose(fp);
-        }
-        setenv("DM_AOC_DIR", aoci, 1); g_nmnt = 0;
-        int cycles = 0;
-        for (; cycles < MAX_MOUNT + 8; cycles++) {
-            int idx = (cycles & 1) ? 2 : 1;
-            if (h_fs_MountAoc("aoc", idx, NULL, 0) != RES_OK) break;
-            if (!read_fs("aoc:/a", got, sizeof got) || strcmp(got, idx == 1 ? "dlc1" : "dlc2")) break;
-            h_fs_Unmount("aoc");
-            if (g_mnt[0].img != NULL) break;
-        }
-        CHECK(cycles == MAX_MOUNT + 8 && g_nmnt == 1 && !g_mnt[0].img, "%d image mount/unmount cycles reuse slot 0 and close each image", MAX_MOUNT + 8);
-
-        // Open file handle kept across Unmount("aoc") + MountAoc("aoc", 2): mount slot 0 is freed immediately while detached image slot stays alive
-        CHECK(h_fs_MountAoc("aoc", 1, NULL, 0) == RES_OK, "mount add-on 1 image");
-        int si1 = g_mnt[0].img_slot;
-        uint64_t h1 = 0; CHECK(h_fs_OpenFile(&h1, "aoc:/u", MODE_READ) == RES_OK && h1, "open aoc:/u on add-on 1");
-        h_fs_Unmount("aoc");
-        CHECK(!g_mnt[0].name[0] && g_mnt[0].img == NULL && g_imgs[si1].img != NULL && g_imgs[si1].closing, "unmounted with an open file: mount slot freed, detached image kept alive");
-        CHECK(h_fs_MountAoc("aoc", 2, NULL, 0) == RES_OK && g_nmnt == 1 && g_mnt[0].img_slot != si1, "mount add-on 2 reuses mount slot 0 immediately with a new image slot");
-        CHECK(read_fs("aoc:/a", got, sizeof got) && !strcmp(got, "dlc2"), "aoc: now reads add-on 2");
-        size_t nread = 0; memset(got, 0, sizeof got);
-        CHECK(h_fs_ReadFile(&nread, h1, 0, got, sizeof got - 1) == RES_OK && nread == 5 && !strcmp(got, "only1"), "the open handle from add-on 1 still reads add-on 1 (%s)", got);
-        h_fs_CloseFile(h1);
-        CHECK(g_imgs[si1].img == NULL && !g_imgs[si1].in_use, "closing the last open handle closes the detached unmounted image and frees its image slot");
-        h_fs_Unmount("aoc");
-
-        // Duplicate mount + single unmount, and conflicting duplicate mount (0x7802)
-        CHECK(h_fs_MountAoc("aoc", 1, NULL, 0) == RES_OK, "duplicate mount test: first mount aoc 1");
-        CHECK(h_fs_MountAoc("aoc", 1, NULL, 0) == RES_OK && g_mnt[0].mount_refs == 2, "duplicate mount of same target increments mount_refs");
-        CHECK(h_fs_MountAoc("aoc", 2, NULL, 0) == RES_MOUNT_NAME_EXISTS, "duplicate mount of different target under same name returns 0x7802");
-        h_fs_Unmount("aoc");
-        CHECK(h_fs_IsMounted("aoc") && read_fs("aoc:/a", got, sizeof got) && !strcmp(got, "dlc1"), "single Unmount keeps mount alive while mount_refs > 0");
-        h_fs_Unmount("aoc");
-        CHECK(!h_fs_IsMounted("aoc"), "second Unmount frees mount when mount_refs reaches 0");
-
-        // Handle generation mismatch after image slot reuse
-        CHECK(h_fs_MountAoc("aoc", 1, NULL, 0) == RES_OK, "generation test: mount add-on 1");
-        int gsi = g_mnt[0].img_slot; uint16_t gen1 = g_imgs[gsi].gen;
-        uint64_t stale_h = 0; CHECK(h_fs_OpenFile(&stale_h, "aoc:/u", MODE_READ) == RES_OK && stale_h, "open handle on add-on 1");
-        h_fs_CloseFile(stale_h);
-        h_fs_Unmount("aoc");
-        CHECK(h_fs_MountAoc("aoc", 2, NULL, 0) == RES_OK && g_mnt[0].img_slot == gsi && g_imgs[gsi].gen != gen1, "reusing image slot increments generation");
-        uint64_t h2 = 0; CHECK(h_fs_OpenFile(&h2, "aoc:/u", MODE_READ) == RES_OK && atomic_load(&g_imgs[gsi].refs) == 1, "open handle on add-on 2 (refs=1)");
-        int64_t stale_sz = -1;
-        CHECK(h_fs_ReadFile(&nread, stale_h, 0, got, sizeof got - 1) != RES_OK, "stale handle ReadFile fails after slot reuse");
-        CHECK(h_fs_GetFileSize(&stale_sz, stale_h) != RES_OK, "stale handle GetFileSize fails after slot reuse");
-        h_fs_CloseFile(stale_h);
-        CHECK(atomic_load(&g_imgs[gsi].refs) == 1, "stale handle CloseFile does not unbalance new image's refcount (refs=%d)", atomic_load(&g_imgs[gsi].refs));
-        CHECK(h_fs_ReadFile(&nread, h2, 0, got, sizeof got - 1) == RES_OK && nread == 5 && !strcmp(got, "only2"), "new handle still reads add-on 2");
-        h_fs_CloseFile(h2);
-        h_fs_Unmount("aoc");
-
-        // Failed soft add-on mount cleans up slot without leaking
-        CHECK(h_fs_MountAoc("aoc", 3, NULL, 0) == RES_TARGET_NOT_FOUND && !h_fs_IsMounted("aoc"), "failed soft add-on mount returns target not found and does not leave mount");
-        CHECK(h_fs_MountAoc("aoc", 1, NULL, 0) == RES_OK && g_nmnt == 1, "subsequent mount reuses slot cleanly after failed soft mount");
-
-        // Image ReadFile / GetFileSize / CloseFile do not block on g_path_lock (simulating Android save commit/copy)
-        uint64_t ch = 0; CHECK(h_fs_OpenFile(&ch, "aoc:/u", MODE_READ) == RES_OK && ch, "open handle for lock-free I/O test");
-        h_fs_Unmount("aoc");
-        pthread_mutex_lock(&g_path_lock);
-        io_arg arg = {ch, 0};
-        pthread_t th; pthread_create(&th, NULL, io_worker, &arg);
-        pthread_join(th, NULL);
-        pthread_mutex_unlock(&g_path_lock);
-        CHECK(arg.ok, "image GetFileSize, ReadFile, and CloseFile complete while g_path_lock is held");
-
-        // Multi-user save slot with open save fd is not reused by non-save mount until fd closes
-        g_nmnt = 0; g_test_users = 2;
-        CHECK(h_fs_MountSave("save", NULL) == RES_OK, "multi-user: mount save in slot 0");
-        uint64_t sfh = 0; CHECK(h_fs_OpenFile(&sfh, "save:/a", MODE_WRITE) == RES_OK && sfh, "open save file on slot 0");
+    {   // Unmount follows who holds the mount: the host's table is permanent, the SDK's entry is released in the SDK, so the name can be mounted again
+        CHECK(h_fs_IsMounted("save"), "the host holds save");
+        h_fs_Unmount("cache"); CHECK(1, "Unmount with no SDK in the process is a no-op");
+        t_guest_sym = sdk_sym; g_sdk_cache_mounted = 1;
         h_fs_Unmount("save");
-        CHECK(h_fs_MountAoc("aoc", 1, NULL, 0) == RES_OK && g_nmnt == 2 && !strcmp(g_mnt[1].name, "aoc"), "non-save mount skips slot 0 while save fd is open");
-        h_fs_Unmount("aoc");
-        h_fs_CloseFile(sfh);
-        CHECK(h_fs_MountAoc("aoc", 1, NULL, 0) == RES_OK && g_nmnt == 2 && !strcmp(g_mnt[0].name, "aoc"), "once save fd closes, slot 0 can be reused");
-        h_fs_Unmount("aoc");
-        g_test_users = 1;
-        unsetenv("DM_AOC_DIR");
+        CHECK(!g_sdk_asked && !g_sdk_unmounts && h_fs_IsMounted("save"), "a host mount stays and the SDK is not asked");
+        h_fs_Unmount("nowhere");
+        CHECK(g_sdk_asked == 1 && !g_sdk_unmounts, "a name in neither table is a no-op (the SDK's Unmount would abort on it)");
+        h_fs_Unmount(NULL);
+        CHECK(g_sdk_asked == 1 && !g_sdk_unmounts, "a null name reaches no SDK call");
+        h_fs_Unmount("cache");
+        CHECK(g_sdk_unmounts == 1 && !g_sdk_cache_mounted, "an SDK-owned mount is released in the SDK");
+        h_fs_Unmount("cache");
+        CHECK(g_sdk_unmounts == 1, "unmounting it again does not reach the SDK's Unmount");
+        g_sdk_cache_mounted = 1; g_sdk_no_is_mounted = 1; h_fs_Unmount("cache");
+        CHECK(g_sdk_unmounts == 1 && g_sdk_cache_mounted, "an SDK without an IsMounted symbol: no blind Unmount");
+        t_guest_sym = NULL;
     }
-    // PEANUTS end
+
+    printf("⑩ repeated save commit failures are deduplicated per path with a count\n");
+    {   char neu[1100], neuc[1200], out[1100];
+        snprintf(neu, sizeof neu, "%s.new", save);
+        snprintf(neuc, sizeof neuc, "%s/stuck", neu);
+        snprintf(out, sizeof out, "%s/commit_dedup.txt", root);
+        mkdir(neu, 0755); put(neuc, "x"); chmod(neu, 0555);
+        fflush(NULL); pid_t pid = fork();
+        if (!pid) {
+            freopen(out, "w", stderr);
+            for (int k = 0; k < 25; k++) {
+                if (h_fs_Commit("save") != RES_FAIL) _exit(2);
+            }
+            chmod(neu, 0755);
+            if (h_fs_Commit("save") != RES_OK) _exit(3);
+            if (h_fs_Commit("save") != RES_OK) _exit(4);
+            fflush(stderr);
+            _exit(0);
+        }
+        int st = 0; waitpid(pid, &st, 0);
+        chmod(neu, 0755); rm_tree(neu);
+        char buf[8192] = {0}; FILE *f = fopen(out, "r");
+        if (f) { fread(buf, 1, sizeof buf - 1, f); fclose(f); }
+        int n_cannot = 0, n_still = 0, n_cleared = 0;
+        for (const char *q = buf; (q = strstr(q, "cannot clear the")); q++) n_cannot++;
+        for (const char *q = buf; (q = strstr(q, "still failing")); q++) n_still++;
+        for (const char *q = buf; (q = strstr(q, "cleared after 25 failed attempts")); q++) n_cleared++;
+        CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0, "25 failed commits then recovery after chmod");
+        CHECK(n_cannot == 1 && n_still == 1 && n_cleared == 1,
+              "deduped log: cannot_clear=%d still_failing=%d cleared=%d (expected 1, 1, 1)", n_cannot, n_still, n_cleared);
+    }
+
+    printf("⑪ commit durability, and a save swap journal left part way\n");
+    {   char neu[1200], m1[1200], nf[1300], cmd2[1300]; g_nmnt = 0;
+        snprintf(neu, sizeof neu, "%s.new", save); snprintf(m1, sizeof m1, "%s.pend1", save); snprintf(nf, sizeof nf, "%s/a", neu); snprintf(p, sizeof p, "%s/a", save);
+        CHECK(h_fs_MountSave("save", NULL) == RES_OK && !g_mnt[0].ro, "mount the save");
+        setenv("DM_TEST_FS_FAILAT", "commitsync:1", 1);
+        CHECK(write_save("save:/a", "synced") == RES_OK && h_fs_Commit("save") == RES_FAIL, "a commit whose new version cannot be synced to the storage is refused");
+        CHECK(same(p, "pending") && access(neu, F_OK) != 0, "the committed a is unchanged and the unsynced .new is gone");
+        unsetenv("DM_TEST_FS_FAILAT");
+        CHECK(h_fs_Commit("save") == RES_OK && same(p, "synced"), "the next commit (the work directory still holds a=synced) goes through");
+        // a journal (the Android fallback swap's marker) beside the save that recovery could not finish: its .new is the only whole copy of the new version
+        mkdir(neu, 0755); put(nf, "journal"); put(m1, neu);
+        CHECK(write_save("save:/a", "blocked") == RES_OK && h_fs_Commit("save") == RES_FAIL, "a commit with a journal left beside the save is refused");
+        CHECK(same(nf, "journal") && !access(m1, F_OK) && same(p, "synced"), "the journal's .new, its marker and the save are kept as they are");
+        g_nmnt = 0;
+        CHECK(h_fs_MountSave("save", NULL) == RES_OK && g_mnt[0].ro, "a mount with the journal left mounts the save read-only");
+        CHECK(same(nf, "journal") && !access(m1, F_OK), "and keeps the .new and the marker (they were cleared before)");
+        CHECK(read_fs("save:/a", got, sizeof got) && !strcmp(got, "synced"), "the save still reads (a = %s)", got);
+        unlink(m1); snprintf(cmd2, sizeof cmd2, "rm -rf '%s'", neu); system(cmd2); g_nmnt = 0;
+        CHECK(h_fs_MountSave("save", NULL) == RES_OK && !g_mnt[0].ro && write_save("save:/a", "after") == RES_OK && h_fs_Commit("save") == RES_OK && same(p, "after"), "with the journal gone the save is writable and commits again");
+    }
 
     char cmd[1200]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", root); system(cmd);
     printf("== %d checks, %d failed ==\n", checks, fails);

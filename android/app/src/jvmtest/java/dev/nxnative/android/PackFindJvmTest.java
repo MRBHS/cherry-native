@@ -82,42 +82,8 @@ public final class PackFindJvmTest {
     public static void main(String[] args) throws Exception {
         File repo = new File(args[0]), t = new File(args[1]);
         finder(new File(t, "finder"));
-        guestShaders(new File(t, "guest"));
-        guestRomfs(new File(t, "guest-romfs"));   // PEANUTS: guest_vulkan: the main build is the check   // PEANUTS: no stale NVN fallback for a corrupt direct Vulkan pack.
         scan(repo, new File(t, "scan"));
         System.out.println("ok " + n);
-    }
-
-    // PEANUTS: a synthetic bank tests the same checks the real collection packs need, without guest bytes.
-    static void guestShaders(File dir) throws IOException {
-        String id = "010090C022978001";
-        pack(dir, id, "abcd", BuildConfig.NX_DMSH_VK_CHAIN);
-        File meta = new File(dir, "pack.tsv"), main = new File(dir, "main.patched.bin");
-        String original = Files.readString(meta.toPath());
-        write(main, "abcd");
-        check(Pack.libraryProblem(dir, id) != null, "menu pack is not a member");
-        write(meta, original + "program\t1\n");
-        check(Pack.libraryProblem(dir, id) == null, "verified embedded bank");
-        write(meta, original.replace("main=abcd", "main=dcba") + "program\t1\n");
-        check(Pack.libraryProblem(dir, id) != null, "another main rejected even with the same bank");
-        write(meta, original + "program\t1\n");
-        write(main, "abxd");
-        check(Pack.libraryProblem(dir, id) != null, "corrupt bank");
-        check(Pack.playableLibrary(dir, id) == null && Pack.legacyLibrary(dir, id) == null, "no NVN fallback");
-        write(main, "ab");
-        check(Pack.libraryProblem(dir, id) != null, "short bank");
-    }
-
-    // PEANUTS: a guest_vulkan profile (Hades: SPIR-V in the RomFS): this main build only, never an NVN library
-    static void guestRomfs(File dir) throws IOException {
-        String id = "0100535012974000";
-        pack(dir, id, "abcd", BuildConfig.NX_DMSH_VK_CHAIN);
-        check(Pack.guestVulkan(id), "vulkan: inputs select guest Vulkan");
-        check(Pack.libraryProblem(dir, id) == null, "registered main build");
-        check(Pack.playableLibrary(dir, id) == null && Pack.legacyLibrary(dir, id) == null, "no NVN fallback (guest_vulkan)");
-        File meta = new File(dir, "pack.tsv");
-        write(meta, Files.readString(meta.toPath()).replace("main=abcd", "main=dcba"));
-        check(Pack.libraryProblem(dir, id) != null, "another main build rejected");
     }
 
     static void finder(File t) throws IOException {
@@ -165,6 +131,22 @@ public final class PackFindJvmTest {
         File st = pack(new File(t, "stamp-pack"), DKB, "aa", "57a000000001");
         check(PackFind.shaderTier(st, DKB, false) == PackFind.UPDATE, "a library a stamp row names: update tier, dump or not");
         check(PackFind.shaderTier(new File(t, "nothing"), DKB, true) == -1, "no pack: no tier");
+
+        // The shader layer covers the game: a pack with no library of this version plays (on demand); with the layer off it does not; other tables are no gap the layer fills
+        File none = pack(new File(t, "none-pack"), DKB, "aa", null);
+        check(PackFind.shaderTier(none, DKB, true) == -1 && PackFind.shaderTier(none, DKB, true, false) == -1, "no library at all: no tier without the layer");
+        check(PackFind.shaderTier(none, DKB, false, true) == PackFind.ON_DEMAND, "no library at all, the layer covers the game: plays on demand, dump or not");
+        check(PackFind.shaderTier(older, DKB, true, true) == PackFind.UPDATE, "an older library a delta knows stays the update tier");
+        check(PackFind.shaderTier(older, DKB, false, true) == PackFind.ON_DEMAND, "an older library with no delta (not a dump): plays on demand");
+        check(PackFind.shaderTier(inputs, DKB, true, true) == -1, "this version's library of other tables: not on demand (the host loads it)");
+        check(PackFind.shaderTier(new File(t, "nothing"), DKB, true, true) == -1, "no pack: no tier, layer or not");
+        PackFind.Found nf = PackFind.best(java.util.Arrays.asList(none), DKB, false, BUILD_AA, true);
+        check(nf != null && nf.dir.equals(none) && nf.tier == PackFind.ON_DEMAND, "the only pack has no library: chosen, on demand");
+        check(PackFind.best(java.util.Arrays.asList(none), DKB, false, BUILD_AA, false) == null, "the same without the layer: none");
+        PackFind.Found nf2 = PackFind.best(java.util.Arrays.asList(none, older, xlate), DKB, true, BUILD_AA, true);
+        check(nf2 != null && nf2.dir.equals(xlate) && nf2.tier == PackFind.READY, "a pack with the library wins over on demand and update");
+        PackFind.Found nf3 = PackFind.best(java.util.Arrays.asList(none, older), DKB, true, BUILD_AA, true);
+        check(nf3 != null && nf3.dir.equals(older) && nf3.tier == PackFind.UPDATE, "an update beats on demand");
 
         // Never above the volume root, never past LEVELS
         File deep = new File(root, "a/b/c/d/e");

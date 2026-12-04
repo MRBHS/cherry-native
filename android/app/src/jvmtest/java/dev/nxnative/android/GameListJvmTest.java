@@ -116,7 +116,7 @@ public final class GameListJvmTest {
         write(new File(fixUpd, "updates/65536/romfs/b.txt"), "update\n");
 
         for (File folder : new File[] {baseOnly, updOnly, both, codeInUpd, fixUpd}) {
-            File nupFile = nup(repo, folder, new File(root, folder.getName() + ".nup"), python);
+            File nupFile = nup(repo, folder, alone(root, folder), python);
             for (File d : new File[] {folder, nupFile}) {
                 String tag = d.getName();
                 check(Pack.titleIdOf(d).equals(folder == fixUpd ? FIX_TID : FIX2), tag + ": title ID " + Pack.titleIdOf(d));
@@ -129,7 +129,7 @@ public final class GameListJvmTest {
                 } else if (folder == updOnly) {
                     check(vs.equals(List.of(65537L)) && Pack.isDump(d), tag + ": update only " + vs);
                     // said plainly (no build IDs in the main text: they are in detail, for Details), and Try anyway can take it
-                    check(f.error != null && f.version < 0 && f.otherBuild && f.error.contains("not been tested with. It is tested with 1.8.0.") && f.detail.contains("update 65537")   // PEANUTS: build text in the player's words (0.1.8)
+                    check(f.error != null && f.version < 0 && f.otherBuild && f.error.contains("not a build this app supports (it supports 1.8.0)") && f.error.contains("update 65537")
                             && !f.error.contains(id(12).substring(0, 16)) && f.detail.contains("update 65537 (main " + id(12).substring(0, 16))
                             && f.detail.contains("1.8.0 (the base game, version 0, main " + id(11).substring(0, 16)), tag + ": another version, said plainly: " + f.error + " | " + f.detail);
                     DumpLayout.Found any = DumpLayout.find(d, true);
@@ -137,7 +137,7 @@ public final class GameListJvmTest {
                             tag + ": Try anyway takes the newest version, untested: " + any.error);
                     check(DumpLayout.path(d, 65537, "romfs").endsWith(Nup.isNup(d) ? ".nup:update/65537/romfs" : "updates/65537/romfs"), tag + ": its own romfs");
                 } else if (folder == both) {
-                    check(vs.equals(List.of(0L, 65537L)) && f.error != null && f.detail.contains("the base (main " + id(10).substring(0, 16)) && f.detail.contains("update 65537"), tag + ": " + f.error);   // PEANUTS: build text in the player's words (0.1.8)
+                    check(vs.equals(List.of(0L, 65537L)) && f.error != null && f.detail.contains("the base (main " + id(10).substring(0, 16)) && f.error.contains("update 65537"), tag + ": " + f.error);
                 } else if (folder == codeInUpd) {
                     check(f.error == null && f.version == 65537 && f.buildIds.get("main").startsWith(id(11)), tag + ": the build in an update package: " + f.error);
                     check(DumpLayout.path(d, 65537, "romfs").endsWith(Nup.isNup(d) ? ".nup:base/romfs" : "base/romfs") && DumpLayout.hasRomfs(d, 65537),
@@ -159,10 +159,10 @@ public final class GameListJvmTest {
         // not a dump: an empty folder, a one-version folder
         File empty = new File(root, "empty");
         empty.mkdirs();
-        check(DumpLayout.find(empty).error.contains("cannot find a game in") && !Pack.isDump(empty), "empty folder");   // PEANUTS: build text in the player's words (0.1.8)
+        check(DumpLayout.find(empty).error.contains("not a dump folder") && !Pack.isDump(empty), "empty folder");
         File one = new File(root, "one-version");
         version(one, FIX2, 11, true);
-        check(DumpLayout.find(one).error.contains("holds one version's files") && !Pack.isDump(one), "one-version folder: " + DumpLayout.find(one).error);
+        check(DumpLayout.find(one).error.contains("one version's folder") && !Pack.isDump(one), "one-version folder: " + DumpLayout.find(one).error);
         // OunceCake's unflattened layout: each version's package at program/0/ (code-in-update's case); a Switch 2 Edition's program/1 is not read
         File ounce = new File(root, "ouncecake");
         version(new File(ounce, "base/program/0"), FIX2, 10, true);
@@ -183,6 +183,13 @@ public final class GameListJvmTest {
      * another version number is that build. Prepare starts from it (DumpLayout.find, with the profile build it is), and the 1.8.0 pack (version 0) plays it as it
      * is: the card's build check passes and the RomFS is that version's (its own, else the base's). Another build ID under any number is still refused
      */
+    /** A folder dump's .nup, in a folder of its own: .nup files of one game beside each other find each other (an update .nup, a DLC), and these fixtures are not parts of one game */
+    static File alone(File root, File folder) {
+        File d = new File(root, "nup-" + folder.getName());
+        d.mkdirs();
+        return new File(d, folder.getName() + ".nup");
+    }
+
     static void sameBuildOtherVersion(File repo, File run, String python, File root, File otherCode, File otherBoth) throws Exception {
         Pack v0 = pack(new File(run, "pack-v0"), FIX2, "0", "main=" + id(11), "sdk=" + id(3));
         // "1.8.1" alone: an update package with 1.8.0's modules and its own RomFS
@@ -197,7 +204,7 @@ public final class GameListJvmTest {
         version(new File(noRomfs, "base"), FIX2, 11, true);
         version(new File(noRomfs, "updates/65538"), FIX2, 11, false);
         for (File folder : new File[] {alone, over, noRomfs}) {
-            File nupFile = nup(repo, folder, new File(root, folder.getName() + ".nup"), python);
+            File nupFile = nup(repo, folder, alone(root, folder), python);
             for (File d : new File[] {folder, nupFile}) {
                 String tag = d.getName();
                 DumpLayout.Found f = DumpLayout.find(d);
@@ -212,13 +219,13 @@ public final class GameListJvmTest {
         }
         // another build ID: refused under any version number (fixed-address cuts never run on another build)
         for (File folder : new File[] {otherCode, otherBoth}) {
-            for (File d : new File[] {folder, new File(root, folder.getName() + ".nup")}) {
+            for (File d : new File[] {folder, alone(root, folder)}) {
                 String tag = d.getName();
                 check(DumpLayout.versionWith(d, BuildCheck.builds(v0)) < 0 && v0.gameVersion(d).equals("0"), tag + ": another build is not the pack's");
                 BuildCheck.Result r = BuildCheck.build(v0, d);
                 check(!r.ok() && (r.kind == BuildCheck.Kind.OTHER_BUILD || r.kind == BuildCheck.Kind.MISSING), tag + ": refused: " + r.kind + " " + r.detail);
                 DumpLayout.Found f = DumpLayout.find(d);
-                check(f.error != null && f.error.contains("has not been tested with") && f.version < 0, tag + ": Prepare refuses: " + f.error);   // PEANUTS: build text in the player's words (0.1.8)
+                check(f.error != null && f.error.contains("not a build this app supports") && f.version < 0, tag + ": Prepare refuses: " + f.error);
             }
         }
         // the same main under another number but another sdk: another build, refused
@@ -232,6 +239,7 @@ public final class GameListJvmTest {
     }
 
     static final String FIX3 = "0100000000AD0000";   // a game with a romfs_check row (System/RegionLangMask.txt 4 main), update 65536 (main seed 2) supported
+    static final String FIX4 = "0100000000AE0000";   // a game with a key:<name> romfs_check row (Fs.bin.zst key:ReleaseName 002), build 131072 (main seed 2) supported
 
     /** RegionLangMask.txt as Donkey Kong Bananza has it: line 4 is the first 20 bytes of its main's build ID */
     static String mask(int seed, String level) {
@@ -271,18 +279,85 @@ public final class GameListJvmTest {
                     check(f.error == null && f.version == 65536, tag + ": patched data passes: " + f.error);
                     check(r.ok(), tag + ": card: " + r.kind + " " + r.detail);
                 } else {
-                    check(f.error != null && f.error.startsWith("The game data in these game files is not ") && !f.error.contains("RomFS")   // PEANUTS: build text in the player's words (0.1.8)
-                            && f.detail.startsWith("System/RegionLangMask.txt: ") && f.detail.contains("version 65536's full update RomFS")
-                            && f.detail.contains("expected main's build ID " + id(2).substring(0, 16)), tag + ": Prepare: " + f.error + " | " + f.detail);
-                    check(c[0].equals("missing") ? f.detail.contains(": missing,") : f.detail.contains("line 4 is \"" + mask(1, "").substring(mask(1, "").lastIndexOf('\n') + 1) + "\""),
-                            tag + ": says what it found: " + f.detail);
-                    check(f.error.endsWith(Nup.isNup(d) ? "with its game data patched in." : "with its game data patched in, or use a .nup file."), tag + ": what to do: " + f.error);
+                    String want = (Nup.isNup(d) ? "This game .nup's update data" : "This game folder's update data") + " is not version 65536's full update RomFS (System/RegionLangMask.txt: ";
+                    check(f.error != null && f.error.startsWith(want) && f.error.contains("expected main's build ID " + id(2).substring(0, 16)), tag + ": Prepare: " + f.error);
+                    check(c[0].equals("missing") ? f.error.contains(": missing,") : f.error.contains("line 4 is \"" + mask(1, "").substring(mask(1, "").lastIndexOf('\n') + 1) + "\""),
+                            tag + ": says what it found: " + f.error);
+                    check(f.error.endsWith(Nup.isNup(d) ? "again as the patched RomFS." : "again as the patched RomFS, or use the .nup."), tag + ": what to do: " + f.error);
                     check(r.kind == BuildCheck.Kind.ROMFS && "Game data of another version".equals(r.label()) && r.detail.startsWith("System/RegionLangMask.txt"), tag + ": card: " + r.kind + " " + r.detail);
                 }
             }
         }
         check(RomfsCheck.sameBuild("E25C90C1C136638885659FD55BF8A03B3403489D", "e25c90c1c136638885659fd55bf8a03b") && !RomfsCheck.sameBuild("e25c90c1", "e25c90c1c1366388")
                 && !RomfsCheck.sameBuild("100", "e25c90c1c1366388"), "sameBuild");
+    }
+
+    /** A MessagePack map as Fire Emblem Fortune's Weave's Fs.bin begins: a nested map, an array, a string; then ReleaseName, then an array of two numbers */
+    static byte[] fsBin(String release) {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        int[] head = {0x84, 0xa6, 'C', 'o', 'n', 'f', 'i', 'g', 0x81, 0xa1, 'a', 0xdc, 0x00, 0x02, 0xcd, 0x01, 0x00, 0xc2,
+                0xac, 'C', 'o', 'n', 't', 'e', 'n', 't', 's', 'N', 'a', 'm', 'e', 0xd9, 0x03, 'a', 'p', 'p'};
+        for (int x : head) o.write(x);
+        o.write(0xab); o.writeBytes("ReleaseName".getBytes(StandardCharsets.UTF_8));
+        o.write(0xa0 | release.length()); o.writeBytes(release.getBytes(StandardCharsets.UTF_8));
+        o.write(0xaf); o.writeBytes("ReleaseVersions".getBytes(StandardCharsets.UTF_8));
+        o.write(0x92); o.write(0x02); o.write(0x00);
+        return o.toByteArray();
+    }
+
+    /** One zstd frame of one raw block holding b (as a .zst whose content did not compress): magic, a single-segment header with a 1-byte content size, the block */
+    static byte[] zstdRaw(byte[] b) {
+        byte[] f = new byte[4 + 2 + 3 + b.length];
+        f[0] = 0x28; f[1] = (byte) 0xb5; f[2] = 0x2f; f[3] = (byte) 0xfd; f[4] = 0x20; f[5] = (byte) b.length;
+        int h = b.length << 3 | 1;   // last block, raw
+        f[6] = (byte) h; f[7] = (byte) (h >> 8); f[8] = (byte) (h >> 16);
+        System.arraycopy(b, 0, f, 9, b.length);
+        return f;
+    }
+
+    /** The key:<name> form of a romfs_check row (Fire Emblem Fortune's Weave's Fs.bin.zst key:ReleaseName 002): read from a MessagePack map, plain or in a zstd frame */
+    static void romfsKeyChecks(File run) throws Exception {
+        File root = new File(run, "romfs-key");
+        write(new File(root, "good/Fs.bin.zst"), zstdRaw(fsBin("002")));
+        write(new File(root, "plain/Fs.bin"), fsBin("002"));
+        write(new File(root, "base/Fs.bin.zst"), zstdRaw(fsBin("000")));
+        write(new File(root, "notmap/Fs.bin.zst"), zstdRaw(new byte[] {(byte) 0x92, 1, 2}));
+        check("002".equals(RomfsCheck.key(new File(root, "good").getPath(), "Fs.bin.zst", "ReleaseName")), "key: read through the zstd frame, past a nested map, an array and a str8");
+        check("002".equals(RomfsCheck.key(new File(root, "plain").getPath(), "Fs.bin", "ReleaseName")), "key: a plain MessagePack file");
+        check("app".equals(RomfsCheck.key(new File(root, "good").getPath(), "Fs.bin.zst", "ContentsName")), "key: a str8 value");
+        check(RomfsCheck.key(new File(root, "good").getPath(), "Fs.bin.zst", "Config") == null && RomfsCheck.key(new File(root, "good").getPath(), "Fs.bin.zst", "Nope") == null,
+                "key: a value that is no string, and a key the map lacks, are null");
+        boolean threw = false;
+        try { RomfsCheck.key(new File(root, "notmap").getPath(), "Fs.bin.zst", "ReleaseName"); } catch (IOException e) { threw = true; }
+        check(threw, "key: a file that is not a map is an error");
+        Profile prof = Profile.of(FIX4);
+        check(prof != null && prof.romfsChecks.equals("Fs.bin.zst|key:ReleaseName|002"), "FIX4's profile has the key row");
+        check(RomfsCheck.check(prof, new File(root, "good").getPath(), null, 131072) == null, "check: release 002 passes");
+        String bad = RomfsCheck.check(prof, new File(root, "base").getPath(), null, 131072);
+        check(bad != null && bad.startsWith("This game folder's update data is not version 131072's full update RomFS (Fs.bin.zst: ReleaseName is \"000\", expected \"002\")"), "check: release 000 is refused: " + bad);
+        bad = RomfsCheck.check(prof, new File(root, "plain").getPath(), null, 131072);
+        check(bad != null && bad.contains("(Fs.bin.zst: missing, expected \"002\" under ReleaseName)"), "check: a RomFS without the file is refused: " + bad);
+        // Forgejo #417's shape: base/ holds update 131072's code (FIX4's only build) beside a RomFS of release 000; Prepare and the card name 131072, the build's own version
+        for (String rel : new String[] {"000", "002"}) {
+            File d = new File(root, "code-in-base-" + rel);
+            write(new File(d, "base/exefs/main"), nso(2, 5000));
+            write(new File(d, "base/exefs/sdk"), nso(3, 4096));
+            write(new File(d, "base/exefs/main.npdm"), npdm(FIX4));
+            write(new File(d, "base/romfs/Fs.bin.zst"), zstdRaw(fsBin(rel)));
+            DumpLayout.Found f = DumpLayout.find(d);
+            Pack p = pack(new File(root, "pack-" + rel), FIX4, "0", "main=" + id(2), "sdk=" + id(3));
+            write(new File(new File(root, "pack-" + rel), "pack.tsv"), new String(Files.readAllBytes(new File(new File(root, "pack-" + rel), "pack.tsv").toPath()), StandardCharsets.UTF_8).replace("updates/0/romfs", "base/romfs"));
+            p = Pack.read(new File(root, "pack-" + rel));
+            BuildCheck.Result r = BuildCheck.build(p, d);
+            if (rel.equals("002")) {
+                check(f.error == null && f.version == 0 && f.build == 131072, "code in base/ with release 002's RomFS passes Prepare: " + f.error);
+                check(r.ok(), "and the card: " + r.kind + " " + r.detail);
+            } else {
+                String want = "This game folder's update data is not version 131072's full update RomFS (Fs.bin.zst: ReleaseName is \"000\", expected \"002\")";
+                check(f.error != null && f.error.startsWith(want), "code in base/ with release 000's RomFS: Prepare names 131072: " + f.error);
+                check(r.kind == BuildCheck.Kind.ROMFS && r.detail.startsWith("Fs.bin.zst: ReleaseName is \"000\""), "and the card refuses it: " + r.kind + " " + r.detail);
+            }
+        }
     }
 
     static File nup(File repo, File dump, File out, String python) throws IOException, InterruptedException {
@@ -324,6 +399,7 @@ public final class GameListJvmTest {
         buildCheck(repo, run, python);
         layouts(repo, run, python);
         romfsChecks(repo, run, python);
+        romfsKeyChecks(run);
         gameList(run);
         System.out.println("ok " + n);
     }

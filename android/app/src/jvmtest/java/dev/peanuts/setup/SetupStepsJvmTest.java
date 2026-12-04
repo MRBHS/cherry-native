@@ -1,4 +1,5 @@
-// PEANUTS: SetupSteps on the JVM (peanuts/tests/test_setup_steps.py); prints "ok <n>" or throws
+// PEANUTS: SetupSteps on the JVM (peanuts/tests/test_setup_steps.py); prints "ok <n>" or throws.
+// 296 (Cherry): the Switch 2 step first, Later on every step, the setup ends whatever was left, and a set-up app never shows it again.
 package dev.peanuts.setup;
 
 import dev.peanuts.setup.SetupSteps.State;
@@ -13,113 +14,83 @@ public final class SetupStepsJvmTest {
     }
 
     public static void main(String[] a) {
-        eq("[WELCOME, ACCESS, KEYS, FIRMWARE, GAMES, DONE]", SetupSteps.ORDER);
-        eq("[ACCESS, KEYS, FIRMWARE, GAMES]", SetupSteps.COUNTED);
+        eq("[WELCOME, SWITCH2, ACCESS, KEYS, FIRMWARE, GAMES, DONE]", SetupSteps.ORDER);
+        eq("[SWITCH2, ACCESS, KEYS, FIRMWARE, GAMES]", SetupSteps.COUNTED);
 
-        // a fresh install: after the welcome, file access; nothing done, nothing can end yet, the peanut whole
+        // a fresh install: after the welcome, the Switch 2 step; nothing done, the cherry whole; the setup can still end (everything has Later)
         State st = new State();
-        eq(Step.ACCESS, SetupSteps.first(st));
-        eq(Step.ACCESS, SetupSteps.next(Step.WELCOME));
-        eq(false, SetupSteps.canFinish(st));
+        eq(Step.SWITCH2, SetupSteps.first(st));
+        eq(Step.SWITCH2, SetupSteps.next(Step.WELCOME));
+        eq(true, SetupSteps.canFinish(st));
+        eq(false, SetupSteps.canGoOn(Step.SWITCH2, st));
         eq(false, SetupSteps.canGoOn(Step.ACCESS, st));
         eq(false, SetupSteps.canGoOn(Step.GAMES, st));
         eq(true, SetupSteps.canGoOn(Step.KEYS, st));
-        eq(false, SetupSteps.optional(Step.ACCESS));
         eq(0f, SetupSteps.crack(Step.WELCOME, st));
-        eq(0f, SetupSteps.crack(Step.ACCESS, st));
 
-        // file access allowed on its step: done, a quarter of the seam, Continue goes on to the keys
-        st.furthest = Step.ACCESS;
-        st.access = true;
-        eq(true, SetupSteps.canGoOn(Step.ACCESS, st));
-        eq(0.25f, SetupSteps.crack(Step.ACCESS, st));
-        eq(Step.KEYS, SetupSteps.first(st));
-        eq(Step.KEYS, SetupSteps.next(Step.ACCESS));
+        // every counted step can be left for later: Switch 2 and each Switch 1 step (file access, keys, firmware, the games)
+        for (Step s : SetupSteps.COUNTED) eq(true, SetupSteps.optional(s));
+        eq(false, SetupSteps.optional(Step.WELCOME));
+        eq(false, SetupSteps.optional(Step.DONE));
 
-        // keys added: Firmware next, half the seam; keys left for later instead: Firmware next too, nothing more cracked
-        st.furthest = Step.KEYS;
-        st.keys = true;
-        eq(Step.FIRMWARE, SetupSteps.first(st));
-        eq(0.5f, SetupSteps.crack(Step.KEYS, st));
+        // a Switch 2 game added on its step: done, a fifth of the seam, Continue goes on to file access
+        st.furthest = Step.SWITCH2;
+        st.switch2 = true;
+        eq(true, SetupSteps.canGoOn(Step.SWITCH2, st));
+        eq(0.2f, SetupSteps.crack(Step.SWITCH2, st));
+        eq(Step.ACCESS, SetupSteps.first(st));
+        eq(Step.ACCESS, SetupSteps.next(Step.SWITCH2));
+
+        // Switch 2 left for later instead: file access next, nothing cracked
         State later = new State();
-        later.access = true;
-        later.keysLater = true;
-        later.furthest = Step.FIRMWARE;
-        eq(Step.FIRMWARE, SetupSteps.first(later));
-        eq(true, SetupSteps.left(Step.KEYS, later));
-        eq(0.25f, SetupSteps.crack(Step.FIRMWARE, later));
-        // keys added after Later: done, not left
-        later.keys = true;
-        eq(true, SetupSteps.done(Step.KEYS, later));
-        eq(false, SetupSteps.left(Step.KEYS, later));
+        later.switch2Later = true;
+        later.furthest = Step.ACCESS;
+        eq(true, SetupSteps.left(Step.SWITCH2, later));
+        eq(Step.ACCESS, SetupSteps.first(later));
+        eq(0f, SetupSteps.crack(Step.ACCESS, later));
 
-        // firmware read: the games, which cannot be left
-        st.furthest = Step.FIRMWARE;
-        st.firmware = true;
-        eq(Step.GAMES, SetupSteps.first(st));
-        eq(false, SetupSteps.optional(Step.GAMES));
-        eq(false, SetupSteps.left(Step.GAMES, st));
-        eq(0.75f, SetupSteps.crack(Step.FIRMWARE, st));
+        // a Switch 2 player leaves every Switch 1 step: the end, which can finish
+        State s2only = new State();
+        s2only.switch2 = true;
+        s2only.accessLater = s2only.keysLater = s2only.firmwareLater = s2only.gamesLater = true;
+        eq(Step.DONE, SetupSteps.first(s2only));
+        eq(true, SetupSteps.canFinish(s2only));
+        eq(true, SetupSteps.left(Step.GAMES, s2only));
+        // a step done after Later counts as done, not left
+        s2only.access = true;
+        eq(true, SetupSteps.done(Step.ACCESS, s2only));
+        eq(false, SetupSteps.left(Step.ACCESS, s2only));
 
-        // a game folder: the end, the seam run through; open on the end itself
+        // the Switch 1 path: access, keys, firmware, a game folder
         st.furthest = Step.GAMES;
-        st.gameFolders = 2;
-        eq(Step.DONE, SetupSteps.first(st));
-        eq(true, SetupSteps.canFinish(st));
+        st.access = st.keys = st.firmware = true;
+        eq(Step.GAMES, SetupSteps.first(st));
+        st.gameFolders = 1;
         eq(true, SetupSteps.canGoOn(Step.GAMES, st));
+        eq(Step.DONE, SetupSteps.first(st));
         eq(1f, SetupSteps.crack(Step.GAMES, st));
-        eq(1f, SetupSteps.crack(Step.DONE, new State()));
-        // B back to the welcome: the seam stays where the player had it
-        eq(1f, SetupSteps.crack(Step.WELCOME, st));
+        eq(1f, SetupSteps.crack(Step.DONE, st));
 
-        // what the app had before the setup cracks nothing until the player reaches its step: whole on the welcome, a quarter on file access
-        State had = new State();
-        had.access = true; had.keys = true; had.firmware = true; had.gameFolders = 1;
-        eq(0f, SetupSteps.crack(Step.WELCOME, had));
-        eq(0.25f, SetupSteps.crack(Step.ACCESS, had));
-        had.furthest = Step.KEYS;
-        eq(0.5f, SetupSteps.crack(Step.KEYS, had));
-        eq(0.5f, SetupSteps.crack(Step.ACCESS, had));   // back a step: what was reached stays cracked
+        // "Step 1 of 5" for Switch 2, "Step 5 of 5" for the games; 0 for the welcome and the end
+        eq(1, SetupSteps.number(Step.SWITCH2));
+        eq(5, SetupSteps.number(Step.GAMES));
+        eq(0, SetupSteps.number(Step.WELCOME));
+        eq(0, SetupSteps.number(Step.DONE));
+        eq(Step.WELCOME, SetupSteps.previous(Step.SWITCH2));
+        eq(Step.SWITCH2, SetupSteps.previous(Step.ACCESS));
 
-        // the furthest of two screens
-        eq(Step.KEYS, SetupSteps.further(Step.KEYS, Step.ACCESS));
-        eq(Step.GAMES, SetupSteps.further(Step.ACCESS, Step.GAMES));
-        eq(Step.KEYS, SetupSteps.further(Step.KEYS, null));
-        eq(Step.KEYS, SetupSteps.further(null, Step.KEYS));
+        // Home shows the setup only for an app never set up: no games listed, no game folder, the setup not done
+        eq(true, SetupSteps.needed(0, false, 0));
+        eq(false, SetupSteps.needed(0, true, 0));    // set up once (whatever was left): never again
+        eq(false, SetupSteps.needed(1, false, 0));
+        eq(false, SetupSteps.needed(0, false, 3));   // an install that lists games already
+
+        // the keys a screen is kept by, and further
+        eq(Step.SWITCH2, SetupSteps.of("switch2"));
+        eq(null, SetupSteps.of("nothing"));
+        eq(Step.GAMES, SetupSteps.further(Step.KEYS, Step.GAMES));
         eq(Step.WELCOME, SetupSteps.further(null, null));
 
-        // an older install that had a game folder but not setup_done: it goes on where something is missing
-        State old = new State();
-        old.gameFolders = 1;
-        eq(Step.ACCESS, SetupSteps.first(old));
-        old.access = true;
-        eq(Step.KEYS, SetupSteps.first(old));
-        old.keysLater = true; old.firmwareLater = true;
-        eq(Step.DONE, SetupSteps.first(old));
-
-        // moving through the screens, and the numbers
-        eq(Step.FIRMWARE, SetupSteps.next(Step.KEYS));
-        eq(Step.DONE, SetupSteps.next(Step.DONE));
-        eq(Step.ACCESS, SetupSteps.previous(Step.KEYS));
-        eq(Step.WELCOME, SetupSteps.previous(Step.ACCESS));
-        eq(Step.WELCOME, SetupSteps.previous(Step.WELCOME));
-        eq(Step.GAMES, SetupSteps.previous(Step.DONE));
-        eq(0, SetupSteps.number(Step.WELCOME));
-        eq(1, SetupSteps.number(Step.ACCESS));
-        eq(4, SetupSteps.number(Step.GAMES));
-        eq(Step.GAMES, SetupSteps.of("games"));
-        eq(Step.ACCESS, SetupSteps.of("access"));
-        eq(null, SetupSteps.of("addons"));   // a key of the setup before this one: it starts again where something is missing
-
-        // when Home shows the setup: a fresh install, and one with a folder whose setup did not end; never over games the app lists already (an update
-        // from 0.1.9 with games added or built without a game folder, or without the old first-run card's Show my games)
-        eq(true, SetupSteps.needed(0, false, 0));
-        eq(true, SetupSteps.needed(1, false, 0));
-        eq(true, SetupSteps.needed(0, true, 0));
-        eq(false, SetupSteps.needed(1, true, 0));
-        eq(false, SetupSteps.needed(0, false, 2));
-        eq(false, SetupSteps.needed(0, true, 1));
-        eq(false, SetupSteps.needed(1, false, 1));
         System.out.println("ok " + n);
     }
 }

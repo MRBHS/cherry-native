@@ -256,12 +256,12 @@ public final class ModsTab {
             }
         }
         if (part == MODS) { /* the cheats are the Cheats tab's */ }
-        else if (cheats == 0) box.addView(note(a, "No cheats for this game: add them on the game's page, Mods & Cheats."));
-        else box.addView(note(a, "A switch acts at once and is kept for the next start. Cheated values are stored when the game saves."));
+        else if (cheats == 0) box.addView(note(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_no_cheats_for_this_game_add_them)));
+        else box.addView(note(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_a_switch_acts_at_once_and_is)));
 
         // The mods
         if (!mods.isEmpty()) {
-            if (part != MODS) box.addView(head(a, "Mods"));   // the Mods tab has its name in the header
+            if (part != MODS) box.addView(head(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_mods)));   // the Mods tab has its name in the header
             for (ModStore.Mod m : mods) {
                 View r = modRow(s, m, gameDir, packDir);
                 if (s.firstMod == null) s.firstMod = r;
@@ -579,7 +579,7 @@ public final class ModsTab {
         b.field.setTextColor(set ? YELLOW : TEXT);
         b.field.setContentDescription(b.cheat.name + ", number " + b.number + (set ? ", the file has " + b.cheat.value() : ""));
         if (b.mark == null) return;
-        b.mark.setText("File: " + b.cheat.value());
+        b.mark.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_file) + b.cheat.value());
         b.mark.setVisibility(set ? View.VISIBLE : View.GONE);
     }
 
@@ -654,7 +654,7 @@ public final class ModsTab {
         e.setSelection(0, e.getText().length());   // typing replaces it
         box.addView(e);
         AlertDialog d = db.setTitle(b.cheat.name).setView(box)
-                .setPositiveButton("Set", (x, w) -> typed(s, b, e.getText().toString())).setNegativeButton("Cancel", null).create();
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_set), (x, w) -> typed(s, b, e.getText().toString())).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cancel), null).create();
         e.setOnEditorActionListener((v, id, ev) -> {
             boolean enter = ev != null && ev.getKeyCode() == KeyEvent.KEYCODE_ENTER && ev.getAction() == KeyEvent.ACTION_DOWN;
             if (id != EditorInfo.IME_ACTION_DONE && !enter) return false;
@@ -705,7 +705,7 @@ public final class ModsTab {
         what.setTextSize(15);
         box.addView(what);
         TextView from = new TextView(c);
-        from.setText("From " + b.source + "." + (b.group.isEmpty() ? "" : " In " + b.group + "."));
+        from.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_from) + b.source + "." + (b.group.isEmpty() ? "" : " In " + b.group + "."));
         from.setTextSize(13);
         from.setPadding(0, Math.round(8 * c.getResources().getDisplayMetrics().density), 0, 0);
         box.addView(from);
@@ -718,8 +718,8 @@ public final class ModsTab {
         android.widget.ScrollView sv = new android.widget.ScrollView(c);
         sv.setFocusable(false);   // as AlertDialog's own message: the controller's focus goes to the buttons
         sv.addView(box);
-        db.setTitle(b.cheat.name).setView(sv).setNegativeButton("Close", null);
-        if (changed(b)) db.setNeutralButton("Reset", (x, w) -> setNumber(s, b, b.cheat.value(), true));   // the file's own number again (its kept one is forgotten)
+        db.setTitle(b.cheat.name).setView(sv).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_close), null);
+        if (changed(b)) db.setNeutralButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_reset), (x, w) -> setNumber(s, b, b.cheat.value(), true));   // the file's own number again (its kept one is forgotten)
         AlertDialog d = db.create();
         d.setOnKeyListener((di, k, e) -> {   // B closes; A presses the focused button (Close first), or closes when none has the focus
             if (k != confirmKey && k != backKey) return false;
@@ -774,7 +774,7 @@ public final class ModsTab {
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         r.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView chip = chip(c, m.hasCode() ? "Needs a build" : "Next start");
+        TextView chip = chip(c, m.hasCode() ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_needs_a_build) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_next_start));
         if (m.hasCode()) { chip.setTextColor(0xFF2A1D0C); ((GradientDrawable) chip.getBackground()).setColor(YELLOW); }
         r.addView(chip);
         Switch sw = new Switch(c);
@@ -819,19 +819,19 @@ public final class ModsTab {
         LinearLayout col = new LinearLayout(c);
         col.setOrientation(LinearLayout.VERTICAL);
         TextView t = new TextView(c);
-        t.setText("Restart the game to apply");
+        t.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_restart_the_game_to_apply));
         t.setTextSize(13);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setTextColor(0xFF2A1D0C);
         col.addView(t);
         TextView n = new TextView(c);
-        n.setText("Save in the game first");
+        n.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_save_in_the_game_first));
         n.setTextSize(12);
         n.setTextColor(0xFF2A1D0C);
         col.addView(n);
         bar.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Button go = new Button(c);
-        go.setText("Restart");
+        go.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_restart));
         go.setAllCaps(false);
         go.setTextColor(YELLOW);
         GradientDrawable gb = new GradientDrawable();
@@ -839,8 +839,8 @@ public final class ModsTab {
         gb.setCornerRadius(999);
         go.setBackground(gb);
         go.setOnClickListener(v -> {
-            AlertDialog d = dialog(s.a).setTitle("Restart the game?").setMessage("The game stops and starts again with the mods as they are now. Progress since the last save is lost.")
-                    .setPositiveButton("Restart", (x, w) -> CheatsBridge.restart(s.a)).setNegativeButton("Keep playing", null).create();
+            AlertDialog d = dialog(s.a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_restart_the_game)).setMessage(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_game_stops_and_starts_again))
+                    .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_restart), (x, w) -> CheatsBridge.restart(s.a)).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_keep_playing), null).create();
             d.setOnKeyListener((di, k, e) -> {
                 if (k != confirmKey && k != backKey) return false;
                 if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {

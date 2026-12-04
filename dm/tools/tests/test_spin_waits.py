@@ -1,6 +1,5 @@
 """The rewriter's spin wait search (patch_nso.py "Spin waits") on hand-assembled AArch64 loops, without game files."""
 import ast
-from array import array   # PEANUTS(upstream-candidate): spin_word (#120)
 from pathlib import Path
 import re
 import struct
@@ -13,10 +12,8 @@ from capstone.arm64 import ARM64_OP_IMM, ARM64_OP_MEM, ARM64_OP_REG
 TOOLS = Path(__file__).resolve().parents[1]
 # patch_nso.py is a command-line program whose top level loads and rewrites an image: compile only the spin wait search and its constants
 tree = ast.parse((TOOLS / 'patch_nso.py').read_text())
-# PEANUTS(upstream-candidate): with the per-word decode (patch_nso.py spin_word, spin_rw_at) and its tables
-FUNCS = {'spin_ins', 'spin_norm', 'spin_rw', 'spin_kind', 'spin_rmw', 'spin_lock', 'spin_store', 'spin_quick', 'spin_region', 'spin_region1',
-         'spin_bt', 'spin_cached', 'spin_word_make', 'spin_word', 'spin_rw_at', 'spin_word_lite', 'spin_rn', 'spin_quick_class'}
-CONSTS = {'SPIN_PATHS', 'SPIN_STEPS', 'SPIN_STORES', 'SPIN_LSE', 'SPIN_BAD', 'SPIN_STOP', 'SPIN_LOCK0', 'SPIN_STR', 'SPIN_MEM', 'spin_rns', 'SPIN_QK', 'spin_wix', 'spin_wtab'}
+FUNCS = {'spin_ins', 'spin_norm', 'spin_rw', 'spin_kind', 'spin_rmw', 'spin_lock', 'spin_store', 'spin_quick', 'spin_region', 'spin_region1'}
+CONSTS = {'SPIN_PATHS', 'SPIN_STEPS', 'SPIN_STORES', 'SPIN_LSE', 'SPIN_BAD', 'SPIN_STOP'}
 body = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in FUNCS) or (isinstance(n, ast.ClassDef) and n.name == 'SpinNo')
         or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Tuple) and any(getattr(e, 'id', None) in CONSTS for e in t.elts) or getattr(t, 'id', None) in CONSTS for t in n.targets))]
 
@@ -36,13 +33,12 @@ POLL = [0xb4000434, 0xb901028b, 0xb940012e, 0x710005df, 0x54ffffc0, 0x885ffd2e, 
         0x1a9f37ed, 0x14000002, 0xd5033f5f, 0x885f7d2f, 0x710005ff, 0x54ffffa1, 0x880ffd3f, 0x35ffff8f, 0x34fffc0e, 0xd65f03c0]
 
 
-def region(words, T, bes, scope_only=False):
+def region(words, T, bes):
     md = Cs(CS_ARCH_ARM64, CS_MODE_ARM); md.detail = True
-    img = struct.pack('<' + 'I' * len(words), *words) + bytes(64)   # PEANUTS(upstream-candidate): TEXT_END, array and md_lite for spin_word
-    scope = {'re': re, 'struct': struct, 'array': array, 'TEXT_END': len(img), 'ARM64_OP_IMM': ARM64_OP_IMM, 'ARM64_OP_MEM': ARM64_OP_MEM, 'ARM64_OP_REG': ARM64_OP_REG,
-             'IMG': img, 'md': md, 'md_lite': Cs(CS_ARCH_ARM64, CS_MODE_ARM), 'spin_dec': {}, 'DATA_BLOCKS': [], 'spin_touched': set()}
+    scope = {'re': re, 'struct': struct, 'ARM64_OP_IMM': ARM64_OP_IMM, 'ARM64_OP_MEM': ARM64_OP_MEM, 'ARM64_OP_REG': ARM64_OP_REG,
+             'IMG': struct.pack('<' + 'I' * len(words), *words) + bytes(64), 'md': md, 'spin_dec': {}, 'DATA_BLOCKS': [], 'spin_touched': set()}
     exec(compile(ast.Module(body=body, type_ignores=[]), str(TOOLS / 'patch_nso.py'), 'exec'), scope)
-    return scope if scope_only else scope['spin_region'](T, bes)
+    return scope['spin_region'](T, bes)
 
 
 def patched(**at):
@@ -52,6 +48,41 @@ def patched(**at):
 
 
 class SpinWaits(unittest.TestCase):
+    def test_lock_poll_without_clrex(self):
+        # The same poll as Breath of the Wild 1.6.0's compiler writes it (main+0x12c0e48): the acquire's failed test and the release's failed compare go straight back to
+        # the exclusive load (0x18 cbnz w14, L1; 0x74 b.ne U), no clrex; two nops keep the branches below in place
+        w = patched(o18=0x35ffffee, o1c=0x880e7d2a, o20=0x35ffffae, o24=0xd503201f, o28=0xd503201f, o74=0x54ffffc1)
+        g = region(w, 0, [0x80])
+        self.assertIsNotNone(g)
+        self.assertEqual(g['valid'], {0x80})
+        self.assertNotIn(0x5c, g['R'])
+        # no release on the path that skips it; a release of another address; a failed store retried somewhere else than its load
+        for off, word in [(0x4c, 0x540001a1), (0x78, 0x880ffd5f), (0x20, 0x35ffff8e)]:
+            broken = list(w); broken[off // 4] = word
+            self.assertIsNone(region(broken, 0, [0x80]))
+
+    def test_lock_wait_without_poll(self):
+        # A lock that heads no poll: its own retry loop waits for the holder, a spin wait as before the lock rules (Mario vs. Donkey Kong's locks, main+0x470fa8)
+        #   0x00 L: ldaxr w8, [x0] / cbnz w8, L / stxr w9, w10, [x0] / cbnz w9, L / ret
+        acq = [0x885ffc08, 0x35ffffe8, 0x88097c0a, 0x35ffffa9, 0xd65f03c0]
+        g = region(acq, 0, [0x4, 0xc])
+        self.assertEqual((g['valid'], g['R']), ({0x4}, [0x0, 0x4]))
+        #   0x00 U: ldxr w8, [x0] / cmp w8, #1 / b.ne U / stlxr w9, wzr, [x0] / cbnz w9, U / ret
+        rel = [0x885f7c08, 0x7100051f, 0x54ffffc1, 0x8809fc1f, 0x35ffff89, 0xd65f03c0]
+        g = region(rel, 0, [0x8, 0x10])
+        self.assertEqual((g['valid'], g['R']), ({0x8}, [0x0, 0x4, 0x8]))
+
+    def test_lock_poll_headed_by_its_acquire(self):
+        # The acquire is the poll's head: the poll is the region, the acquire's own branches back stay inside it
+        #   0x00 T: ldaxr w8, [x0] / cbnz w8, T / stxr w9, w10, [x0] / cbnz w9, T
+        #   0x10    ldr w11, [x1]
+        #   0x14 U: ldxr w8, [x0] / cmp w8, #1 / b.ne U / stlxr w9, wzr, [x0] / cbnz w9, U
+        #   0x28    cbz w11, T / ret
+        w = [0x885ffc08, 0x35ffffe8, 0x88097c0a, 0x35ffffa9, 0xb940002b, 0x885f7c08, 0x7100051f, 0x54ffffc1, 0x8809fc1f, 0x35ffff89, 0x34fffecb, 0xd65f03c0]
+        g = region(w, 0, [0x4, 0xc, 0x28])
+        self.assertEqual(g['valid'], {0x28})
+        self.assertEqual(region(w, 0x14, [0x1c, 0x24])['valid'], {0x1c})   # the release's retry loop is still a spin wait of its own
+
     def test_lock_poll_is_a_wait(self):
         g = region(POLL, 0, [0x80])
         self.assertIsNotNone(g)
@@ -72,22 +103,6 @@ class SpinWaits(unittest.TestCase):
         g = region([0xb9400008, 0x34ffffe8], 0, [4])
         self.assertIsNotNone(g)
         self.assertEqual(g['valid'], {4})
-
-
-class WordValues(unittest.TestCase):   # PEANUTS(upstream-candidate): spin_word's values without details are the detailed decode's
-    def test_lite_is_the_detailed_value(self):
-        # the poll's words; a lane index (mov x8, v19.d[1]), an SVE vector base (ld1b {z7.s}, p7/z, [z13.s, #0x1f]) and a MOPS set ([x3]!), which need the details
-        words = POLL + [0x4e183e68, 0x843fdda7, 0x19d7b403, 0xf9400008, 0x18000040]
-        sc = region(words, 0, [0], scope_only=True)
-        lite = {a: (m, op) for a, _, m, op in sc['md_lite'].disasm_lite(sc['IMG'][:4 * len(words)], 0)}
-        need = 0
-        for a, w in enumerate(words):
-            v = sc['spin_word_lite'](*lite[4 * a], w, 4 * a)
-            if v is None: need += 1; continue
-            self.assertEqual(v, sc['spin_word_make'](next(sc['md'].disasm(struct.pack('<I', w), 4 * a)), 4 * a), hex(w))
-        self.assertGreaterEqual(need, 2)   # the SVE and MOPS words at least
-        for a, w in enumerate(words):   # and spin_word gives the same through either path
-            self.assertEqual(sc['spin_word'](4 * a), sc['spin_word_make'](next(sc['md'].disasm(struct.pack('<I', w), 4 * a)), 4 * a))
 
 
 if __name__ == '__main__':

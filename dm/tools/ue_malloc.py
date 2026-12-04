@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
-"""Unreal Engine 4 / 5's FMallocBinned3 in any module, found by what the engine itself holds, without a build ID: patch_nso.py cuts the call of its constructor and puts observation
-gate OBS_UE_MALLOC on that call, and the host gives the object its own allocator's vtable there (dm/host/hle_uemalloc.c). The constructor reserves 37 GB of address space for its
+"""Unreal Engine 4 / 5's FMallocBinned3 in any module, found by what the engine itself holds, without a build ID: patch_nso.py cuts the calls of its constructor and puts observation
+gate OBS_UE_MALLOC on each, and the host gives the object its own allocator's vtable there (dm/host/hle_uemalloc.c). The constructor reserves 37 GB of address space for its
 pools (74 of 512 MB), which an iPhone cannot give.
 
 The chain, each link unique or nothing is cut:
 - the allocator's name, the UTF-16 string "Binned3" (TEXT("Binned3"); it starts a string), in ro;
 - its getter, GetDescriptiveName: adrp x0 + add x0 of the string, then ret;
-- the one data word holding the getter (the module's relative relocations applied), a slot of the vtable. Its primary header has a zero offset to top and either zero RTTI or relocated
-  RTTI naming FMallocBinned3 (PEANUTS). The getter's
+- the one data word holding the getter (the module's relative relocations applied), a slot of the vtable: the slots run back to two words of 0 (offset to top, no RTTI). The getter's
   slot number names the slot layout: 19 for Unreal Engine 4.26 and 4.27, 22 for UE 5, 26 for UE 5.6 (hle_uemalloc.c); any other stops the chain with a [RED] line;
 - the constructor: the one function other than the vtable's two destructors that stores the vtable's address (adrp + add, then str to [xN]);
-- its one call site, a bl (no b to it): x0 there is the object, already made (GCreateMalloc mallocs it, or a bss object in nninitStartup).
+- its call sites, each a bl (no b to it): x0 there is the object, already made (GCreateMalloc mallocs it, or a bss object in nninitStartup). DRAGON BALL Sparking! ZERO (UE 5.1) has two,
+  one lazy construction inlined twice (in nninitStartup and in a getter): if the global is null, malloc 0x1c38 bytes, construct, store; a b to it (a tail call) stops the chain, as a nop there
+  would fall through into the next function.
 Checked on the five Unreal 4 / 5 mains on the game drive (OCTOPATH TRAVELER 0 and II, DRAGON QUEST VII Reimagined, Pikmin 4, FINAL FANTASY RESONANCE), which gave the call sites of their
 registered cuts. Unreal Engine 3 (Batman: Arkham Knight) inlines the constructor; its cut stays its build's (its patches.py).
 Usage on its own: ue_malloc.py <module>... (what the chain finds in each)"""
 import re, struct, sys, os
 
-LAYOUTS = {17: 'Unreal Engine 4.20', 19: 'Unreal Engine 4.26 / 4.27', 22: 'Unreal Engine 5', 26: 'Unreal Engine 5.6'}   # PEANUTS(upstream-candidate): slot 17 (UE 4.20); the getter's slot → the slot layouts of hle_uemalloc.c
+LAYOUTS = {19: 'Unreal Engine 4.26 / 4.27', 22: 'Unreal Engine 5', 26: 'Unreal Engine 5.6'}   # the getter's slot → the slot layouts of hle_uemalloc.c
 NAME = 'Binned3'.encode('utf-16-le') + b'\0\0'
 RET, NOP = 0xD65F03C0, 0xD503201F
 
@@ -33,7 +34,7 @@ def adrp_page(w, pc):
 def is_adrp(w, rd=None): return (w & 0x9F000000) == 0x90000000 and (rd is None or w & 31 == rd)
 
 def find(img, text_end, ro_off, data_off):
-    """(call site, vtable, the getter's slot, reason) when the chain holds; (None, None, None, why not) otherwise, with why starting '[RED] ' when the allocator is there but cannot
+    """(call sites, vtable, the getter's slot, reason) when the chain holds; (None, None, None, why not) otherwise, with why starting '[RED] ' when the allocator is there but cannot
     be replaced (its pools would take the address space)"""
     word = lambda a: struct.unpack_from('<I', img, a)[0]
     s = -1; names = []
@@ -65,14 +66,7 @@ def find(img, text_end, ro_off, data_off):
     vt = slots[0]
     while vt - 8 >= data_off and is_code(value(vt - 8)): vt -= 8
     slot = (slots[0] - vt) // 8
-    # PEANUTS(upstream-candidate): the primary vtable can carry Itanium RTTI when the build enables it.
-    if vt < 16 or value(vt - 16) != 0:
-        return None, None, None, f'[RED] FMallocBinned3 vtable at {vt:#x}: no zero offset to top before it'
-    rtti = value(vt - 8)
-    if rtti:
-        type_name = rel.get(rtti + 8) if vt - 8 in rel and data_off <= rtti <= len(img) - 16 and rtti % 8 == 0 else None
-        if type_name is None or type_name < ro_off or not img.startswith(b'14FMallocBinned3\0', type_name, data_off):
-            return None, None, None, f'[RED] FMallocBinned3 vtable at {vt:#x}: RTTI does not name FMallocBinned3'
+    if (value(vt - 16), value(vt - 8)) != (0, 0): return None, None, None, f'[RED] FMallocBinned3 vtable at {vt:#x}: no offset to top and RTTI words of 0 before it'
     if slot not in LAYOUTS: return None, None, None, f'[RED] FMallocBinned3 vtable at {vt:#x}: the name getter is slot {slot}, a slot layout the host does not know'
     dtors = {value(vt), value(vt + 8)}
     # Direct calls and jumps in the text: bl (top bits 100101) and b (000101), by target
@@ -99,10 +93,9 @@ def find(img, text_end, ro_off, data_off):
         if start not in dtors: ctors.add(start)
     if len(ctors) != 1: return None, None, None, f'[RED] FMallocBinned3 vtable at {vt:#x}: {len(ctors)} constructors (' + ', '.join(f'{x:#x}' for x in sorted(ctors)) + ')'
     c = ctors.pop()
-    calls = tuple(bl.get(c, ()))   # PEANUTS: every call of the constructor (DRAGON BALL: Sparking! ZERO calls it more than once, #290)
-    if not calls or b.get(c): return None, None, None, f'[RED] FMallocBinned3 constructor at {c:#x}: {len(calls)} calls and {len(b.get(c, []))} jumps'
-    called = ', '.join(f'{a:#x}' for a in calls)
-    return calls, vt, slot, f'FMallocBinned3 ({LAYOUTS[slot]}): its constructor at {c:#x}, called at {called}; its vtable {vt:#x}, the name getter slot {slot}'
+    calls = sorted(bl.get(c, []))
+    if not calls or b.get(c): return None, None, None, f'[RED] FMallocBinned3 constructor at {c:#x}: {len(calls)} calls and {len(b.get(c, []))} jumps, not calls alone'
+    return tuple(calls), vt, slot, f'FMallocBinned3 ({LAYOUTS[slot]}): its constructor at {c:#x}, called at {", ".join(f"{x:#x}" for x in calls)}; its vtable {vt:#x}, the name getter slot {slot}'
 
 if __name__ == '__main__':
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

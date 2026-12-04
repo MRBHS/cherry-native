@@ -92,14 +92,14 @@ final class ScreensCard {
         words.addView(name);
         LinearLayout chips = PUi.row(a);
         chips.addView(PUi.chip(a, kind.label));
-        tvChip = PUi.chip(a, "TV connected");
+        tvChip = PUi.chip(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_tv_connected));
         LinearLayout.LayoutParams cl = PUi.wrap();
         cl.setMarginStart(PUi.dp(a, 6));
         chips.addView(tvChip, cl);
         PUi.add(words, chips, 8);
         line = PUi.text(a, "", 14, R.color.bn_text_2, 400);
         PUi.add(words, line, 8);
-        PUi.add(words, PUi.small(a, "Choose a screen to go to its settings."), 6);
+        PUi.add(words, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_choose_a_screen_to_go_to_its)), 6);
         if (wide) in.addView(words, PUi.weight()); else PUi.add(in, words, 14);
         view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View v) {

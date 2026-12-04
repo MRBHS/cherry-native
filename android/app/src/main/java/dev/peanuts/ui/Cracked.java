@@ -33,7 +33,7 @@ public final class Cracked {
 
     /** Upstream's preferences file, opened as upstream opens it (Prefs.open: MODE_MULTI_PROCESS, so a write of another process is seen) */
     @SuppressWarnings("deprecation")
-    private static SharedPreferences upstream(Context c) { return c.getApplicationContext().getSharedPreferences(UP_FILE, Context.MODE_MULTI_PROCESS); }
+    private static SharedPreferences upstream(Context c) { return dev.nxnative.android.SplitPrefs.of(c.getApplicationContext()); }   // DEF-B B1 (UP_FILE: the legacy name)
 
     /** The peanuts tapped on the background, all time (upstream's counter: the old "Bananas Popped" carries over) */
     static long taps(Context c) {

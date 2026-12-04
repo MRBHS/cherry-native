@@ -1,4 +1,37 @@
-// PEANUTS: Generated from block_linear.comp with glslc -O --target-env=vulkan1.1.
+// SPIR-V of the block-linear write-back (vka_tex.c tiled_wb_record): a tightly laid-out readback of a Vulkan image packed into NVN's 2D block-linear storage
+// (both GOB orders, padding bytes kept). Made from this GLSL with glslc -O --target-env=vulkan1.1:
+//
+//   #version 450
+//   layout(local_size_x = 64) in;
+//   layout(set = 0, binding = 0, std430) readonly buffer Linear { uint words[]; } src;
+//   layout(set = 0, binding = 1, std430) buffer Tiled { uint words[]; } dst;
+//   layout(push_constant) uniform Geometry {
+//       uint srcWord, dstWord, rowBytes, pitchWords, rows, gobsX, tileH, words, switch2;
+//   } g;
+//   void main() {
+//       uint word = gl_GlobalInvocationID.x;
+//       if (word >= g.words) return;
+//
+//       uint gob = word >> 7;
+//       uint block = gob >> g.tileH;
+//       uint offset = (word & 127u) << 2;
+//       if (g.switch2 != 0)
+//           offset = (offset & ~96u) | ((offset & 32u) << 1) | ((offset & 64u) >> 1);
+//       uint x = (block % g.gobsX) * 64u + ((offset & 256u) >> 3)
+//              + ((offset & 32u) >> 1) + (offset & 15u);
+//       uint y = ((block / g.gobsX) << (g.tileH + 3u))
+//              + ((gob & ((1u << g.tileH) - 1u)) << 3)
+//              + ((offset & 192u) >> 5) + ((offset & 16u) >> 4);
+//       if (x >= g.rowBytes || y >= g.rows) return;
+//
+//       uint value = src.words[g.srcWord + y * g.pitchWords + (x >> 2)];
+//       uint count = min(g.rowBytes - x, 4u);
+//       if (count < 4u) {
+//           uint mask = (1u << (count * 8u)) - 1u;
+//           value = (value & mask) | (dst.words[g.dstWord + word] & ~mask);
+//       }
+//       dst.words[g.dstWord + word] = value;
+//   }
 #pragma once
 static const uint32_t SPV_BLOCK_LINEAR[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x000000c7, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,

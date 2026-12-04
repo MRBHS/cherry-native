@@ -87,16 +87,16 @@ public final class GamePictures {
 
     /** The group at the top of Game options (GamePage): Cover and Banner, each opening its choice */
     static void rows(Activity a, LinearLayout body, String id, Runnable again) {
-        PUi.add(body, PUi.section(a, "Pictures"), body.getChildCount() == 0 ? 6 : 18);
+        PUi.add(body, PUi.section(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pictures)), body.getChildCount() == 0 ? 6 : 18);
         LinearLayout card = PUi.add(body, PUi.listCard(a), 6);
         String cf = frontendOf(mark(from(a, id, "cover"))), bf = frontendOf(mark(from(a, id, "banner")));
-        PUi.Setting cover = new PUi.Setting(a, "", "Cover", Haptics.on(Haptics.Word.TICK, v -> coverChoice(a, id, again)))
-                .value(cf != null ? "From " + cf : ownCover(a, id) ? "Your picture" : "From the game").chevron(a);
+        PUi.Setting cover = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cover), Haptics.on(Haptics.Word.TICK, v -> coverChoice(a, id, again)))
+                .value(cf != null ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_from) + cf : ownCover(a, id) ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_cover_own) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_from_the_game)).chevron(a);
         look(cover.view, "picture");
         card.addView(cover.view);
         String where = ", behind both screens in Game art";
-        PUi.Setting banner = new PUi.Setting(a, "", "Banner", Haptics.on(Haptics.Word.TICK, v -> bannerChoice(a, id, again)))
-                .value(!banner(a, id).isFile() ? "None" : (bf != null ? "From " + bf : "Your picture") + where).chevron(a);
+        PUi.Setting banner = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_banner), Haptics.on(Haptics.Word.TICK, v -> bannerChoice(a, id, again)))
+                .value(!banner(a, id).isFile() ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_none) : (bf != null ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_from) + bf : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_cover_own)) + where).chevron(a);
         look(banner.view, "screen_landscape");
         card.addView(banner.view);
         PUi.add(body, PUi.small(a, PeanutsPrefs.mediaDirs(a).isEmpty()
@@ -127,7 +127,7 @@ public final class GamePictures {
         List<String> items = new ArrayList<>(Collections.singletonList("Choose a picture…"));
         if (!PeanutsPrefs.mediaDirs(a).isEmpty()) items.add(FETCH);
         if (ownCover(a, id)) items.add("From the game");
-        new AlertDialog.Builder(a).setTitle("Cover").setItems(items.toArray(new String[0]), (d, which) -> {
+        new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cover)).setItems(items.toArray(new String[0]), (d, which) -> {
             String w = items.get(which);
             if (which == 0) pick(a, id, REQ_COVER);
             else if (w.equals(FETCH)) fetch(a, id, true, again);
@@ -139,7 +139,7 @@ public final class GamePictures {
         List<String> items = new ArrayList<>(Collections.singletonList("Choose a picture…"));
         if (!PeanutsPrefs.mediaDirs(a).isEmpty()) items.add(FETCH);
         if (banner(a, id).isFile()) items.add("Remove");
-        new AlertDialog.Builder(a).setTitle("Banner").setItems(items.toArray(new String[0]), (d, which) -> {
+        new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_banner)).setItems(items.toArray(new String[0]), (d, which) -> {
             String w = items.get(which);
             if (which == 0) pick(a, id, REQ_BANNER);
             else if (w.equals(FETCH)) fetch(a, id, false, again);
@@ -151,7 +151,7 @@ public final class GamePictures {
     private static void fetch(Activity a, String id, boolean cover, Runnable again) {
         boolean[] found = {false};
         work(a, () -> {
-            if (!found[0]) Toast.makeText(a, "No " + (cover ? "cover" : "banner") + " for this game in your frontend yet.", Toast.LENGTH_LONG).show();
+            if (!found[0]) Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_no) + (cover ? "cover" : "banner") + " for this game in your frontend yet.", Toast.LENGTH_LONG).show();
             if (again != null) again.run();
         }, () -> {
             LibraryScanner.Title game = null;
@@ -242,7 +242,7 @@ public final class GamePictures {
         pendingAgain = GamePage.again();
         PeanutsPrefs.pictureFor(a, id);   // Android may make the app anew while the picker shows
         try { a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), request); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, "No app on this device can pick a picture.", Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_no_app_on_this_device_can_pick), Toast.LENGTH_LONG).show(); }
     }
 
     /** MainActivity.onActivityResult through LibrarySettings.result: the picked picture becomes the game's cover or banner */

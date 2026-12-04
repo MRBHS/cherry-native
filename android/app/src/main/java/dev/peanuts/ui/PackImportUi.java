@@ -98,14 +98,14 @@ final class PackImportUi {
     /** What to import: a .zip made by Export pack…, or a pack folder (upstream's own question), then the system picker. replaces: the pack folder whose pack
      *  the player agreed to replace, null when none was there */
     private static void choose(Activity a, FirstImport.Game g, File replaces) {
-        new AlertDialog.Builder(a).setTitle("Import " + g.name + "'s pack from…")
+        new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_import_2) + g.name + "'s pack from…")
                 .setItems(new String[] {"A .zip file (made by Export pack…)", "A pack folder (with pack.tsv and shaders/)"}, (d, w) -> {
                     pending = new FirstImport.Pick(g.titleId, replaces);
                     PeanutsPrefs.packImportPick(a, pending.text());
                     if (w == 1) LibrarySettings.pickFolder(a, REQ_DIR, "Pick the pack folder (the one with pack.tsv and shaders/)");
                     else LibrarySettings.pickFile(a, REQ_ZIP, "Pick the pack's .zip file", "application/zip");
                 })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cancel), null).show();
     }
 
     /** LibrarySettings.result: the picker's answer; true when the request was one of these (handled, whatever the answer) */
@@ -178,8 +178,8 @@ final class PackImportUi {
         }
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(box, PUi.body(a, "Importing " + g.name + "'s pack…"), 0);
-        PUi.add(box, PUi.small(a, "It is checked before it replaces anything."), 6);
+        PUi.add(box, PUi.body(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_importing) + g.name + "'s pack…"), 0);
+        PUi.add(box, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_it_is_checked_before_it_replaces)), 6);
         ProgressBar bar = PUi.progress(a);
         bar.setIndeterminate(true);
         PUi.add(box, bar, 14, PUi.fill());
@@ -209,7 +209,7 @@ final class PackImportUi {
                 Library.rescan(now);
                 if (!now.isFinishing() && !now.isDestroyed()) {
                     Haptics.play(now.getWindow().getDecorView(), Haptics.Word.DONE);
-                    PUi.explain(now, "Pack imported", fd.text, fd.detail).setPositiveButton("OK", null).show();
+                    PUi.explain(now, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.prepare_pack_imported), fd.text, fd.detail).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null).show();
                 }
                 if (answer != null) answer.answer(new String[] {null, fd.text});
             });
@@ -232,7 +232,7 @@ final class PackImportUi {
     private static void refused(Activity a, String why, String detail) {
         if (a.isFinishing() || a.isDestroyed()) return;
         Haptics.play(a.getWindow().getDecorView(), Haptics.Word.REJECT);
-        PUi.explain(a, "Pack not imported", why, detail).setPositiveButton("OK", null).show();
+        PUi.explain(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.prepare_pack_not_imported), why, detail).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null).show();
     }
 
     /** The other titles a pack may name, as the library and the APK's profiles know them now (read on the main thread, asked on the import's) */

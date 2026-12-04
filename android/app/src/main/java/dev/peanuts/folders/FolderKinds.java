@@ -19,38 +19,38 @@ import java.util.List;
 public final class FolderKinds {
     private FolderKinds() {}
 
-    public static final FolderKind GAMES = new FolderKind("games", "Game folder", "Games", "folder-games",
-            "NSP, NSZ, XCI, XCZ, .nup files and dump folders",
-            "The app shows every game inside on Home.",
-            "Pick a folder with your games", 61, 0, false,
+    public static final FolderKind GAMES = new FolderKind("games", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_game_folder), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_games), "folder-games",
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_nsp_nsz_xci_xcz_nup_files),
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_the_app_shows_every_game_inside),
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pick_a_folder_with_your_games), 61, 0, false,
             new FolderKind.Store() {
                 @Override public List<String> read(android.content.Context c) { return PeanutsPrefs.gameDirs(c); }
                 @Override public void write(android.content.Context c, List<String> dirs) { PeanutsPrefs.gameDirs(c, dirs); }
             }, null);
 
-    public static final FolderKind ADDONS = new FolderKind("addons", "Update and DLC folder", "Updates and DLC", "addons",
-            "Matched to their games by title ID",
-            "Updates and DLC inside are matched to their games by title ID.",
-            "Pick a folder with updates or DLC", 62, 0, false,
+    public static final FolderKind ADDONS = new FolderKind("addons", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_update_and_dlc_folder), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_updates_and_dlc), "addons",
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_matched_to_their_games_by_title),
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_updates_and_dlc_inside_are_matched),
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pick_a_folder_with_updates_or), 62, 0, false,
             new FolderKind.Store() {
                 @Override public List<String> read(android.content.Context c) { return PeanutsPrefs.addonDirs(c); }
                 @Override public void write(android.content.Context c, List<String> dirs) { PeanutsPrefs.addonDirs(c, dirs); }
             }, null);
 
-    public static final FolderKind BUILDS = new FolderKind("builds", "Build folder", "Builds", "folder-build",
-            "Where new builds go, one folder for each game",
-            "New builds go to the default folder. A game page can pick another one.",
-            "Pick a build folder", 68, 0, true,
+    public static final FolderKind BUILDS = new FolderKind("builds", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_build_folder), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_builds), "folder-build",
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_where_new_builds_go_one_folder),
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_new_builds_go_to_the_default),
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pick_a_build_folder), 68, 0, true,
             new FolderKind.Store() {
                 @Override public List<String> read(android.content.Context c) { return PeanutsPrefs.buildDirs(c); }
                 @Override public void write(android.content.Context c, List<String> dirs) { PeanutsPrefs.buildDirs(c, dirs); }
             }, null);
 
     /** A frontend's pictures (ES-DE, Cocoon: FrontendMedia): each game's cover and banner come from here, Game options › Pictures can still choose others */
-    public static final FolderKind MEDIA = new FolderKind("media", "Frontend pictures", "Frontend pictures", "picture",
-            "Covers and banners from ES-DE, Cocoon and the like",
-            "Each game takes its cover and banner from the pictures your frontend scraped into this folder. The app copies them and changes nothing here.",
-            "Pick your frontend's downloaded_media folder", 75, 0, false,
+    public static final FolderKind MEDIA = new FolderKind("media", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_frontend_pictures), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_frontend_pictures), "picture",
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_covers_and_banners_from_es_de),
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_each_game_takes_its_cover_and),
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pick_your_frontend_s_downloaded_media), 75, 0, false,
             new FolderKind.Store() {
                 @Override public List<String> read(android.content.Context c) { return PeanutsPrefs.mediaDirs(c); }
                 @Override public void write(android.content.Context c, List<String> dirs) { PeanutsPrefs.mediaDirs(c, dirs); }
@@ -59,7 +59,7 @@ public final class FolderKinds {
                 @Override public CharSequence state(android.content.Context c, String path) {
                     String l = FrontendMedia.layout(FrontendMedia.systemDir(new java.io.File(path)));
                     if (l != null) return l;
-                    return android.os.Environment.isExternalStorageManager() ? "No ES-DE or Cocoon pictures for the Switch in it" : "Allow all files access to read it";
+                    return android.os.Environment.isExternalStorageManager() ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_no_es_de_or_cocoon_pictures) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_allow_all_files_access_to_read);
                 }
             });
 
@@ -68,10 +68,10 @@ public final class FolderKinds {
      * such as Cocoon list and start. Its store is FrontendFolder.set, so the entries move with Pick another and leave with Turn off (later, when that cannot
      * be done now); the row's line is what the last run did, and it follows each run.
      */
-    public static final FolderKind FRONTEND = new FolderKind("frontend", "Frontend folder", "Frontend", "external",
-            "Each game ready to play gets a small file here that frontends such as Cocoon list and start.",
-            "Each game ready to play has a small file here, named after the game. Frontends such as Cocoon list these files as games and start them in this app. The app keeps the files current and changes only the ones it wrote.",
-            "Pick a folder your frontend lists games from", 74, 1, false,
+    public static final FolderKind FRONTEND = new FolderKind("frontend", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_frontend_folder), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_frontend), "external",
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_each_game_ready_to_play_gets),
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_each_game_ready_to_play_has),
+            dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pick_a_folder_your_frontend_lists), 74, 1, false,
             new FolderKind.Store() {
                 @Override public List<String> read(Context c) {
                     String d = PeanutsPrefs.frontendDir(c);

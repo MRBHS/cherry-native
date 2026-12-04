@@ -22,7 +22,7 @@ Usage:
   scene_res.py --presets [--game ID]                              the profile's Resolution presets with their windows and scales (no RomFS)
   scene_res.py <romfs> <out> --scale S [--mode fixed|floor] [--name N] [--game ID]   one overlay of that scale into <out>/<N>/ (default name: custom)
 <romfs> is a RomFS folder, a RomFS image or a .nup's <file>.nup:update/<version>/romfs (dm/tools/romfs.py). The game is --game, else DM_GAME. Exit 1 on error."""
-import argparse, hashlib, os, struct, sys
+import argparse, re, hashlib, os, struct, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -149,6 +149,20 @@ class Byml:
         walk(self.root, 0)
         return out
 
+    def numbers_under(self, key):
+        """EVOLVED: 273 — [(offset, type, value)] of every int (0xD1), uint (0xD3) and float (0xD2) word in the subtrees of the nodes keyed `key`, each word once"""
+        seen, out = set(), []
+        def collect(off):
+            for k, t, v, at in self.children(off):
+                if t in (0xC0, 0xC1, 0x20): collect(v)
+                elif t in (0xD1, 0xD2, 0xD3) and at not in seen:
+                    seen.add(at); out.append((at, t, struct.unpack_from('<f' if t == 0xD2 else '<i' if t == 0xD1 else '<I', self.b, at)[0]))
+        def walk(off):
+            for k, t, v, at in self.children(off):
+                if t in (0xC0, 0xC1, 0x20): (collect if k == key else walk)(v)
+        walk(self.root)
+        return out
+
 
 # ---- The profile ----
 
@@ -192,12 +206,11 @@ def outputs(g):
     choices = {v[0] for v in g.values('graphics_scale') if v}
     out = {}
     for v in g.values('scene_output'):
-        dims = size(v[1]) if len(v) >= 3 else None   # PEANUTS(upstream-candidate): retain the validated dimensions.
-        if dims is None or v[2] not in ('measured', 'open'):
+        if len(v) < 3 or size(v[1]) is None or v[2] not in ('measured', 'open'):
             raise Error(f'{g.id}: scene_output takes <window choice> <WxH> <measured|open>: {v}')
         if choices and v[0] not in choices: raise Error(f'{g.id}: scene_output {v[0]}: not a graphics_scale choice ({", ".join(sorted(choices))})')
         if v[0] in out: raise Error(f'{g.id}: scene_output {v[0]} repeats')
-        out[v[0]] = (*dims, v[2] == 'measured')   # PEANUTS(upstream-candidate): the checked dimensions.
+        out[v[0]] = (*size(v[1]), v[2] == 'measured')
     return out
 
 
@@ -220,11 +233,10 @@ def res_presets(g):
     outs = outputs(g) if g.values('scene_output') else {}
     out = []
     for v in g.values('res_preset'):
-        parsed = target(v[2]) if len(v) >= 3 else None   # PEANUTS(upstream-candidate): retain the validated target.
-        if parsed is None: raise Error(f'{g.id}: res_preset takes <id> <window choice> <default|floor:H|fixed:H> <label>: {v}')
+        if len(v) < 3 or target(v[2]) is None: raise Error(f'{g.id}: res_preset takes <id> <window choice> <default|floor:H|fixed:H> <label>: {v}')
         pid, win = check_name(g, 'res_preset', v[0]), v[1]
         if choices and win not in choices: raise Error(f'{g.id}: res_preset {pid}: window {win} is not a graphics_scale choice ({", ".join(sorted(choices))})')
-        mode, h = parsed; scale = None   # PEANUTS(upstream-candidate): the checked target.
+        mode, h = target(v[2]); scale = None
         if mode != 'default':
             if not g.values('scene_scale_palette'): raise Error(f'{g.id}: res_preset {pid}: a {mode} scene needs a scene_scale_palette row')
             if win not in outs: raise Error(f'{g.id}: res_preset {pid}: no scene_output row for window {win}')
@@ -280,17 +292,27 @@ class Palette:
         """Whether the scales are the profile's expected list, word for word (as 32-bit floats)"""
         return len(self.words) == len(self.expected) and all(f32_bits(v) == f32_bits(e) for (_, v), e in zip(self.words, self.expected))
 
-    def rewrite(self, scale, mode):
-        """→ (the new compressed pack, the new scales). Checks the new frame: the same size and flags, decompresses to the original but for the rewritten words"""
+    def rewrite(self, scale, mode, base=None):
+        """→ (the new compressed pack, the new scales). Checks the new frame: the same size and flags, decompresses to the original but for the rewritten words.
+        EVOLVED: 273 — base (w0, h0, w1, h1): also every ResolutionParam number equal to w0 / h0 becomes w1 / h1 (the Dock overlays: the console mode's base size,
+        whose product with the scale-2 factor capped the crop at 1706x960, raised so it gives 1920x1080); Error when ResolutionParam has no such size"""
         if mode not in MODES: raise Error(f'mode {mode}: {" or ".join(MODES)}')
         new = bytearray(self.sarc); out = []
         for at, v in self.words:
             w = f32(scale) if mode == 'fixed' or v < f32(scale) else v
             struct.pack_into('<f', new, self.start + at, w); out.append(w)
+        self.size_at = []
+        if base:
+            w0, h0, w1, h1 = base
+            for at, t, v in self.byml.numbers_under('ResolutionParam'):
+                to = w1 if v == w0 else h1 if v == h0 else None
+                if to is None: continue
+                struct.pack_into('<f' if t == 0xD2 else '<i' if t == 0xD1 else '<I', new, self.start + at, float(to) if t == 0xD2 else int(to)); self.size_at.append(at)
+            if len(self.size_at) < 2:   # (a width and a height at least)
+                raise Error(f'{self.path}/{self.member}: ResolutionParam has no {w0}x{h0} to raise to {w1}x{h1}')
         z = self.z; P = z.CompressionParameter
-        # PEANUTS(upstream-candidate): the compressor accepts integer parameter IDs (CompressionParameter is an IntEnum).
-        opts = {int(P.compression_level): LEVEL, int(P.content_size_flag): int(self.head['content_size'] is not None), int(P.checksum_flag): self.head['checksum'],
-                int(P.dict_id_flag): int(bool(self.head['dict_id']))}
+        opts = {P.compression_level: LEVEL, P.content_size_flag: int(self.head['content_size'] is not None), P.checksum_flag: self.head['checksum'],
+                P.dict_id_flag: int(bool(self.head['dict_id']))}
         packed = z.compress(bytes(new), options=opts, zstd_dict=self.zdict) if self.zdict else z.compress(bytes(new), options=opts)
         self.check(packed, bytes(new))
         return packed, out
@@ -305,7 +327,7 @@ class Palette:
         if len(d) != len(self.sarc): raise Error(f'{self.path}: the new pack decompresses to {len(d)} bytes, the original to {len(self.sarc)}')
         if d != new: raise Error(f'{self.path}: the new pack does not decompress to the rewritten bytes')
         back = bytearray(d)   # the scale words put back: the rest must be the original byte for byte
-        for at, _ in self.words: back[self.start + at:self.start + at + 4] = self.sarc[self.start + at:self.start + at + 4]
+        for at in [a for a, _ in self.words] + getattr(self, 'size_at', []): back[self.start + at:self.start + at + 4] = self.sarc[self.start + at:self.start + at + 4]
         if back != self.sarc:
             first = next(i for i in range(len(back)) if back[i] != self.sarc[i])
             raise Error(f'{self.path}: the new pack differs outside the scale words, first at {first:#x}')
@@ -327,6 +349,17 @@ def find(root, g, z=None):
     raise Error('no scene_scale_palette row of the profile matches this RomFS (another build?): ' + '; '.join(seen))
 
 
+def dock_base(g):
+    """EVOLVED: 273 — the profile's dock_base row, <WxH> <WxH>: the console mode's ResolutionParam size and the size the Dock overlays (scene_scale names ending
+    _dock) raise it to → (w0, h0, w1, h1), or None"""
+    rows = g.values('dock_base')
+    if not rows: return None
+    v = rows[0]
+    m = [re.fullmatch(r'(\d+)x(\d+)', x) for x in v[:2]] if len(v) >= 2 else [None]
+    if len(v) < 2 or not all(m): raise Error(f'{g.id}: dock_base takes <WxH from> <WxH to>: {v}')
+    return int(m[0][1]), int(m[0][2]), int(m[1][1]), int(m[1][2])
+
+
 def write_atomic(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + '.partial')
@@ -342,8 +375,10 @@ def make(root, out, g, chosen=None, z=None):
     if not ps: raise Error(f'{g.id}: the profile has no scene_scale row and no res_preset row with a floor or fixed scene')
     out = Path(out); (out / MANIFEST).unlink(missing_ok=True)
     made = []
+    base = dock_base(g)
     for name, scale, mode, label in ps:
-        packed, scales = guarded(f'{p.path} ({name})', p.rewrite, scale, mode)
+        if name.endswith('_dock') and not base: raise Error(f'{g.id}: scene_scale {name} is a Dock overlay and the profile has no dock_base row')
+        packed, scales = guarded(f'{p.path} ({name})', p.rewrite, scale, mode, base if name.endswith('_dock') else None)
         write_atomic(out / name / p.path, packed)
         made.append((name, scale, mode, label, scales))
         print(f'  {name}: {mode} {scale:g} → {",".join(f"{v:.6g}" for v in scales)} ({len(packed)} bytes, the original {len(p.raw)})', flush=True)
@@ -372,11 +407,7 @@ def main():
             outs = outputs(g)
             for pid, win, mode, h, scale, label in res_presets(g):
                 o = outs.get(win)
-                # PEANUTS(upstream-candidate): res_presets validates the output for every scaled preset.
-                if scale is None: scene = 'the game\'s own palette'
-                else:
-                    assert o is not None
-                    scene = f'{mode} {h} lines: scale {scale:.6g} of {o[0]}x{o[1]} ({"measured" if o[2] else "open"}), about {round(o[0] * scale)}x{h}'
+                scene = 'the game\'s own palette' if scale is None else f'{mode} {h} lines: scale {scale:.6g} of {o[0]}x{o[1]} ({"measured" if o[2] else "open"}), about {round(o[0] * scale)}x{h}'
                 print(f'{pid}\t{label}\twindow {win}\t{scene}')
             return
         if not a.romfs: raise Error('no RomFS (or --presets)')

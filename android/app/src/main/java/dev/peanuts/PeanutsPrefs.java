@@ -164,7 +164,19 @@ public final class PeanutsPrefs {
 
     public static File buildGameDir(String root, String titleId) {
         if (root == null || root.isEmpty() || !validTitleId(titleId)) return null;
-        return new File(root, titleId.toUpperCase(Locale.ROOT));
+        String id = titleId.toUpperCase(Locale.ROOT);
+        File legacy = new File(root, id);
+        if (legacy.isDirectory()) return legacy;   // DEF-A A4: a game built before the console folders keeps its folder (the Zelda pack never moves)
+        return new File(buildDir(root, console(id)), id);
+    }
+
+    // DEF-A A4: new builds go to <build folder>/SWITCH2/<title ID>/ or SWITCH1/<title ID>/ (the .nup there, its job and pack in <title ID>-work/ beside it)
+    /** 1 for a Switch 1 title (01…), 2 for a Switch 2 one: DumpCheck.pipeline's rule */
+    public static int console(String titleId) { return titleId != null && titleId.startsWith("01") ? 1 : 2; }
+    /** {@code <build folder>/SWITCH<console>}: where that console's new builds go; null without a build folder */
+    public static File buildDir(Context c, int console) { return buildDir(buildDir(c), console); }
+    public static File buildDir(String root, int console) {
+        return root == null || root.isEmpty() ? null : new File(root, console == 1 ? "SWITCH1" : "SWITCH2");
     }
 
     public static List<File> buildGameDirs(Context c, String titleId) {
@@ -208,7 +220,8 @@ public final class PeanutsPrefs {
     public static void setupMark(Context c, String what, boolean on) { of(c).edit().putBoolean("setup_" + what, on).apply(); }
     /** The setup is over: its step and marks go */
     public static void setupClear(Context c) {
-        of(c).edit().remove("setup_step").remove("setup_furthest").remove("setup_keys_later").remove("setup_firmware_later").remove("setup_addons_skipped").apply();
+        of(c).edit().remove("setup_step").remove("setup_furthest").remove("setup_keys_later").remove("setup_firmware_later").remove("setup_addons_skipped")
+                .remove("setup_switch2_later").remove("setup_access_later").remove("setup_games_later").apply();   // 296
     }
 
     /** Off by default: dev.peanuts.Companion only shows the chains/scan developer readout on the second display (instead of leaving it free) when this is on -
@@ -338,6 +351,12 @@ public final class PeanutsPrefs {
         all.addAll(buildDirs(c));
         List<File> out = new ArrayList<>();
         for (String p : dev.peanuts.folders.FolderList.read(all, null)) out.add(new File(p));
+        for (String p : buildDirs(c)) {
+            for (int console = 1; console <= 2; console++) {   // DEF-A A4: SWITCHn/<title ID>/<name>.nup is walked the same two levels deep from SWITCHn
+                File s = buildDir(p, console);
+                if (s.isDirectory() && !out.contains(s)) out.add(s);
+            }
+        }
         return out;
     }
 

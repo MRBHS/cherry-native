@@ -196,7 +196,7 @@ public final class ModsSection {
         if (why == null && staleProfile(c, titleId, variantPack)) why = "it was made by another version of the app";
         // The shader library this app's host loads (Pack.libraryOf): the game's own pack has it and the variant, which copies the game's at its build, has not.
         // The launcher then starts its shader update for the pack it is about to play, a job of the game itself on the variant's folder
-        String lib = "shaders/v-" + dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib";
+        String lib = "shaders/v-" + dev.nxnative.android.Chains.VK() + "/dmsh_vk.lib";
         if (why == null && normalPack != null && new File(normalPack, lib).isFile() && !new File(variantPack, lib).isFile()) why = "its shaders are of another version of the app";
         return why;
     }
@@ -426,7 +426,7 @@ public final class ModsSection {
             MAIN.post(() -> {
                 b.setEnabled(true);
                 if (ferr != null) dev.peanuts.ui.Feel.refused(a);
-                if (ferr != null) Toast.makeText(a, "Could not turn " + m.name + (on ? " on: " : " off: ") + ferr, Toast.LENGTH_LONG).show();
+                if (ferr != null) Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_could_not_turn) + m.name + (on ? " on: " : " off: ") + ferr, Toast.LENGTH_LONG).show();
                 else if (!m.hasCode()) Toast.makeText(a, m.name + (on ? " is on" : " is off") + " from the game's next start.", Toast.LENGTH_SHORT).show();   // a code mod: the Build with mods row says what comes next
                 if (ferr == null && m.hasCode()) { forget(titleId); autoBuild(); }   // another set of code mods: its build starts by itself when it has none (renders)
                 else renderCurrent();   // from disk: the switch shows what was saved
@@ -440,11 +440,11 @@ public final class ModsSection {
         List<String> was = folders(mods);
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(box, PUi.body(a, "When two mods that are on have the same file, the one higher in the list wins."), 0);
+        PUi.add(box, PUi.body(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_when_two_mods_that_are_on_have)), 0);
         LinearLayout card = PUi.add(box, PUi.listCard(a), 10);
         orderRows(card, mods, -1, 0);
-        PUi.sheet(a, "Order of the mods", box).setNegativeButton("Cancel", null)
-                .setPositiveButton("Save", dev.peanuts.ui.Feel.confirm((d, w) -> { if (!folders(mods).equals(was)) setOrder(folders(mods)); })).show();
+        PUi.sheet(a, "Order of the mods", box).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), null)
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_save), dev.peanuts.ui.Feel.confirm((d, w) -> { if (!folders(mods).equals(was)) setOrder(folders(mods)); })).show();
     }
 
     private static List<String> folders(List<ModStore.Mod> mods) {
@@ -459,7 +459,7 @@ public final class ModsSection {
         View focus = null;
         for (int i = 0; i < mods.size(); i++) {
             ModStore.Mod m = mods.get(i);
-            PUi.Setting s = new PUi.Setting(a, m.hasCode() ? "⚙️" : "🧩", m.name, null).value(m.enabled ? what(m) : "Off");
+            PUi.Setting s = new PUi.Setting(a, m.hasCode() ? "⚙️" : "🧩", m.name, null).value(m.enabled ? what(m) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_off));
             dev.peanuts.ui.Icons.tile((TextView) s.view.getChildAt(0), m.hasCode() ? "build" : "mods");
             s.view.setClickable(false);
             s.view.setFocusable(false);
@@ -487,8 +487,8 @@ public final class ModsSection {
             final String ferr = err;
             MAIN.post(() -> {
                 if (ferr != null) dev.peanuts.ui.Feel.refused(a);
-                if (ferr != null) Toast.makeText(a, "Could not save the order: " + ferr, Toast.LENGTH_LONG).show();
-                else if (!code) Toast.makeText(a, "The new order applies from the game's next start.", Toast.LENGTH_SHORT).show();   // code mods: the Build with mods row says what comes next
+                if (ferr != null) Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_could_not_save_the_order) + ferr, Toast.LENGTH_LONG).show();
+                else if (!code) Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_new_order_applies_from_the_game), Toast.LENGTH_SHORT).show();   // code mods: the Build with mods row says what comes next
                 if (code) { forget(titleId); autoBuild(); }   // the code mods in another order are another variant: its build starts by itself when it has none (renders)
                 else renderCurrent();   // from disk: the list shows what was saved
             });
@@ -496,9 +496,9 @@ public final class ModsSection {
     }
 
     private void confirmDelete(ModStore.Mod m) {
-        new AlertDialog.Builder(a).setTitle("Delete this mod?").setMessage(m.name + " and its files are deleted from this device" + (m.hasCode() ? ", and the builds with mods made with it" : "")
+        new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_delete_this_mod)).setMessage(m.name + " and its files are deleted from this device" + (m.hasCode() ? ", and the builds with mods made with it" : "")
                         + ". The game and its saves are not changed.")
-                .setPositiveButton("Delete", dev.peanuts.ui.Feel.confirm((d, w) -> startDelete(m))).setNegativeButton("Cancel", null).show();
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_delete), dev.peanuts.ui.Feel.confirm((d, w) -> startDelete(m))).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cancel), null).show();
     }
 
     /**
@@ -607,8 +607,8 @@ public final class ModsSection {
         importTitle = null; importText = null;
         if (ok) dev.peanuts.ui.Feel.accepted(a); else dev.peanuts.ui.Feel.refused(a);   // installed, or refused (a mod for another game)
         // after OK, the shaders the mod's files bring are translated (dev.peanuts.build.ModShadersUi; a start catches up on any it did not finish)
-        if (!a.isFinishing() && !a.isDestroyed()) new AlertDialog.Builder(a).setTitle("Install mod").setMessage(message)
-                .setPositiveButton("OK", ok ? (d, w) -> dev.peanuts.build.ModShadersUi.before(a, s.titleId, s.pack, s.home, false, null) : null).show();
+        if (!a.isFinishing() && !a.isDestroyed()) new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_install_mod)).setMessage(message)
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), ok ? (d, w) -> dev.peanuts.build.ModShadersUi.before(a, s.titleId, s.pack, s.home, false, null) : null).show();
         if (ok) { forget(s.titleId); s.autoBuild(); } else renderCurrent();
         poll();   // a build that waited for this install
         if (ok && listChanged != null) listChanged.run();
@@ -665,11 +665,11 @@ public final class ModsSection {
     }
 
     private void askConvert(ModStore.Mod m, dev.peanuts.build.ModKits.Mod of, Runnable withoutMods) {
-        AlertDialog.Builder d = new AlertDialog.Builder(a).setTitle("Convert " + of.name)
+        AlertDialog.Builder d = new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_convert_2) + of.name)
                 .setMessage(of.name + " was made for another version of " + gameName + ", so it cannot run as it is. Its mod kit converts it on this device in about a minute, and you do not add it again. "
                         + "Its files stay on this device. Its own code goes, it cannot run here.")
-                .setPositiveButton("Convert", dev.peanuts.ui.Feel.confirm((x, w) -> convert(m, of))).setNegativeButton("Not now", null);
-        if (withoutMods != null) d.setNeutralButton("Play without mods", (x, w) -> withoutMods.run());
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_convert), dev.peanuts.ui.Feel.confirm((x, w) -> convert(m, of))).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_not_now), null);
+        if (withoutMods != null) d.setNeutralButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_play_without_mods), (x, w) -> withoutMods.run());
         d.show();
     }
 
@@ -701,12 +701,12 @@ public final class ModsSection {
 
     /** A mod a port added before mod kits: its download is needed once more, and the new one takes its place (ModImportUi) */
     private void askAgain(dev.peanuts.build.ModKits.Mod of) {
-        new AlertDialog.Builder(a).setTitle("Add " + of.name + " again")
-                .setMessage("This " + of.name + " was converted by an earlier Peanuts Native, or copied without its record, so its mod kit cannot update it. Add the download from the mod's own site once more, "
+        new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_add_2) + of.name + " again")
+                .setMessage(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_this) + of.name + " was converted by an earlier Peanuts Native, or copied without its record, so its mod kit cannot update it. Add the download from the mod's own site once more, "
                         + "its zip or the folder it unpacks to, not a converted copy. The new one takes its place, with the same switch and place in the order.")
-                .setPositiveButton("Add again", dev.peanuts.ui.Feel.confirm((x, w) -> {
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_add_again), dev.peanuts.ui.Feel.confirm((x, w) -> {
                     if (ownInstall) install(); else dev.peanuts.mods.CheatImportUi.add(a, titleId);
-                })).setNegativeButton("Not now", null).show();
+                })).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_not_now), null).show();
     }
 
     /** What changes a mod's version; say: how far it is. Its sentence when it ended well */
@@ -748,8 +748,8 @@ public final class ModsSection {
                 try { if (shown[0] != null) shown[0].dismiss(); } catch (RuntimeException e) { /* its page is gone */ }
                 Activity on = current != null ? current.a : wait ? a : null;
                 if (on != null) { if (ferr == null) dev.peanuts.ui.Feel.done(on); else dev.peanuts.ui.Feel.refused(on); }
-                if (on != null && !on.isFinishing() && !on.isDestroyed()) new AlertDialog.Builder(on).setTitle(ferr == null ? m.name : "Not changed").setMessage(ferr == null ? fok : ferr)
-                        .setPositiveButton("OK", ferr == null ? (d, w) -> dev.peanuts.build.ModShadersUi.before(on, titleId, pack, home, false, null) : null).show();   // files it did not have installed before
+                if (on != null && !on.isFinishing() && !on.isDestroyed()) new AlertDialog.Builder(on).setTitle(ferr == null ? m.name : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_not_changed)).setMessage(ferr == null ? fok : ferr)
+                        .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), ferr == null ? (d, w) -> dev.peanuts.build.ModShadersUi.before(on, titleId, pack, home, false, null) : null).show();   // files it did not have installed before
                 if (ferr == null && m.hasCode()) { forget(titleId); autoBuild(); } else renderCurrent();   // other code mods: their build may start now (renders)
                 if (ferr == null && listChanged != null) listChanged.run();
                 poll();   // a build that waited for this
@@ -797,7 +797,7 @@ public final class ModsSection {
      *  The build starts by itself ({@link #autoBuild}); the button is for a failed one, one that waits for a build this class does not see, and a rebuild */
     private void buildRows(List<ModStore.Mod> mods) {
         Variant v = variant(mods);
-        if (v.warning != null) explain("⚠️", "A hook module: it changes the game's code while the game runs", v.warning);
+        if (v.warning != null) explain("⚠️", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_a_hook_module_it_changes_the_game), v.warning);
         if (v.stopTitle != null) { if (!v.stopTitle.isEmpty()) explain("⚠️", v.stopTitle, v.stopText); return; }
         String variantId = v.id;
         boolean ready = v.problem == null, built = !ModdedBuild.NOT_BUILT.equals(v.problem), building = buildTitle != null, mine = titleId.equals(buildTitle) && variantId.equals(buildVariant);
@@ -822,7 +822,7 @@ public final class ModsSection {
         body.addView(ui.setting(emoji, title, text, v -> message(title, text)), SectionUi.lp(0, 0));
     }
 
-    private void message(String title, String text) { new AlertDialog.Builder(a).setTitle(title).setMessage(text).setPositiveButton("OK", null).show(); }
+    private void message(String title, String text) { new AlertDialog.Builder(a).setTitle(title).setMessage(text).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null).show(); }
 
     /** The build, from the button or by itself (autoBuild, which has no haptic of a tap): the same rows, the same end. Renders the section on screen */
     private void startBuild(String variantId, File variantPack, ModBuild.Plan plan) {
@@ -846,7 +846,7 @@ public final class ModsSection {
                 String still = ok ? variantProblem(act, id, normal, variantPack) : null;   // ended well and cannot be played: said, and not built again and again
                 if (still != null) FAILED.put(variantId, "The build ended, but " + still + ".");
                 if (ok) dev.peanuts.ui.Feel.done(act); else if (!BuildListener.CANCELLED.equals(code)) dev.peanuts.ui.Feel.refused(act);   // felt only while the app shows; a stop the user asked for is quiet
-                Toast.makeText(act.getApplicationContext(), ok ? name + " with mods is ready." : "Build with mods failed: " + message, Toast.LENGTH_LONG).show();
+                Toast.makeText(act.getApplicationContext(), ok ? name + " with mods is ready." : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_build_with_mods_failed) + message, Toast.LENGTH_LONG).show();
                 renderCurrent();
                 poll();   // a build that waited for this one (another game's, or this game's other set of code mods)
             }

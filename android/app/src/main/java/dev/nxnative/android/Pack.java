@@ -38,13 +38,6 @@ final class Pack {
         File f = new File(dir, rel);
         return f.isDirectory() ? f : null;
     }
-    /** The files the variant's RomFS overlay was made from (pack_android.py variant_overlays: <its folder>-orig), null for none (a pack from before they were kept):
-     *  what an enabled mod's copy of one of its files is merged against at a start (dev.peanuts.mods.VariantMerge) */
-    File variantOriginals(String name) {
-        File r = variantRomfs(name);
-        File f = r == null ? null : new File(r.getParentFile(), r.getName() + "-orig");
-        return f != null && f.isDirectory() ? f : null;
-    }
     // PEANUTS end
     // A pack of program n > 0 of a dump folder (pack_android.py --program; a Switch 2 Edition's program 1, updates/<v>/program/1/): which program, its application (the save and the add-ons
     // are the application's) and each program index's RomFS (the host's DM_ROMFS_PROGRAM_<i>: 0 is the game's, the edition mounts it as "conorig"). 0 / "" / empty otherwise
@@ -117,20 +110,20 @@ final class Pack {
     File library() { return libraryOf(dir); }
 
     static File libraryOf(File dir) {
-        File f = new File(dir, "shaders/v-" + BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib");
+        File f = new File(dir, "shaders/v-" + dev.nxnative.android.Chains.VK(dev.nxnative.android.Chains.idOf(dir)) + "/dmsh_vk.lib");
         return f.isFile() ? f : null;
     }
 
     /** This version's library made from an older one by its header alone, when the profile's manifest has a "stamp" row for it (ShaderLibs.restamp; seconds, no job) */
     static String restamp(File dir, String titleId) {
         Profile p = Profile.of(titleId);
-        return p == null ? null : ShaderLibs.restamp(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI, p.stamp);
+        return p == null ? null : ShaderLibs.restamp(dir, titleId, dev.nxnative.android.Chains.VK(titleId), dev.nxnative.android.Chains.ABI(titleId), p.stamp);
     }
 
     /** Shaders a delta update of this pack translates (the profile's manifest rows for the pack's older libraries, ShaderLibs.toTranslate), -1 when the manifest has none of them */
     static int deltaShaders(File dir, String titleId) {
         Profile p = Profile.of(titleId);
-        return p == null ? -1 : ShaderLibs.toTranslate(p.delta, ShaderLibs.older(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN));
+        return p == null ? -1 : ShaderLibs.toTranslate(p.delta, ShaderLibs.older(dir, titleId, dev.nxnative.android.Chains.VK(titleId)));
     }
 
     /**
@@ -138,16 +131,73 @@ final class Pack {
      * the older ABIs its host also plays, DMSH_VK_ABI_COMPAT), null when none; only asked when {@link #libraryProblem} finds this version's missing
      */
     static File playableLibrary(File dir, String titleId) {
-        if (guestVulkan(titleId)) return null;   // PEANUTS: an NVN library cannot replace the guest's embedded shaders.
-        return ShaderLibs.playable(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI, BuildConfig.NX_DMSH_VK_ABI_COMPAT);
+        return ShaderLibs.playable(dir, titleId, dev.nxnative.android.Chains.VK(titleId), dev.nxnative.android.Chains.ABI(titleId), dev.nxnative.android.Chains.ABI_COMPAT(titleId));
     }
 
     /**
-     * An optional shader update: this APK's shader library is missing, an older one plays (ShaderLibs.playable) and no delta manifest says how to update it in the background
-     * (deltaShaders &lt; 0), so nothing starts by itself: the card says an update is available and the game's page offers it. The game plays as before until the player asks
+     * An optional shader update: this APK's shader library is missing, an older one plays (ShaderLibs.playable) and no small delta update starts by itself
+     * ({@link #deltaAutomatic}: no manifest row for it, or one that translates more than a quarter of the set), so the card says an update is available and the game's page
+     * offers it. The game plays as before until the player asks
      */
     static boolean shaderUpdateAvailable(File dir, String titleId) {
-        return libraryProblem(dir, titleId) != null && playableLibrary(dir, titleId) != null && deltaShaders(dir, titleId) < 0;
+        return libraryProblem(dir, titleId) != null && playableLibrary(dir, titleId) != null && !deltaAutomatic(dir, titleId);
+    }
+
+    /**
+     * Whether the delta update of this pack starts by itself (ShaderLibs.autoDelta): the profile's manifest knows its older library, and either nothing plays meanwhile or the
+     * update is small. Otherwise the game's page offers it (shaderUpdateAvailable) and nothing starts
+     */
+    static boolean deltaAutomatic(File dir, String titleId) {
+        Profile p = Profile.of(titleId);
+        return p != null && ShaderLibs.autoDelta(deltaShaders(dir, titleId), p.shaderTotal, playableLibrary(dir, titleId) != null || legacyLibrary(dir, titleId) != null);
+    }
+
+    /**
+     * The shader update is optional (ShaderLibs.optionalUpdate): this APK's library is missing (not present with other tables: the host would load that one), an older
+     * library of this APK's own ABI and inputs plays, and the shader layer builds what it lacks while the game runs. gameEnv: the player's own lines for the game (Prefs.gameEnv)
+     */
+    static boolean shaderUpdateOptional(File dir, String titleId, String gameEnv) {
+        Profile p = Profile.of(titleId);
+        return p != null && libraryOf(dir) == null && ShaderLibs.optionalUpdate(dir, titleId, dev.nxnative.android.Chains.VK(titleId), dev.nxnative.android.Chains.ABI(titleId), p.shaderInputs, gameEnv) != null
+                && ShaderLibs.layerWritable(dir, ShaderLibs.tempOf(titleId));   // (no folder to build in: the layer cannot fill what the older library lacks)
+    }
+
+    /**
+     * The older library a sampled keep (shader_sample.py, ShaderLibs.sampleCandidate) may take over as this version's, null when there is none or one was asked about already: this
+     * APK's library is missing, an older one of its ABI and the profile's inputs plays, the layer covers the game (it verifies what is played afterwards) and the sample size is not 0
+     */
+    static File sampledKeepCandidate(File dir, String titleId, String gameEnv) {
+        Profile p = Profile.of(titleId);
+        return p == null || libraryOf(dir) != null ? null
+                : ShaderLibs.sampleCandidate(dir, titleId, dev.nxnative.android.Chains.VK(titleId), dev.nxnative.android.Chains.ABI(titleId), dev.nxnative.android.Chains.ABI_COMPAT(titleId), dev.nxnative.android.Chains.ABI_SAME(titleId), p.shaderInputs, gameEnv);
+    }
+
+    /**
+     * The game plays on an older library (this APK's is missing, the host plays the older one: {@link #playableLibrary}) and the shader layer builds what that library lacks while it
+     * runs ({@link ShaderLibs#layerCovers}, a folder it can be built in): whatever the older library's ABI or inputs digest, which only decide whether its own shaders are as
+     * this version makes them. The game's page then shows the small row "Shaders: older, built while playing" and never blocks Play; the full update card is for a game the layer
+     * does not cover
+     */
+    static boolean shaderLayerFills(File dir, String titleId, String gameEnv) {
+        return Profile.of(titleId) != null && libraryOf(dir) == null && playableLibrary(dir, titleId) != null && ShaderLibs.layerCovers(titleId, gameEnv)
+                && ShaderLibs.layerWritable(dir, ShaderLibs.tempOf(titleId));
+    }
+
+    /**
+     * The game plays with no shader library of this APK's version or one it can play on, and builds its shaders while it runs (ShaderLibs.onDemand): the shader layer covers
+     * it (a Switch 2 title, DM_VK_LAYER not switched off in gameEnv: Prefs.gameEnv) and the pack has no library of this version, none of a playable ABI and none from before
+     * the ABI field. Then {@link #libraryProblem} does not block Play; a game the layer does not cover keeps it. A game the app has no profile for never qualifies, nor
+     * one whose layer has no folder it can be built in (ShaderLibs.layerWritable: the host would have no layer and an empty library, so nothing would be drawn)
+     */
+    static boolean shadersOnDemand(File dir, String titleId, String gameEnv) {
+        return Profile.of(titleId) != null && ShaderLibs.onDemand(dir, titleId, dev.nxnative.android.Chains.VK(titleId), dev.nxnative.android.Chains.ABI(titleId), dev.nxnative.android.Chains.ABI_COMPAT(titleId), gameEnv)
+                && ShaderLibs.layerWritable(dir, ShaderLibs.tempOf(titleId));
+    }
+
+    /** {@link #libraryProblem} as Play sees it: null also when the shaders are built while the game runs ({@link #shadersOnDemand}) */
+    static String libraryBlock(File dir, String titleId, String gameEnv) {
+        String lp = libraryProblem(dir, titleId);
+        return lp != null && shadersOnDemand(dir, titleId, gameEnv) ? null : lp;
     }
 
     // PEANUTS begin: what a player reads about a build's shaders (the project's build text style notes: no path, no "library" or "pack" on the main line);
@@ -162,50 +212,7 @@ final class Pack {
     // PEANUTS end
 
     /** A library of another version made before versioned shader updates (no ABI): played with a warning when no playable one is there (ShaderLibs.legacy), null when none */
-    static File legacyLibrary(File dir, String titleId) { return guestVulkan(titleId) ? null : ShaderLibs.legacy(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN); }   // PEANUTS
-
-    // PEANUTS: a guest Vulkan pack has no translated shader library. Verify its identity and the embedded bytes.
-    static boolean guestVulkan(String id) {
-        Profile p = Profile.of(id);
-        return p != null && (p.shaderInputs.startsWith("spirv:") || p.shaderInputs.startsWith("vulkan:"));   // PEANUTS: vulkan:<main build>: SPIR-V from RomFS files (Hades)
-    }
-
-    private static String embeddedShaders(File dir, Profile prof) {
-        String[] bank = prof.shaderInputs.split(":");
-        try {
-            Pack pack = read(dir);
-            if (bank.length == 2 && bank[0].equals("vulkan")) {   // PEANUTS: guest_vulkan (Hades): the game reads its SPIR-V from the RomFS; the identity is the whole check
-                if (!pack.titleId.equals(prof.titleId) || !java.util.Arrays.asList(pack.modules).contains("main")
-                        || !bank[1].equals(BuildCheck.builds(pack).get("main")) || pack.program != Profile.program(prof.titleId))
-                    return "This pack is not for the registered guest Vulkan build.";
-                return null;
-            }
-            if (bank.length != 5 || !pack.titleId.equals(prof.titleId) || !java.util.Arrays.asList(pack.modules).contains("main")
-                    || !bank[1].equals(BuildCheck.builds(pack).get("main")) || pack.program != Profile.program(prof.titleId))
-                return "This pack is not for the registered guest Vulkan shader build.";
-            try (RandomAccessFile f = new RandomAccessFile(new File(dir, "main.patched.bin"), "r")) {
-                long at = Long.parseLong(bank[2], 16), left = Long.parseLong(bank[3], 16);
-                if (at < 0 || left <= 0 || at > f.length() - left) return "The guest Vulkan shader bank is outside the rewritten main.";
-                f.seek(at);
-                java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-                byte[] block = new byte[(int)Math.min(left, 16384)];
-                while (left > 0) {
-                    int n = (int)Math.min(left, block.length);
-                    f.readFully(block, 0, n);
-                    digest.update(block, 0, n);
-                    left -= n;
-                }
-                byte[] actual = digest.digest();
-                for (int i = 0; i < actual.length; i++)
-                    if (Character.digit(bank[4].charAt(2 * i), 16) != (actual[i] & 255) >> 4
-                            || Character.digit(bank[4].charAt(2 * i + 1), 16) != (actual[i] & 15))
-                        return "The rewritten main's guest Vulkan shader bank differs from the registered build.";
-                return null;
-            }
-        } catch (IOException | java.security.NoSuchAlgorithmException | NumberFormatException e) {
-            return "Cannot verify this pack's embedded Vulkan shaders: " + e.getMessage();
-        }
-    }
+    static File legacyLibrary(File dir, String titleId) { return ShaderLibs.legacy(dir, titleId, dev.nxnative.android.Chains.VK(titleId)); }
 
     /**
      * The first module whose code is unfinished: its &lt;module&gt;.android.key is missing (scripts/pack_android.py removes it before a rewrite and writes it last,
@@ -226,8 +233,10 @@ final class Pack {
 
     /** Why the game (titleId) would draw nothing with this pack folder, in one sentence; null when it has this APK's shader library built from that game's profile */
     static String libraryProblem(File dir, String titleId) {
+        // 304: a Switch 1 pack (S1 chain, Peanuts' Prepare) has no S2 shader library stamp to check; the S1 host prepares its shaders at start
+        // (log "preparing shaders"). The S2 check kept a finished BotW on "Prepare" and never "Ready"
+        if (titleId != null && Chains.s1(titleId)) return null;
         Profile prof = Profile.of(titleId);
-        if (guestVulkan(titleId)) return embeddedShaders(dir, prof);  // PEANUTS: do not accept an unrelated shader library.
         String inputs = prof == null ? "unknown" : prof.shaderInputs;
         File lib = libraryOf(dir);
         if (lib != null) {
@@ -255,7 +264,7 @@ final class Pack {
                     + "): its shaders need making again.";
         }
         List<String> have = libraryVersions(dir);
-        String need = BuildConfig.NX_DMSH_VK_CHAIN;
+        String need = dev.nxnative.android.Chains.VK(titleId);
         if (have.isEmpty()) return "The pack folder " + dir + " has no shader library: this app needs shaders/v-" + need + "/dmsh_vk.lib in it.";
         return "The pack folder " + dir + " has the shader library version " + String.join(", ", have) + ", but this app needs version " + need + " (shaders/v-" + need + "/dmsh_vk.lib).";
     }
@@ -375,11 +384,6 @@ final class Pack {
 
     /** The RomFS folder the host mounts: the one pack.tsv names, else the game folder's romfs/, else the newest updates/<version>/romfs */
     File romfs(File game) {
-        if (program > 0) {  // PEANUTS: never launch a collection member against the menu's RomFS.
-            File member = DumpLayout.programDir(game, program);
-            File romfs = member == null ? null : new File(member, "romfs");
-            return romfs != null && romfs.isDirectory() ? romfs : null;
-        }
         File f = new File(game, romfsRel);
         if (f.isDirectory()) return f;
         f = new File(game, "romfs");
@@ -402,13 +406,6 @@ final class Pack {
      * no such package or it has no RomFS; IOException when the .nup cannot be read
      */
     String romfsPath(File game) throws IOException {
-        // PEANUTS begin: direct NSP/XCI dump folder -> nsp:<base>[|<update>] for host DM_ROMFS
-        if (DumpLayout.Direct.is(game)) {
-            List<File> missing = DumpLayout.Direct.missing(game);
-            if (!missing.isEmpty()) throw new IOException("missing NSP/XCI file for direct launch: " + missing.get(0));
-            return DumpLayout.Direct.read(game).romfsSpec();
-        }
-        // PEANUTS end
         String gv = gameVersion(game);
         if (program == 0 && !gv.equals(version)) {   // (a program pack's RomFS is its own program/<n> folder's, whatever program 0's versions are) the pack's build under another version of this dump: that version's RomFS (its own, else the base's), as Prepare would pack it
             long v = Long.parseLong(gv);
@@ -505,20 +502,6 @@ final class Pack {
 
     Map<String, String> aocLinks(File game, List<String> skipped) {
         Map<String, String> out = new LinkedHashMap<>();
-        // PEANUTS begin: direct NSP/XCI add-on links (<index>.nsp -> <dlc.nsp> in DM_AOC_DIR)
-        if (DumpLayout.Direct.is(game)) {
-            try {
-                DumpLayout.Direct.Manifest m = DumpLayout.Direct.read(game);
-                for (DumpLayout.Direct.Aoc a : m.aoc.values()) {
-                    if (a.file.isFile()) out.put(a.index + Nup.EXT_NSP, a.file.getAbsolutePath());
-                    else if (skipped != null) skipped.add("add-on " + a.index + ": missing file " + a.file + ": the game runs without it");
-                }
-            } catch (IOException e) {
-                if (skipped != null) skipped.add("direct NSP add-ons unreadable (" + e.getMessage() + "): the game runs without them");
-            }
-            return out;
-        }
-        // PEANUTS end
         boolean nup = Nup.isNup(game);
         for (Map.Entry<Integer, String> e : aoc.entrySet()) {
             if (!nup) {
@@ -543,6 +526,32 @@ final class Pack {
             if (target != null) out.put(e.getKey() + (target.getName().endsWith(Nup.EXT_NSP) ? Nup.EXT_NSP : Nup.EXT), target.getPath());
             else if (skipped != null) skipped.add("add-on " + e.getKey() + " (pack.tsv aoc row " + e.getValue() + ") is in neither " + game.getName() + " nor the .nup the row names: the game runs without it");
         }
+        if (nup) addedAfter(game, out);
         return out;
+    }
+
+    /**
+     * The add-ons the game's .nup or the .nup / NSP files beside it hold that pack.tsv has no aoc row for (Prepare writes the rows from what it finds, once: a DLC put
+     * beside the game after Prepare had a Storage entry, and no link, so the game saw no DLC until Prepare ran again, Forgejo #410). Linked as the rows' are (the game's
+     * own .nup first, else the first companion that holds the index); an index with a row is left to its row. Add-ons of this game only (title ID = the game's + 0x1000 + index)
+     */
+    private void addedAfter(File game, Map<String, String> out) {
+        long app;
+        try { app = Long.parseUnsignedLong(Nup.open(game).programId(), 16); } catch (IOException | RuntimeException e) { return; }
+        List<File> files = new ArrayList<>();
+        files.add(game.getAbsoluteFile());
+        for (Nup c : Nup.companions(game)) files.add(c.file.getAbsoluteFile());
+        for (File f : files) {
+            try {
+                for (Nup.Pkg p : Nup.open(f).of(Nup.ADDON)) {
+                    long idx = p.titleId - app - 0x1000;
+                    if (idx <= 0 || idx > 2000 || p.romfsDir == Nup.NONE || aoc.containsKey((int) idx)) continue;
+                    String key = idx + (f.getName().endsWith(Nup.EXT_NSP) ? Nup.EXT_NSP : Nup.EXT);
+                    if (!out.containsKey(idx + Nup.EXT) && !out.containsKey(idx + Nup.EXT_NSP)) out.put(key, f.getPath());
+                }
+            } catch (IOException | RuntimeException e) {
+                // unreadable: not this game's add-on
+            }
+        }
     }
 }

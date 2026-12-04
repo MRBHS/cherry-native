@@ -306,7 +306,7 @@ public final class CheatsPage {
             Feel.picked(content);
             rebuild();
         });
-        android.widget.Button add = PUi.button(a, "Add", PUi.Kind.PRIMARY, Feel.button(v -> CheatImportUi.add(a, g.titleId)));
+        android.widget.Button add = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_add), PUi.Kind.PRIMARY, Feel.button(v -> CheatImportUi.add(a, g.titleId)));
         android.graphics.drawable.Drawable plus = Icons.get(a, "add", Icons.Ink.ON_BANANA);
         if (plus != null) { plus.setBounds(0, 0, PUi.dp(a, 20), PUi.dp(a, 20)); add.setCompoundDrawables(plus, null, null, null); add.setCompoundDrawablePadding(PUi.dp(a, 6)); add.setPadding(PUi.dp(a, 12), 0, PUi.dp(a, 16), 0); }
 
@@ -316,7 +316,7 @@ public final class CheatsPage {
         LinearLayout titles = new LinearLayout(a);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 8), 0);
-        TextView t = PUi.text(a, "Mods & Cheats", 22, R.color.bn_text, 800);
+        TextView t = PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_mods_cheats), 22, R.color.bn_text, 800);
         t.setAccessibilityHeading(true);
         titles.addView(t);
         TextView sub = PUi.text(a, PUi.joined(g.name, m.version), 13, R.color.bn_text_2, 400);
@@ -454,14 +454,14 @@ public final class CheatsPage {
     private static void cheats(Activity a, LinearLayout content, Model m) {
         Game g = m.g;
         LinearLayout first = PUi.add(content, PUi.listCard(a), 12);
-        PUi.Setting show = new PUi.Setting(a, "", "Show in the game", null).value("The Cheats and Mods tabs in the quick menu")
+        PUi.Setting show = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_show_in_the_game), null).value(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_cheats_and_mods_tabs_in_the))
                 .toggle(a, PeanutsPrefs.modsTab(a, g.titleId), (b, x) -> { Feel.toggled(b, x); PeanutsPrefs.modsTab(a, g.titleId, x); explainShow(a, x, b); });
         rowLook(show.view, "controller");
         show.view.setOnClickListener(v -> show.toggle.toggle());
         explainOnFocus(show.view, () -> explainShow(a, show.toggle.isChecked(), show.toggle));
         first.addView(show.view);
         if (m.build == null) {
-            PUi.add(content, note(a, "Cheats are made for one build of the game, and this game's build is not known yet. Prepare the game, then add its cheats."), 12);
+            PUi.add(content, note(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_cheats_are_made_for_one_build_of)), 12);
             return;
         }
         List<CheatSources.Block> blocks = m.blocks();
@@ -473,13 +473,13 @@ public final class CheatsPage {
         prepare(a, m);
         if (!any) {
             LinearLayout card = PUi.add(content, PUi.listCard(a), 12);
-            PUi.Setting none = new PUi.Setting(a, "", "No cheats yet", Feel.row(v -> CheatImportUi.add(a, g.titleId)))
-                    .value("Add a zip, a text file or a folder with cheats for " + m.versionWords() + " (build " + shortBuild(m.build) + "). Peanuts never downloads any.");
+            PUi.Setting none = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_no_cheats_yet), Feel.row(v -> CheatImportUi.add(a, g.titleId)))
+                    .value(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_add_a_zip_a_text_file) + m.versionWords() + " (build " + shortBuild(m.build) + "). Peanuts never downloads any.");
             rowLook(none.view, "folder");
             explainOnFocus(none.view, () -> BottomScreen.explain(a, null));
             card.addView(none.view);
         }
-        PUi.add(content, note(a, "A cheat switches at once in a running game and is kept for the next start. Cheated values are stored when the game saves."), 14);
+        PUi.add(content, note(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_a_cheat_switches_at_once_in_a)), 14);
     }
 
     /** One source: its card (name, what it has, its chips, credit, masters, Restore Code), then its cheats by group. false when it has nothing to show */
@@ -500,7 +500,7 @@ public final class CheatsPage {
         PUi.Setting head = new PUi.Setting(a, "", name, Feel.row(v -> sourceSheet(a, m, b, s, name, otherBuilds))).value(line);
         rowLook(head.view, mod ? "mods" : "folder");
         String from = s == null ? (app ? "Comes with the app" : "From a mod") : fromWords(s.from);
-        head.view.addView(chip(a, enabled ? from : "Off", false), chipLp(a));
+        head.view.addView(chip(a, enabled ? from : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_off), false), chipLp(a));
         explainOnFocus(head.view, () -> explainSource(a, m, b, s, name, enabled, otherBuilds));
         card.addView(head.view);
         if (pending) {   // its check data being made ready for this version (prepare)
@@ -598,15 +598,15 @@ public final class CheatsPage {
         if (m.onCount() == 0) { Feel.refused(a); return; }
         CheatsBridge.on(a, m.g.titleId, new LinkedHashSet<>());
         Feel.accepted(a);
-        Toast.makeText(a, "All cheats are off.", Toast.LENGTH_SHORT).show();
+        Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_all_cheats_are_off), Toast.LENGTH_SHORT).show();
         rebuild();
     }
 
     /** A cheat's chips: its kind ("Not possible here" for one of check data that does not run here), its hold buttons, and "Moved" at a new place */
     private static void chips(Context a, LinearLayout chips, CheatSources.Block b, CheatFile.Cheat c) {
-        chips.addView(chip(a, MncfWords.OWN_ONLY.equals(c.reason) ? "Its own version only" : c.reason != null ? "Not possible here" : c.kind.label, false));
+        chips.addView(chip(a, MncfWords.OWN_ONLY.equals(c.reason) ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_its_own_version_only) : c.reason != null ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_not_possible_here) : c.kind.label, false));
         if (c.holdLabel() != null) { LinearLayout.LayoutParams lp = PUi.wrap(); lp.leftMargin = PUi.dp(a, 6); chips.addView(chip(a, c.holdLabel(), true), lp); }
-        if (b != null && b.movedFrom != null && c.reason == null) { LinearLayout.LayoutParams lp = PUi.wrap(); lp.leftMargin = PUi.dp(a, 6); chips.addView(chip(a, "Moved", false), lp); }
+        if (b != null && b.movedFrom != null && c.reason == null) { LinearLayout.LayoutParams lp = PUi.wrap(); lp.leftMargin = PUi.dp(a, 6); chips.addView(chip(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_moved), false), lp); }
     }
 
     /**
@@ -620,19 +620,19 @@ public final class CheatsPage {
         chips(a, chips, b, c);
         box.addView(chips);
         PUi.add(box, PUi.body(a, CheatFile.describe(c)), 12);
-        PUi.add(box, PUi.small(a, "From " + source + (from.startsWith("From ") ? ", " + from.substring(5) : "") + "." + (c.group.isEmpty() ? "" : " In " + c.group + ".")), 8);
+        PUi.add(box, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_from_2) + source + (from.startsWith(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_from)) ? ", " + from.substring(5) : "") + "." + (c.group.isEmpty() ? "" : " In " + c.group + ".")), 8);
         boolean moved = b != null && b.movedFrom != null, own = MncfWords.OWN_ONLY.equals(c.reason);
         String made = moved ? m.versionOf(b.movedFrom) : null;
-        if (moved && c.reason == null) PUi.add(box, PUi.small(a, "Made for " + made + ". Its place was found again in " + m.versionWords() + " by the code around it, and the code there is the code it was made for."), 8);
+        if (moved && c.reason == null) PUi.add(box, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_made_for) + made + ". Its place was found again in " + m.versionWords() + " by the code around it, and the code there is the code it was made for."), 8);
         if (!c.lines.isEmpty()) {
             TextView code = PUi.text(a, String.join("\n", c.lines), 13, R.color.bn_text_2, 400);
             code.setTypeface(Typeface.MONOSPACE);
             code.setTextIsSelectable(true);
             PUi.add(box, code, 12);
         }
-        AlertDialog.Builder db = PUi.sheet(a, c.name, box).setPositiveButton("Close", null);
+        AlertDialog.Builder db = PUi.sheet(a, c.name, box).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_close), null);
         if (moved && !c.master && (c.reason == null || own) && !b.id.startsWith("mod:") && !b.id.equals(CheatSources.APP)) {
-            db.setNeutralButton(own ? "Use here too" : "Only for " + made, (x, w) -> {
+            db.setNeutralButton(own ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_use_here_too) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_only_for) + made, (x, w) -> {
                 try {
                     CheatSources.ownOnly(m.folder, b.id, c.key, !own);
                     Feel.accepted(a);
@@ -658,37 +658,37 @@ public final class CheatsPage {
         CheatFile.Parsed p = b == null || b.pending ? null : b.parsed;
         String what = p == null ? "No cheats for " + m.versionWords() + "." : count(p.switchable(), "cheat") + " for " + m.versionWords() + ", build " + shortBuild(m.build) + ".";
         PUi.add(box, PUi.body(a, what + (app ? " They come with the app for this game." : " " + fromWords(s.from) + ".")), 0);
-        if (p != null && !p.credits.isEmpty()) PUi.add(box, PUi.small(a, "Credit: " + CheatFile.credit(p)), 8);
-        if (s != null && !s.checks().isEmpty()) PUi.add(box, PUi.small(a, "Ready for game updates: Peanuts keeps the code around each cheat's place. After an update, each cheat runs at its new place only where the code there is the code it was made for."), 8);
+        if (p != null && !p.credits.isEmpty()) PUi.add(box, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_credit_2) + CheatFile.credit(p)), 8);
+        if (s != null && !s.checks().isEmpty()) PUi.add(box, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ready_for_game_updates_peanuts_keeps_the)), 8);
         if (!otherBuilds.isEmpty()) {
-            PUi.add(box, PUi.section(a, "For another version"), 16);
+            PUi.add(box, PUi.section(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_for_another_version)), 16);
             for (String bid : otherBuilds) {
                 String v = CheatsBridge.version(m.g.titleId, bid);
                 int n = 0;
                 try { String text = s.text(bid); if (text != null) n = CheatFile.parse(text, -1).switchable(); } catch (IOException ignored) { }
                 PUi.add(box, PUi.small(a, PUi.joined(count(n, "cheat"), v != null ? v : null, "build " + bid)), 6);
             }
-            PUi.add(box, PUi.small(a, "They start to work when the game is that version."), 6);
+            PUi.add(box, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_they_start_to_work_when_the)), 6);
         }
         AlertDialog[] shown = new AlertDialog[1];
         if (s != null && !s.files().isEmpty()) {
-            PUi.Setting save = new PUi.Setting(a, "", "Save as a ZIP", Feel.row(v -> { shown[0].dismiss(); CheatImportUi.saveZip(a, s); }))
-                    .value("Its files as you added them, in Atmosphère's folders").chevron(a);
+            PUi.Setting save = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_save_as_a_zip), Feel.row(v -> { shown[0].dismiss(); CheatImportUi.saveZip(a, s); }))
+                    .value(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_its_files_as_you_added_them_in)).chevron(a);
             Icons.tile((TextView) save.view.getChildAt(0), "folder");
             PUi.add(box, save.view, 12);
         }
-        AlertDialog.Builder d = PUi.sheet(a, name, box).setNegativeButton("Close", null);
-        d.setPositiveButton(on ? "Turn off" : "Turn on", Feel.confirm((x, w) -> {
+        AlertDialog.Builder d = PUi.sheet(a, name, box).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_close), null);
+        d.setPositiveButton(on ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_mods_turn_off) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_turn_on), Feel.confirm((x, w) -> {
             try {
                 if (s != null) CheatSources.enabled(m.folder, s.id, !on); else CheatSources.appEnabled(m.folder, !on);
             } catch (IOException e) {
                 Feel.refused(a);
-                Toast.makeText(a, "Could not turn " + name + (on ? " off" : " on") + ". Its files are as they were.", Toast.LENGTH_LONG).show();
+                Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_could_not_turn) + name + (on ? " off" : " on") + ". Its files are as they were.", Toast.LENGTH_LONG).show();
                 android.util.Log.w("peanuts", "cheats: switch a source: " + e);
             }
             rebuild();
         }));
-        if (s != null) d.setNeutralButton("Remove", (x, w) -> confirmRemove(a, m, s, p == null ? 0 : p.switchable()));
+        if (s != null) d.setNeutralButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.cheats_remove), (x, w) -> confirmRemove(a, m, s, p == null ? 0 : p.switchable()));
         AlertDialog ad = shown[0] = d.create();
         Feel.dialog(ad);
         ad.show();
@@ -698,7 +698,7 @@ public final class CheatsPage {
         PUi.confirmDanger(a, "Remove " + s.name + "?", (n > 0 ? "Its " + count(n, "cheat") + " leave the game from the next start. " : "") + "Its files are deleted from this device. The game and its saves are not changed.",
                 "Remove", () -> {
                     CheatSources.Merged before = m.merged;
-                    if (!CheatSources.remove(m.folder, s.id)) { Feel.refused(a); Toast.makeText(a, "Could not remove " + s.name + ".", Toast.LENGTH_LONG).show(); rebuild(); return; }
+                    if (!CheatSources.remove(m.folder, s.id)) { Feel.refused(a); Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_could_not_remove) + s.name + ".", Toast.LENGTH_LONG).show(); rebuild(); return; }
                     keepToggles(a, m, before, s.id);
                     Feel.accepted(a);
                     rebuild();
@@ -823,7 +823,7 @@ public final class CheatsPage {
         LinearLayout chips = PUi.row(c);
         chips.addView(chip(c, ch.kind.label, false));
         if (ch.holdLabel() != null) chips.addView(chip(c, ch.holdLabel(), true), chipLp(c));
-        if (ch.switchable()) chips.addView(chip(c, on ? "On" : "Works at once", false), chipLp(c));
+        if (ch.switchable()) chips.addView(chip(c, on ? "On" : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_works_at_once), false), chipLp(c));
         PUi.add(box, chips, 12);
         TextView d = PUi.text(c, CheatFile.describe(ch), 16, R.color.bn_text, 400);
         d.setLineSpacing(0, 1.2f);

@@ -6,7 +6,7 @@ import java.util.List;
 
 /**
  * The in-app updater's decisions (UpdateCheck) on the JVM (no Android): version numbers and their order, the release it picks (drafts, pre-releases, tags that are
- * not vX.Y.Z or vX.Y.Z.W, releases without an APK, the list's order), the asset digest, the cache-busting of the list's URL and the popup's notes. Run by dm/tools/tests/test_android_update.py; prints "ok &lt;n&gt;"
+ * not vX.Y.Z, releases without an APK, the list's order), the asset digest, the cache-busting of the list's URL and the popup's notes. Run by dm/tools/tests/test_android_update.py; prints "ok &lt;n&gt;"
  * and exits 0, or the first failure and exits 1.
  */
 public final class UpdateCheckJvmTest {
@@ -202,19 +202,9 @@ public final class UpdateCheckJvmTest {
         eq("0.1.4", v(UpdateCheck.tagVersion("0.1.4")), "bare tag");
         eq("1.20.300", v(UpdateCheck.tagVersion("V1.20.300")), "upper-case V, several digits");
         eq(null, v(UpdateCheck.tagVersion("v0.1.4-rc1")), "rc tag");
-        eq("0.1.3", v(UpdateCheck.tagVersion("v0.1.3-1")), "PEANUTS: a numeric suffix (the tag form 0.1.1 and 0.1.2 do not see)");
-        eq("0.1.4", v(UpdateCheck.tagVersion("0.1.4-12")), "PEANUTS: a numeric suffix on a bare tag");
-        eq(null, v(UpdateCheck.tagVersion("v0.1.3-")), "PEANUTS: a dash alone");
-        eq(null, v(UpdateCheck.tagVersion("v0.1.3-1-2")), "PEANUTS: two suffixes");
-        eq(null, v(UpdateCheck.tagVersion("v0.1.3-1a")), "PEANUTS: a suffix with a letter");
         eq(null, v(UpdateCheck.tagVersion("v0.1")), "two parts");
         eq(null, v(UpdateCheck.tagVersion("nightly")), "name");
-        eq("0.1.4.1", v(UpdateCheck.tagVersion("v0.1.4.1")), "PEANUTS: four parts, a hotfix");
-        eq("0.1.11.1", v(UpdateCheck.tagVersion("v0.1.11.1-1")), "PEANUTS: a hotfix with a numeric suffix");
-        eq("0.1.11", v(UpdateCheck.tagVersion("v0.1.11.0")), "PEANUTS: hotfix 0 is the release itself");
-        eq(null, v(UpdateCheck.tagVersion("v0.1.11.1.1")), "PEANUTS: five parts");
-        eq(null, v(UpdateCheck.tagVersion("v0.1.11-1.1")), "PEANUTS: a hotfix after the suffix");
-        eq(null, v(UpdateCheck.tagVersion("v0.1.11.")), "PEANUTS: a dot alone");
+        eq(null, v(UpdateCheck.tagVersion("v0.1.4.1")), "four parts");
         eq(null, v(UpdateCheck.tagVersion("")), "empty");
         eq(null, v(UpdateCheck.tagVersion(null)), "null");
         eq("0.1.3", v(UpdateCheck.appVersion("0.1.3")), "app version");
@@ -225,63 +215,79 @@ public final class UpdateCheckJvmTest {
         eq(1, Integer.signum(UpdateCheck.compare(UpdateCheck.tagVersion("v1.0.0"), UpdateCheck.tagVersion("v0.99.99"))), "major first");
         eq(-1, Integer.signum(UpdateCheck.compare(UpdateCheck.tagVersion("v0.2.0"), UpdateCheck.tagVersion("v0.10.0"))), "minor numeric");
         eq(0, UpdateCheck.compare(UpdateCheck.tagVersion("v0.1.3"), UpdateCheck.appVersion("0.1.3")), "equal");
-        // PEANUTS: hotfixes (vX.Y.Z.W) and the "-<number>" that is no part of a version
-        eq("0.1.11.1", v(UpdateCheck.appVersion("0.1.11.1")), "PEANUTS: a hotfix app");
-        eq("0.1.11.2", v(UpdateCheck.appVersion("0.1.11.2-test")), "PEANUTS: a hotfix app with a suffix");
-        String[] order = {"v0.1.10-1", "v0.1.11-1", "v0.1.11.1", "v0.1.11.2-1", "v0.1.11.10", "v0.1.12-1", "v0.2.0-1", "v0.2.0.1", "v0.10.0", "v1.0.0"};
-        for (int i = 0; i + 1 < order.length; i++)
-            eq(-1, Integer.signum(UpdateCheck.compare(UpdateCheck.tagVersion(order[i]), UpdateCheck.tagVersion(order[i + 1]))), "PEANUTS: " + order[i] + " below " + order[i + 1]);
-        eq(0, UpdateCheck.compare(UpdateCheck.tagVersion("v0.1.11-2"), UpdateCheck.appVersion("0.1.11")), "PEANUTS: -2 does not count");
-        eq(0, UpdateCheck.compare(UpdateCheck.tagVersion("v0.1.11.1-3"), UpdateCheck.tagVersion("v0.1.11.1")), "PEANUTS: nor on a hotfix");
-        eq(0, UpdateCheck.compare(UpdateCheck.tagVersion("v0.1.11.0"), UpdateCheck.appVersion("0.1.11")), "PEANUTS: a missing fourth number is 0");
-        int[] p11 = UpdateCheck.appVersion("0.1.11"), p111 = UpdateCheck.appVersion("0.1.11.1");
-        eq("v0.1.11.1", pick(p11, rel("v0.1.11-1", false, true, apk("v0.1.11-1")), rel("v0.1.11.1", false, true, apk("v0.1.11.1"))), "PEANUTS: 0.1.11 is offered its hotfix");
-        eq("v0.1.11.1-1", pick(p11, rel("v0.1.11.1-1", false, true, apk("v0.1.11.1-1"))), "PEANUTS: the hotfix with a suffix too");
-        eq(null, pick(p11, rel("v0.1.11-2", false, true, apk("v0.1.11-2"))), "PEANUTS: 0.1.11 is not offered v0.1.11-2");
-        eq(null, pick(p111, rel("v0.1.11.1", false, true, apk("v0.1.11.1")), rel("v0.1.11-1", false, true, apk("v0.1.11-1"))), "PEANUTS: 0.1.11.1 is up to date");
-        eq("v0.1.12-1", pick(p111, rel("v0.1.11.1", false, true, apk("v0.1.11.1")), rel("v0.1.12-1", false, true, apk("v0.1.12-1"))), "PEANUTS: and is offered 0.1.12");
-        eq("v0.1.11.2", pick(UpdateCheck.appVersion("0.1.10"), rel("v0.1.11.2", false, true, apk("v0.1.11.2")), rel("v0.1.11-1", false, true, apk("v0.1.11-1"))), "PEANUTS: this code takes the highest, a hotfix too");
-        // PEANUTS: Beta updates (pick's beta): off, a pre-release is left out and the newest full release wins; on, it counts; a draft never does
-        List<UpdateCheck.Release> chan = Arrays.asList(rel("v0.1.12-1", false, true, apk("v0.1.12-1")), rel("v0.1.11.1", false, false, apk("v0.1.11.1")), rel("v0.1.13-1", true, false, apk("v0.1.13-1")));
-        UpdateCheck.Update b0 = UpdateCheck.pick(chan, p11, false), b1 = UpdateCheck.pick(chan, p11, true);
-        eq("v0.1.11.1", b0 == null ? null : b0.tag(), "PEANUTS: beta off: the full release, not the newer pre-release");
-        eq("v0.1.12-1", b1 == null ? null : b1.tag(), "PEANUTS: beta on: the pre-release");
-        eq(null, UpdateCheck.pick(chan.subList(0, 1), p11, false), "PEANUTS: beta off and only a pre-release: no update");
-        eq(null, UpdateCheck.pick(chan.subList(2, 3), p11, true), "PEANUTS: a draft not even with beta on");
-        UpdateCheck.Update all = UpdateCheck.pickAll(Arrays.asList(chan.subList(0, 1), chan.subList(1, 2)), p11, false);
-        eq("v0.1.11.1", all == null ? null : all.tag(), "PEANUTS: pickAll passes beta on");
-        // PEANUTS: the kits release (tag "kits", a pre-release: build kits, manifests, mod kits) is never an app update, not even with Beta updates on and an .apk in it
-        UpdateCheck.Release kitsRel = rel("kits", false, true, apk("kits"), new UpdateCheck.Asset("kits-0.1.11.tsv", "https://github.com/igawa6/peanuts-native/releases/download/kits/kits-0.1.11.tsv", 900, "sha256:" + HEX));
-        for (boolean beta : new boolean[] {true, false}) {
-            eq(null, UpdateCheck.pick(Arrays.asList(kitsRel, rel("modkits", false, true, apk("modkits")), rel("modkit-0100152000022000-ctgp", false, true, apk("modkit-0100152000022000-ctgp"))), p11, beta), "PEANUTS: kits and mod kit releases, beta " + beta);
-            UpdateCheck.Update withKits = UpdateCheck.pick(Arrays.asList(kitsRel, rel("v0.1.11.1", false, false, apk("v0.1.11.1"))), p11, beta);
-            eq("v0.1.11.1", withKits == null ? null : withKits.tag(), "PEANUTS: beside the kits release the app release wins, beta " + beta);
-        }
-        eq("v0.1.12-1", pick(p11, chan.get(0)), "the two-argument pick (Banana Native's, every release a pre-release) still takes pre-releases");
-        // PEANUTS: ownBeta: whether the version that runs is listed as a pre-release (the update page says "a beta"); a draft and other versions do not count
-        int[] p12 = UpdateCheck.appVersion("0.1.12");
-        eq(true, UpdateCheck.ownBeta(Arrays.asList(chan), p12), "PEANUTS: 0.1.12 runs a beta");
-        eq(false, UpdateCheck.ownBeta(Arrays.asList(chan), p111), "PEANUTS: 0.1.11.1 runs a full release");
-        eq(false, UpdateCheck.ownBeta(Arrays.asList(chan), p11), "PEANUTS: a version the sources do not list is no beta");
-        eq(false, UpdateCheck.ownBeta(Arrays.asList(chan), UpdateCheck.appVersion("0.1.13")), "PEANUTS: a draft is not counted");
-        eq(false, UpdateCheck.ownBeta(Arrays.asList(Arrays.asList(rel("v0.1.12-1", false, false, apk("v0.1.12-1")))), p12), "PEANUTS: promoted, the same tag is no beta any more");
-        eq(true, UpdateCheck.ownBeta(Arrays.asList(null, chan), p12), "PEANUTS: a source that failed is passed over");
-        eq(false, UpdateCheck.ownBeta(null, p12), "PEANUTS: no lists");
-        eq(false, UpdateCheck.ownBeta(Arrays.asList(chan), null), "PEANUTS: no version");
-        // PEANUTS: the released apps' own tag patterns (git show v0.1.1, v0.1.2: no suffix; v0.1.3-1 to v0.1.10-1: "-<number>"), each matched whole (matches()):
-        // a hotfix tag is no release to any of them, so none offers it or opens its page (0.1.1 and 0.1.2 close on that page on Android 13 and older)
-        java.util.regex.Pattern bare = java.util.regex.Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})"), dash = java.util.regex.Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(?:-\\d{1,4})?");
-        for (String t : new String[] {"v0.1.11.1", "v0.1.11.1-1", "0.1.11.1"}) {
-            eq(false, bare.matcher(t).matches(), "PEANUTS: 0.1.1 and 0.1.2 do not see " + t);
-            eq(false, dash.matcher(t).matches(), "PEANUTS: 0.1.3 to 0.1.10 do not see " + t);
-        }
-        eq(false, bare.matcher("v0.1.11-1").matches(), "PEANUTS: nor v0.1.11-1 (0.1.1 and 0.1.2)");
-        eq(true, dash.matcher("v0.1.11-1").matches(), "PEANUTS: which 0.1.3 to 0.1.10 take");
 
         // picking
         int[] cur = UpdateCheck.appVersion("0.1.3");
         eq("v0.1.4", pick(cur, rel("v0.1.4", false, true, apk("v0.1.4")), rel("v0.1.3", false, true, apk("v0.1.3"))), "a newer pre-release counts");
         eq("v0.1.4", pick(cur, rel("v0.1.4", false, false, apk("v0.1.4"))), "a full release too");
+        // update kinds (Settings > small fix updates): "Update type: hotfix" in the notes is passed over when the player turned small fixes off
+        UpdateCheck.Release major = new UpdateCheck.Release("v0.4.0", false, false, "Big update\n", Arrays.asList(apk("v0.4.0")));
+        UpdateCheck.Release fix = new UpdateCheck.Release("v0.4.1", false, false, "**Headline: a small fix.**\n\nUpdate type: hotfix (optional)\n", Arrays.asList(apk("v0.4.1")));
+        UpdateCheck.Release crit = new UpdateCheck.Release("v0.4.2", false, false, "- Update type: critical\n", Arrays.asList(apk("v0.4.2")));
+        eq("major", UpdateCheck.kind(major), "no line: major");
+        eq("hotfix", UpdateCheck.kind(fix), "hotfix line");
+        eq("critical", UpdateCheck.kind(crit), "critical line, in a list item");
+        eq("v0.4.1", UpdateCheck.pick(Arrays.asList(fix, major), cur, false).tag(), "small fixes on: the newest, a hotfix");
+        eq("v0.4.0", UpdateCheck.pick(Arrays.asList(fix, major), cur, true).tag(), "small fixes off: the newest major instead");
+        eq(null, UpdateCheck.pick(Arrays.asList(fix), cur, true), "small fixes off: a hotfix alone is not offered");
+        eq("v0.4.2", UpdateCheck.pick(Arrays.asList(crit, fix, major), cur, true).tag(), "small fixes off: a critical one still is");
+        eq("v0.4.1", UpdateCheck.pickAll(Arrays.asList(Arrays.asList(fix), null), cur, false).tag(), "pickAll with small fixes on");
+        // update channels (Settings > Updates > Update channel): the older switch's choice carries over; Stable skips hotfixes, Hotfix takes every release
+        eq("stable", UpdateCheck.channel("stable", null), "a stored channel");
+        eq("hotfix", UpdateCheck.channel("hotfix", false), "a stored channel wins over the older switch");
+        eq("stable", UpdateCheck.channel(null, false), "small fixes off before channels: Stable");
+        eq("hotfix", UpdateCheck.channel(null, true), "small fixes on before channels: Hotfix");
+        eq(UpdateCheck.DEFAULT_CHANNEL, UpdateCheck.channel(null, null), "never chosen: the default");
+        eq("stable", UpdateCheck.DEFAULT_CHANNEL, "the default is Stable: weekly releases and critical fixes; hotfixes are opt-in");
+        eq(UpdateCheck.DEFAULT_CHANNEL, UpdateCheck.channel("nightly", null), "an unknown stored value: the default");
+        eq(true, UpdateCheck.skipsHotfix("stable"), "Stable skips hotfixes");
+        // the Preview channel: previews are vX.Y.Z-preview tags (apps up to 0.3.45 read only vX.Y.Z, so they never see one); only Preview offers them
+        UpdateCheck.Release pre = new UpdateCheck.Release("v0.4.3-preview", false, false, "Update type: major\n", Arrays.asList(apk("v0.4.3-preview")));
+        UpdateCheck.Release rel3 = new UpdateCheck.Release("v0.4.3", false, false, "", Arrays.asList(apk("v0.4.3")));
+        eq("preview", UpdateCheck.kind(pre), "the tag decides, whatever the notes say");
+        eq(null, UpdateCheck.tagVersion("v0.4.3-preview"), "an older app's tag reader skips a preview");
+        eq("preview", UpdateCheck.channel("preview", null), "a stored Preview channel");
+        eq("v0.4.2", UpdateCheck.pick(Arrays.asList(pre, crit, fix, major), cur, false, "stable").tag(), "Stable: no preview");
+        eq("v0.4.2", UpdateCheck.pick(Arrays.asList(pre, crit, fix, major), cur, false, "hotfix").tag(), "Hotfix: no preview");
+        eq("v0.4.3-preview", UpdateCheck.pick(Arrays.asList(pre, crit, fix, major), cur, false, "preview").tag(), "Preview: the preview");
+        eq("0.4.3-preview", UpdateCheck.pick(Arrays.asList(pre), cur, false, "preview").label(), "its label keeps the suffix");
+        eq("v0.4.3", UpdateCheck.pick(Arrays.asList(pre, rel3), cur, false, "preview").tag(), "a tie: the release wins over its preview");
+        int[] p3 = UpdateCheck.appVersion("0.4.3-preview");
+        eq(true, UpdateCheck.previewApp("0.4.3-preview"), "a preview build");
+        eq(false, UpdateCheck.previewApp("0.4.3"), "a release build");
+        eq("v0.4.3", UpdateCheck.pick(Arrays.asList(pre, rel3), p3, true, "stable").tag(), "the preview app is offered the release of its version");
+        eq(null, UpdateCheck.pick(Arrays.asList(pre), p3, true, "preview"), "the preview app is not offered itself");
+        eq(null, UpdateCheck.pick(Arrays.asList(rel3), UpdateCheck.appVersion("0.4.3"), false, "preview"), "the release app is not offered its own version");
+        eq(true, UpdateCheck.offers("preview", "hotfix") && UpdateCheck.offers("preview", "critical"), "Preview takes every kind");
+        // Settings' rows and Home's dot: what another channel offers beyond the player's own pick, and when the dot shows
+        List<List<UpdateCheck.Release>> ws = Arrays.asList(Arrays.asList(pre, crit, fix, major));
+        UpdateCheck.Update ownS = UpdateCheck.pickAll(ws, cur, false, "stable");
+        eq("v0.4.3-preview", UpdateCheck.elsewhere(ws, cur, false, "stable", ownS).tag(), "Stable: the preview lies beyond");
+        eq("preview", UpdateCheck.channelFor(UpdateCheck.elsewhere(ws, cur, false, "stable", ownS).release), "named as the Preview channel's");
+        eq(null, UpdateCheck.elsewhere(ws, cur, false, "preview", UpdateCheck.pickAll(ws, cur, false, "preview")), "Preview: nothing beyond");
+        List<List<UpdateCheck.Release>> np = Arrays.asList(Arrays.asList(crit, fix, major));
+        eq(null, UpdateCheck.elsewhere(np, cur, false, "stable", UpdateCheck.pickAll(np, cur, false, "stable")), "nothing beyond when the channels agree");
+        eq("hotfix", UpdateCheck.channelFor(fix), "a hotfix is the Hotfix channel's");
+        eq("stable", UpdateCheck.channelFor(major), "a major release is Stable's");
+        eq(false, UpdateCheck.dot(null, ""), "no update, no dot");
+        UpdateCheck.Update pm = UpdateCheck.pick(Arrays.asList(major), cur, false, "stable");
+        eq(true, UpdateCheck.dot(pm, ""), "a new update: the dot");
+        eq(false, UpdateCheck.dot(pm, pm.tag()), "seen in Settings: no dot");
+        UpdateCheck.Update pc = UpdateCheck.pick(Arrays.asList(crit), cur, false, "stable");
+        eq(true, UpdateCheck.dot(pc, pc.tag()), "a critical update keeps its dot until installed");
+        eq(false, UpdateCheck.skipsHotfix("hotfix"), "Hotfix takes them");
+        eq("v0.4.2", UpdateCheck.pick(Arrays.asList(crit, fix, major), cur, UpdateCheck.skipsHotfix("stable")).tag(), "Stable: a critical fix");
+        eq("v0.4.0", UpdateCheck.pick(Arrays.asList(fix, major), cur, UpdateCheck.skipsHotfix("stable")).tag(), "Stable: the weekly release, not the hotfix after it");
+        eq("v0.4.1", UpdateCheck.pick(Arrays.asList(fix, major), cur, UpdateCheck.skipsHotfix("hotfix")).tag(), "Hotfix: the hotfix");
+        eq(null, UpdateCheck.pick(Arrays.asList(fix), UpdateCheck.appVersion("0.4.0"), UpdateCheck.skipsHotfix("stable")), "Stable on the weekly release: a hotfix after it is not offered");
+        // the experimental Android 12 build's asset (..-android12.apk) is taken only by that build, and the other apps never take it, whatever the order
+        UpdateCheck.Asset a12 = new UpdateCheck.Asset("banana-native-v0.1.4-android12.apk", "https://github.com/moceure/BananaNative/releases/download/v0.1.4/banana-native-v0.1.4-android12.apk", 123456789, "sha256:" + HEX);
+        eq("banana-native-v0.1.4.apk", UpdateCheck.apk(rel("v0.1.4", false, false, a12, apk("v0.1.4"))).name, "a normal app skips the android12 asset even when it is listed first");
+        eq(null, UpdateCheck.apk(rel("v0.1.4", false, false, a12)), "a release with only the android12 asset is no update for a normal app");
+        UpdateCheck.android12 = true;
+        eq("banana-native-v0.1.4-android12.apk", UpdateCheck.apk(rel("v0.1.4", false, false, apk("v0.1.4"), a12)).name, "the android12 build takes its asset");
+        eq(null, pick(cur, rel("v0.1.4", false, false, apk("v0.1.4"))), "the android12 build is offered no normal APK (it could not install it)");
+        UpdateCheck.android12 = false;
         eq(null, pick(cur, rel("v0.1.3", false, true, apk("v0.1.3")), rel("v0.1.2", false, true, apk("v0.1.2"))), "nothing newer");
         eq(null, pick(cur, rel("v0.1.5", true, true, apk("v0.1.5"))), "a draft is skipped");
         eq("v0.1.4", pick(cur, rel("v0.1.5", true, true, apk("v0.1.5")), rel("v0.1.4", false, true, apk("v0.1.4"))), "the newest that is no draft");
@@ -350,20 +356,6 @@ public final class UpdateCheckJvmTest {
         eq(false, UpdateCheck.allowedImage("ftp://github.com/x.png", ighub), "no other scheme");
         eq(false, UpdateCheck.allowedImage(null, ighub), "null url");
         eq(false, UpdateCheck.allowedImage("https://github.com/x.png", null), "null source");
-        // PEANUTS begin: a GitHub attachment's redirect to GitHub's own storage, and nothing else of that host
-        String att = "https://github.com/user-attachments/assets/1234", store = "https://" + UpdateCheck.GITHUB_ATTACHMENTS + "/1/x.webp?X-Amz-Signature=1";
-        eq(true, UpdateCheck.allowedImageRedirect(null, att, ighub), "the attachment");
-        eq(true, UpdateCheck.allowedImageRedirect(att, store, ighub), "its storage");
-        eq(false, UpdateCheck.allowedImageRedirect(null, store, ighub), "the storage named directly");
-        eq(false, UpdateCheck.allowedImage(store, ighub), "not in a body");
-        eq(false, UpdateCheck.allowedImageRedirect("https://github.com/a/b/raw/x.png", store, ighub), "not from another page of github.com");
-        eq(false, UpdateCheck.allowedImageRedirect("https://raw.githubusercontent.com/user-attachments/assets/1", store, ighub), "not from another host");
-        eq(false, UpdateCheck.allowedImageRedirect(att, "https://evil.s3.amazonaws.com/x.png", ighub), "not another bucket");
-        eq(false, UpdateCheck.allowedImageRedirect(att, store.replace("https", "http"), ighub), "no cleartext");
-        eq(false, UpdateCheck.allowedImageRedirect(att, "https://" + UpdateCheck.GITHUB_ATTACHMENTS + "@evil.org/x.png", ighub), "no user part");
-        eq(false, UpdateCheck.allowedImageRedirect(att, "https://" + UpdateCheck.GITHUB_ATTACHMENTS + ":8443/x.png", ighub), "no other port");
-        eq(false, UpdateCheck.allowedImageRedirect("https://git.eden-emu.dev/user-attachments/assets/1", store, iforge), "not Forgejo's");
-        // PEANUTS end
         eq("117.7 MB", UpdateCheck.mb(123456789), "size text");
 
         System.out.println("ok " + n);

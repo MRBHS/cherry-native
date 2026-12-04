@@ -151,13 +151,6 @@ int main(void) {
       const char *in[] = { p[B_SOLID], p[U_SOLID], a.path }; same("unpacked into NXIMPORT_TMPDIR", ref, in, 3, TID);
       DIR *d = opendir(tmpd); int left = 0; struct dirent *e; while (d && (e = readdir(d))) left += e->d_name[0] != '.'; if (d) closedir(d);
       CHECK(exists(tmpd) && !left, "  that folder stays, empty"); unsetenv("NXIMPORT_TMPDIR"); }
-    { nx_ncz_test_unlinked_refuses(1);   // issue #829: storage that refuses every write to a file unlinked while open (Android's FUSE on some phones)
-      const char *in[] = { p[B_SOLID], p[U_SOLID], a.path }; same("solid NSZs where a file unlinked while open cannot be written", ref, in, 3, TID);
-      char tmpd[700]; snprintf(tmpd, sizeof tmpd, "%s/elsewhere", dir); setenv("NXIMPORT_TMPDIR", tmpd, 1);
-      same("  and unpacked into NXIMPORT_TMPDIR", ref, in, 3, TID);
-      DIR *d = opendir(tmpd); int left = 0; struct dirent *e; while (d && (e = readdir(d))) left += e->d_name[0] != '.'; if (d) closedir(d);
-      CHECK(exists(tmpd) && !left, "  that folder stays, empty: the bodies kept their names until the end and went then"); unsetenv("NXIMPORT_TMPDIR");
-      nx_ncz_test_unlinked_refuses(0); }
     { char out[700]; Prog q; memset(&q, 0, sizeof q); snprintf(out, sizeof out, "%s/case.nup", dir); const char *in[] = { p[B_SOLID], p[U_B14], a.path };
       run(out, in, 3, TID, &q);
       CHECK(!strcmp(q.first_prep, "unpack/base-solid.nsz") && q.prep_total > 0, "the progress names the step and the file (\"%s\", %lld bytes before the write)", q.first_prep, q.prep_total); }
@@ -199,10 +192,6 @@ int main(void) {
       for (i = 0; i < ne; i++) { uint32_t no; memcpy(&no, b + 0x10 + 0x18 * i + 0x10, 4); const char *nm = (const char *)b + 0x10 + 0x18 * ne + no; if (nz_is(nm, ".ncz")) break; }
       uint64_t sz; memcpy(&sz, b + 0x10 + 0x18 * i + 8, 8); sz -= 3000; patch(bad, 0x10 + 0x18 * i + 8, &sz, 8); free(b);
       IN_BAD; refused("a solid NCZ whose stream ends before its body does", "cut off", in, 3, TID); }
-    { char cut[700]; struct stat st; snprintf(cut, sizeof cut, "%s/cut-base.nsp", dir); damaged(g.base, cut);   // a plain NSP copied only halfway (issues #488, #674)
-      if (stat(cut, &st) || truncate(cut, st.st_size / 2)) abort();
-      const char *in[] = { cut, g.upd, a.path }; refused("a plain NSP cut off halfway", "cut-base.nsp: ", in, 3, TID);
-      CHECK(strstr(nximport_last_error(), " lies outside its file (") && strstr(nximport_last_error(), "the file is cut off"), "  the message starts with the file's name and says it is cut off (%s)", nximport_last_error()); }
 
     printf("6 Stop\n");
     { char out[700]; Prog q; memset(&q, 0, sizeof q); strcpy(q.stop_on, "unpack/"); snprintf(out, sizeof out, "%s/stop.nup", dir); const char *in[] = { p[B_SOLID], g.upd, a.path };

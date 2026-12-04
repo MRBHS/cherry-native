@@ -9,6 +9,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))   # the tests folder, for javatext (unittest by file name does not add it)
+import javatext  # noqa: E402
 import unittest.mock
 import zipfile
 from contextlib import redirect_stdout
@@ -49,6 +53,7 @@ def start(extra_env=()):
         '[dm] sdk: NintendoSDK nnSdk-Generic_20_5_19-Rele (major 20)',
         '[dm] stubs=0',
         '[dm] >>> nnosInitialize',
+        '[dm] vm.max_map_count: 65530 (read from /proc/sys/vm/max_map_count)',
         '[dm] guest AS 0x4000000000 +0x270000000  heap 0x4030000000 alias 0x4010000000 stack 0x4020000000',
         '[dm] >>> nninitInitializeSdkModule',
         '[dm] >>> nninitStartup',
@@ -82,6 +87,12 @@ CRASH = ['[dm] [RED] cannot open the standard shared font (point DM_SHARED_FONT 
          "[dm] thread 0x1026 'Worker' priority 55 core 0 mask 0x1 CPU 0.00s svc 2  created at tick 0 (0.0 s ago) waits:address addr=0x1 last svc 0x34 lr=sdk+0x10"]
 
 
+def setUpModule(): javatext.install()
+
+
+def tearDownModule(): javatext.uninstall()
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
@@ -101,6 +112,14 @@ class Base(unittest.TestCase):
 
 
 class Verdicts(Base):
+    def test_max_map_count_in_header(self):
+        d = self.digest(start() + frames(1))
+        self.assertEqual(d['header']['max_map_count'], '65530 (read from /proc/sys/vm/max_map_count)')
+        self.assertIn('memory maps limit: 65530', L.render(d))
+        lines = [x for x in start() if 'vm.max_map_count' not in x]
+        lines.insert(-1, '[dm] [RED] vm.max_map_count: /proc/sys/vm/max_map_count could not be read (open, errno 13): 65530, the kernel\'s default, assumed')
+        self.assertIn('errno 13', self.digest(lines + frames(1))['header']['max_map_count'])
+
     def test_crash(self):
         d = self.digest(start() + frames(1) + CRASH)
         self.assertEqual(d['verdict']['kind'], 'crashed')
@@ -207,6 +226,27 @@ class Verdicts(Base):
         out = L.render(d)
         self.assertIn('-- graphics', out); self.assertIn('vegetation cut ×2, last L', out)
 
+    def test_audio_section(self):
+        a = ['[dm] audren: rendered 200 frames, 0 of them not silent (the last 200: 0 not silent, peak 0 of 32767, at 1.2 s)',
+             '[dm] [codec] AV1 decoder 1 at 12.3 s: 1920x1080, input format 3, output format 3 (MediaCodec on the host, on a decode thread of its own)',
+             '[dm] [codec] AV1 decoder 1 started at 12.4 s',
+             '[dm] [codec] Opus decoder initialized at 12.5 s (older interface, 1 decoders alive)',
+             '[dm] audren: rendered 3000 frames, 2500 of them not silent (the last 2800: 2500 not silent, peak 9000 of 32767, at 15.0 s)',
+             '[dm] [codec] AV1 decoder 1 finalized at 20.0 s: 10 packets in, 9 pictures out',
+             '[dm] audren: rendered 6000 frames, 2500 of them not silent (the last 3000: 0 not silent, peak 0 of 32767, at 30.0 s)',
+             '[dm] audren: rendered 9000 frames, 2500 of them not silent (the last 3000: 0 not silent, peak 0 of 32767, at 45.0 s)',
+             '[dm] [codec] Opus at 50.0 s, the last 10 s: 400 frames decoded (384000 samples a channel, 0 failed, 3 all zero, peak 8000 of 32767), 400 packets enqueued (0 refused, I/O buffers in use at most 3), 0 resets, 0 finalizes, 0 inits, 1 decoders alive',
+             '[dm] audio #0 OutputStream at 51.0 s, the last 5.0 s: 500 writes (240000 frames), 0 refused; the game asked for room 900 times, none left on 400; 0 purges (0 frames dropped); 0 starts, 0 stops; queued now 960 of 1920 frames (at most 1920), state 2',
+             '[dm] audren: rendered 12000 frames, 5500 of them not silent']   # the older format: a window is the difference to the line before
+        d = self.digest(start() + a + frames(1))
+        au = d['audio']; by = {e['label']: e for e in au['sections']}
+        self.assertEqual(by['renderer output']['count'], 5); self.assertIn('12000', by['renderer output']['last'])
+        self.assertEqual(by['Opus decoders']['count'], 1); self.assertEqual(by['OutputStream']['count'], 1)
+        self.assertEqual([(x['from_frame'], x['to_frame']) for x in au['silent']], [(3000, 9000)])
+        self.assertEqual(len(au['timeline']), 3); self.assertEqual(by['Opus decoder events']['count'], 1)
+        out = L.render(d)
+        self.assertIn('-- audio', out); self.assertIn('renderer silent from end to end in frames 3000–9000', out); self.assertIn('AV1 decoder 1 finalized at 20.0 s', out)
+
     def test_cut_short(self):
         d = self.digest(start()[:22])
         self.assertEqual(d['verdict']['kind'], 'cut_short')
@@ -282,9 +322,8 @@ class Inputs(Base):
 
 class Redaction(Base):
     def test_paths_and_keys(self):
-        # PEANUTS(upstream-candidate): keep the split redaction fixture explicit.
         lines = start() + [f'title_key = {KEY}', f'master_key_00 : {KEY}{KEY}', f'[dm] [RED] something odd with {KEY}{KEY} in it',
-                           '[dm] [RED] cannot read /Us' + 'ers/somebody/Games/x and /home/other/y']
+                           '[dm] [RED] cannot read /Us' 'ers/somebody/Games/x and /home/other/y']
         d = self.digest(lines, tail=40)
         text = L.render(d) + json.dumps(d)
         self.assertNotIn(KEY, text)
@@ -369,19 +408,6 @@ class Tables(unittest.TestCase):
                 self.assertTrue((REPO / f).is_file(), r['doc'])
                 if a: self.assertIn(a, test_docs.anchors(REPO / f), r['doc'])
 
-    def test_catchup_stall_rule(self):   # PEANUTS: a frame held by the game's own threads with the GPU idle and nothing loading (Kirby's mode-0 catch-up, GitHub issue #153)
-        rows = L.load_rules(); m = L.Matcher(rows)
-        stall = ("[dm] [longframe] frame 3068 (105.93 s) whole frame 226.4 ms, submit+present 0.1 ms, GPU 5.0 ms (busy; span 5.0 ms, 0.1 waiting for the recording); "
-                 "new pipelines 0 + shader libraries 0, 0.0 ms in all; texture uploads 0 first + 0 re-uploads, 0.0 MB / 0.0 ms; "
-                 "guest waits 226.0 (longest 226.0: condvar, ended by 0x100e 'Thread_0x00000072C8B7D98C'), sleeps 0.0, service waits 0.1")
-        self.assertEqual(rows[m.search(stall)]['id'], 'game-catchup-stall')
-        loading = stall.replace('texture uploads 0 first', 'texture uploads 556 first')
-        pipelines = stall.replace('new pipelines 0 ', 'new pipelines 80 ')
-        hitch = stall.replace('whole frame 226.4 ms', 'whole frame 51.6 ms').replace('guest waits 226.0', 'guest waits 51.3')
-        for line in (loading, pipelines, hitch):
-            i = m.search(line)
-            self.assertTrue(i < 0 or rows[i]['id'] != 'game-catchup-stall', line[:60])
-
     def test_noise(self):
         rows = L.load_noise()
         self.check_table(rows, ('id', 'regex', 'note'))
@@ -404,82 +430,9 @@ class Tables(unittest.TestCase):
     def test_notice_sentences_are_the_launchers(self):
         java = (REPO / 'android/app/src/main/java/dev/nxnative/android/ExitNotice.java').read_text()
         for k, v in L.NOTICE.items():
-            m = re.search(rf'\b{k} = "([^"]*)"', java)
+            m = re.search(rf'\b{k}\(\) \{{ return Words\.s\("[a-z0-9_]+", "([^"]*)"\)', java) or re.search(rf'\b{k} = "([^"]*)"', java)
             assert m, k
             self.assertEqual(m.group(1), v, k)
-
-
-class ErrorCatalogue(unittest.TestCase):
-    """dm/tools/errors.tsv: stable ids, the texts a player sees, rows that can be reached, and the fact words the code builds"""
-    rows = L.load_errors()
-
-    def test_rows(self):
-        ids = [r['id'] for r in self.rows]
-        self.assertEqual(len(ids), len(set(ids)), 'an id twice')
-        for r in self.rows:
-            with self.subTest(id=r['id']):
-                self.assertRegex(r['id'], r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$')
-                self.assertRegex(r['when'], r'^\^(?:crash|end) ', 'a row matches a crash fact or an end fact')
-                for k in ('cause', 'player', 'do'):
-                    self.assertTrue(r[k].endswith('.'), f'{k} must be one sentence ending with a period')
-                    self.assertLessEqual(len(r[k]), 160, f'{k} is short')
-                self.assertTrue(not r['doc'] or (REPO / r['doc'].split('#')[0]).is_file(), r['doc'])
-
-    def test_every_row_is_reached(self):
-        """each row is the first match of at least one fact, so no row hides behind an earlier one"""
-        facts = {
-            'crash-mod': 'crash sig=11 fault=- access=- pc=game:main lr=mod:subsdk9 addr=null ready=pass',
-            'crash-try-anyway': 'crash sig=11 fault=- access=- pc=game:main lr=game:main addr=null ready=fail',
-            'crash-driver': 'crash sig=11 fault=- access=- pc=driver:vulkan.adreno.so lr=driver:vulkan.adreno.so addr=null ready=pass',
-            'crash-host-guest': 'crash sig=11 fault=accerr access=read pc=host:libnxhost.so lr=host:libnxhost.so addr=guest ready=pass',
-            'crash-host': 'crash sig=11 fault=- access=- pc=system:memcpy lr=host:libnxhost.so addr=null ready=pass',
-            'crash-stack': 'crash sig=11 fault=accerr access=write pc=game:main lr=game:main addr=stack ready=pass',
-            'crash-cpu': 'crash sig=4 fault=- access=- pc=game:main lr=game:main addr=code:main ready=pass',
-            'crash-storage': 'crash sig=7 fault=adrerr access=read pc=game:main lr=game:main addr=wild ready=pass',
-            'crash-abort': 'crash sig=6 fault=- access=- pc=system:abort lr=system:abort addr=wild ready=pass',
-            'crash-game-jump': 'crash sig=11 fault=maperr access=read pc=zero lr=game:main addr=null ready=pass',
-            'crash-game-null': 'crash sig=11 fault=maperr access=read pc=game:sdk lr=game:main addr=null ready=pass',
-            'crash-game-unmapped': 'crash sig=11 fault=maperr access=write pc=game:main lr=game:main addr=guest-unmapped ready=pass',
-            'crash-game': 'crash sig=11 fault=accerr access=write pc=game:main lr=game:main addr=code:main ready=warn',
-            'crash-system': 'crash sig=11 fault=- access=- pc=system:memcpy lr=system:libfoo.so addr=wild ready=pass',
-            'crash': 'crash sig=- fault=- access=- pc=- lr=- addr=- ready=-',
-            'gpu-lost': 'end kind=driver_lost rule=device-lost android=exit_self status=0 bg=0',
-            'gpu-hang': 'end kind=driver_lost rule=gpu-hang android=exit_self status=0 bg=0',
-            'app-crash': 'end kind=java_crash rule=java-crash android=crash status=0 bg=0',
-            'hang': 'end kind=hang rule=watchdog android=exit_self status=142 bg=0',
-            'oom-background': 'end kind=out_of_memory rule=- android=low_memory status=0 bg=1',
-            'oom-android': 'end kind=out_of_memory rule=- android=low_memory status=0 bg=0',
-            'oom-alloc': 'end kind=out_of_memory rule=scudo-oom android=crash_native status=6 bg=0',
-            'oom-android-log': 'end kind=out_of_memory rule=lmk-kill android=signaled status=9 bg=0',
-            'game-abort': 'end kind=host_fatal rule=game-abort android=crash_native status=6 bg=0',
-            'files-missing': 'end kind=host_fatal rule=fatal-open android=crash_native status=6 bg=0',
-            'pack-mismatch': 'end kind=host_fatal rule=missing-symbol android=crash_native status=6 bg=0',
-            'save-journal': 'end kind=host_fatal rule=save-journal android=crash_native status=6 bg=0',
-            'thread-slot': 'end kind=host_fatal rule=tls-slot android=crash_native status=6 bg=0',
-            'address-space': 'end kind=host_fatal rule=guest-block android=crash_native status=6 bg=0',
-            'not-supported': 'end kind=host_error rule=- android=exit_self status=1 bg=0',
-            'not-responding': 'end kind=anr rule=- android=anr status=0 bg=0',
-            'killed-unknown': 'end kind=killed rule=- android=signaled status=9 bg=0',
-            'killed': 'end kind=killed rule=- android=excessive_resource_usage status=0 bg=0',
-            'unknown': 'end kind=cut_short rule=- android=none status=0 bg=0',
-        }
-        self.assertEqual(set(facts), {r['id'] for r in self.rows}, 'one fact per row')
-        for want, fact in facts.items():
-            with self.subTest(want=want):
-                self.assertEqual(L.match_error(self.rows, fact)['id'], want)
-        self.assertEqual(L.match_error(self.rows, facts['crash-mod'])['player'], "A mod's code (subsdk9) crashed the game.")
-
-    def test_where(self):
-        ctx = {'mods': {'subsdk9'}, 'game': {'nro59'}, 'guest': (0x4000000000, 0x270000000), 'ready': 'pass'}
-        for tok, lib, addr, fault, want in (
-                ('main+0x10', '', False, '-', 'game:main'), ('nro59+0x10', '', False, '-', 'game:nro59'), ('subsdk9+0x10', '', False, '-', 'mod:subsdk9'),
-                ('main+0x10', '', True, '-', 'code:main'), ('0x714ca59f7c', 'libnxhost_0100.so+0x394f7c', False, '-', 'host:libnxhost_0100.so'),
-                ('0x7a1', 'libvulkan_freedreno.so+0x12', False, '-', 'driver:libvulkan_freedreno.so'), ('vkQueueSubmit+0x8', '', False, '-', 'driver:vkQueueSubmit'),
-                ('memcpy+0x8', '', False, '-', 'system:memcpy'), ('0', '', False, '-', 'zero'), ('0x7a1000000', '', False, '-', 'wild'), ('0x100', '', True, '-', 'null'),
-                ('0x4030001000', '', True, 'maperr', 'guest-unmapped'), ('0x4030001000', '', True, 'accerr', 'guest'), ('0x7000000000', '', True, '-', 'wild'),
-                ('0x70ee37f7c0', '', True, 'accerr', 'stack')):
-            with self.subTest(tok=tok, addr=addr):
-                self.assertEqual(L.where(tok, lib, ctx, addr, fault, 0x70ee3877c0), want)
 
 
 if __name__ == '__main__':

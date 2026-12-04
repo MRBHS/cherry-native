@@ -39,11 +39,11 @@ public final class ClearDataPage extends Activity {
     private AlertDialog counting() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(box, PUi.body(this, "Counting what this app holds."), 0);
+        PUi.add(box, PUi.body(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_counting_what_this_app_holds)), 0);
         ProgressBar bar = Strip.card(this);
         bar.setIndeterminate(true);
         PUi.add(box, bar, 14);
-        AlertDialog d = PUi.sheet(this, "Delete the app's data?", box).setNegativeButton("Cancel", (x, w) -> finish()).create();
+        AlertDialog d = PUi.sheet(this, "Delete the app's data?", box).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), (x, w) -> finish()).create();
         d.setOnCancelListener(x -> finish());
         d.show();
         return d;
@@ -53,15 +53,15 @@ public final class ClearDataPage extends Activity {
     private void ask(long saves, long backups, long builds) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(box, PUi.body(this, "This deletes what only this app holds, and it cannot be undone."), 0);
-        PUi.add(box, PUi.body(this, "Your saves, " + size(saves) + "."), 10);
-        PUi.add(box, PUi.body(this, "Their backups, " + size(backups) + "."), 4);
-        PUi.add(box, PUi.body(this, "The builds in the app's storage, " + size(builds) + ". Every game builds again."), 4);
-        PUi.add(box, PUi.body(this, "Your keys, firmware, GPU drivers and settings."), 4);
-        PUi.add(box, PUi.small(this, "Your game files and the folders you picked stay. A setup that does not go on after an update needs the next update of the app, not this."), 12);
+        PUi.add(box, PUi.body(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_this_deletes_what_only_this_app_holds)), 0);
+        PUi.add(box, PUi.body(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_your_saves) + size(saves) + "."), 10);
+        PUi.add(box, PUi.body(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_their_backups) + size(backups) + "."), 4);
+        PUi.add(box, PUi.body(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_builds_in_the_app_s_storage) + size(builds) + ". Every game builds again."), 4);
+        PUi.add(box, PUi.body(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_your_keys_firmware_gpu_drivers_and_settings)), 4);
+        PUi.add(box, PUi.small(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_your_game_files_and_the_folders_you)), 12);
         AlertDialog d = PUi.sheet(this, "Delete the app's data?", box)
-                .setPositiveButton("Delete all", (x, w) -> clear())
-                .setNegativeButton("Cancel", null).create();
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_delete_all), (x, w) -> clear())
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), null).create();
         d.setOnDismissListener(x -> { if (!isChangingConfigurations()) finish(); });
         d.setOnShowListener(x -> {
             Button yes = d.getButton(AlertDialog.BUTTON_POSITIVE);

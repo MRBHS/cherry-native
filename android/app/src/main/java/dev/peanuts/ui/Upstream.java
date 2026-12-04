@@ -26,7 +26,7 @@ final class Upstream {
     private Upstream() {}
 
     /** Title ID → name of every game this APK runs (NX_PROFILES: one line per game, title ID then name, tab-separated; Profile.java) */
-    static Map<String, String> profiles() { return Profiles.MAP; }
+    static Map<String, String> profiles() { return dev.nxnative.android.Catalog.names(); }   // 298 item 2: both consoles' catalogs (Catalog)
 
     // NX_PROFILES is a compile-time constant: parse it once (Library asks hasProfile several times per row on every render)
     private static final class Profiles {
@@ -53,7 +53,7 @@ final class Upstream {
         }
     }
 
-    static boolean hasProfile(String titleId) { return titleId != null && profiles().containsKey(titleId.toUpperCase(Locale.ROOT)); }
+    static boolean hasProfile(String titleId) { return dev.nxnative.android.Catalog.supported(titleId); }   // 298 item 2
 
     /** The profile's shader count (Profile.shaderTotal: what a build makes), 0 when this app has no profile for the game or it does not say */
     static int shaderTotal(String titleId) {

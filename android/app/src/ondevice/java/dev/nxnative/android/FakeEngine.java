@@ -145,7 +145,7 @@ final class FakeEngine implements PackEngine {
     }
 
     private int library(PrintStream log, File cache) throws InterruptedException, IOException {
-        File lib = new File(cache, "v-" + BuildConfig.NX_DMSH_VK_CHAIN);
+        File lib = new File(cache, "v-" + dev.nxnative.android.Chains.VK());
         Job.deleteTree(lib);   // written in place, as vk_android_build.py does (no folder renamed on shared storage: Outputs)
         lib.mkdirs();
         for (int i = 0; i <= 10; i++) {
@@ -163,10 +163,10 @@ final class FakeEngine implements PackEngine {
     private int pack(PrintStream log, File out, File cache) throws InterruptedException, IOException {
         log.println("progress 0 1 pack");
         work(1500);
-        String rel = "shaders/v-" + BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib";
+        String rel = "shaders/v-" + dev.nxnative.android.Chains.VK() + "/dmsh_vk.lib";
         File lib = new File(out, rel);
         lib.getParentFile().mkdirs();
-        File src = new File(cache, "v-" + BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib");
+        File src = new File(cache, "v-" + dev.nxnative.android.Chains.VK() + "/dmsh_vk.lib");
         if (!src.isFile()) { log.println("[RED] no library in " + cache); return 1; }
         Files.copy(src.toPath(), lib.toPath(), StandardCopyOption.REPLACE_EXISTING);
         for (String m : new String[] {"main", "sdk"}) {   // a shaders-only rebuild skipped the rewrite: placeholders, as the rewrite step writes

@@ -7,9 +7,6 @@
 # Usage: build.sh <work dir> [all|python|tools|zbic]   (default all; zbic adds only libzbicdec.so and libcra.so to an existing stage; downloads and intermediate files go into the work dir: put it on the dump drive, not in the home folder)
 # → <work dir>/stage/
 #     lib/libpython3.14.so, libnxpack.so, libzbicdec.so, libcra.so, libdmsh_xlate.so, libSPIRV-Tools-shared.so   the app's jniLibs (arm64-v8a)
-#     lib/libdmsh_spvn.so                      PEANUTS: the shader build's SPIR-V post-passes in C (dm/gfx/tools/vk_android_spv_native; made by zbic, as libcra.so)
-#     lib/libdmsh_rwspin.so                    PEANUTS: the rewriter's spin wait search in C (dm/tools/rwspin_native; made by zbic, as libcra.so)
-#     lib/libunoodle.so                        PEANUTS: the split's Oodle decoder, ooz (dm/third_party/ooz, GPL-3.0-or-later; made by zbic, as libcra.so)
 #     python/lib/python3.14/                   the Python home: the standard library with lib-dynload/, site-packages/capstone (+ lib/libcapstone.so), site-packages/lz4
 #     bin/dm_pack_cli                          the adb shell test runner (dm_pack_cli.c)
 # The sources are pinned by version and SHA-256 (below; SPIRV-Tools by its Vulkan SDK tag); a mismatch stops the build. "python" makes the stage afresh, so run
@@ -20,7 +17,7 @@ mkdir -p $W; W=${W:A}
 NDK=${ANDROID_NDK_HOME:-$(ls -d ~/Library/Android/sdk/ndk/* 2>/dev/null | sort -V | tail -1)}
 [ -d "$NDK/toolchains/llvm/prebuilt" ] || { echo "[RED] no Android NDK (set ANDROID_NDK_HOME)"; exit 1; }
 BIN=$(ls -d $NDK/toolchains/llvm/prebuilt/*/bin | head -1)
-CC="$BIN/clang --target=aarch64-linux-android33"
+CC="$BIN/clang --target=aarch64-linux-android31"
 PYV=3.14.6
 fetch() {   # fetch <url> <sha256>
   local f=$W/dl/${1:t}; mkdir -p $W/dl
@@ -42,7 +39,7 @@ cp -R $P/lib/python3.14 $S/python/lib/
 rm -rf $S/python/lib/python3.14/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3} $S/python/lib/python3.14/lib-dynload/_ctypes_test.$SFX $S/python/lib/python3.14/lib-dynload/*test*.$SFX
 SP=$S/python/lib/python3.14/site-packages; mkdir -p $SP
 # Capstone 5.0.7: the C library (AArch64 only: the rewriter disassembles nothing else) by CMake, the Python package as published (it loads capstone/lib/libcapstone.so with ctypes)
-cmake -S $W/src/capstone-5.0.7/src -B $W/build/capstone -G Ninja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 \
+cmake -S $W/src/capstone-5.0.7/src -B $W/build/capstone -G Ninja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCAPSTONE_ARCHITECTURE_DEFAULT=OFF -DCAPSTONE_ARM64_SUPPORT=ON -DCAPSTONE_BUILD_TESTS=OFF -DCAPSTONE_BUILD_CSTOOL=OFF \
   -DCAPSTONE_INSTALL=OFF -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384" > $W/build/capstone.log
 ninja -C $W/build/capstone >> $W/build/capstone.log
@@ -56,11 +53,6 @@ cp $L/lz4/block/__init__.py $SP/lz4/block/
 EXT=(-shared -fPIC -O2 -I$INC -I$L/lz4libs -L$P/lib -lpython3.14 -Wl,-z,max-page-size=16384)
 $=CC $EXT -o $SP/lz4/_version.$SFX $L/lz4/_version.c $L/lz4libs/lz4.c $L/lz4libs/lz4hc.c
 $=CC $EXT -o $SP/lz4/block/_block.$SFX $L/lz4/block/_block.c $L/lz4libs/lz4.c $L/lz4libs/lz4hc.c
-# PEANUTS(upstream-candidate) begin: lz4.frame too, which shader_split.py's unsized() opens LZ4-framed .cmp containers with (Kirby's Return to Dream Land
-# Deluxe's ptcl/: 9,693 shaders). Without it every such container stayed closed on the phone and the split's map lost those shaders
-mkdir -p $SP/lz4/frame; cp $L/lz4/frame/*.py $SP/lz4/frame/
-$=CC $EXT -o $SP/lz4/frame/_frame.$SFX $L/lz4/frame/_frame.c $L/lz4libs/lz4.c $L/lz4libs/lz4hc.c $L/lz4libs/lz4frame.c $L/lz4libs/xxhash.c
-# PEANUTS end
 # libnxpack.so (dm_pack.c: the C entry and the JNI one, class dev.nxnative.android.PackNative) and the test runner
 cp $P/lib/libpython3.14.so $S/lib/
 $=CC -shared -fPIC -O2 -Wall -I$INC -o $S/lib/libnxpack.so $HERE/dm_pack.c -L$P/lib -lpython3.14 -Wl,-z,max-page-size=16384
@@ -80,25 +72,6 @@ if [[ $WHAT == all || $WHAT == python || $WHAT == zbic ]]; then
   $=CC -shared -fPIC -O2 -Wall -Werror -ffile-prefix-map=$HERE/../..=. -Wl,-soname,libcra.so -Wl,-z,max-page-size=16384 -o $S/lib/libcra.so $HERE/../../dm/gfx/tools/cra_unscramble.c
   $BIN/llvm-strip --strip-debug $S/lib/libcra.so
   if grep -qaF "$HOME" $S/lib/libcra.so; then echo "[RED] $S/lib/libcra.so names this machine's home folder"; exit 1; fi
-  # PEANUTS begin: libdmsh_spvn.so (dm/gfx/tools/vk_android_spv_native/spvn.c): the shader build's SPIR-V post-passes in C, which vk_android_spvn.py loads through
-  # ctypes by its bare name; without it the phone runs the same passes in Python (android/SHADERS.md, Native post-passes)
-  sh $HERE/../../dm/gfx/tools/vk_android_spv_native/build.sh $S/lib/libdmsh_spvn.so $=CC
-  $BIN/llvm-strip --strip-debug $S/lib/libdmsh_spvn.so
-  if grep -qaF "$HOME" $S/lib/libdmsh_spvn.so; then echo "[RED] $S/lib/libdmsh_spvn.so names this machine's home folder"; exit 1; fi
-  # PEANUTS end
-  # PEANUTS begin: libdmsh_rwspin.so (dm/tools/rwspin_native/rwspin.c): the rewriter's spin wait search in C, which patch_nso.py loads through ctypes by its bare
-  # name; without it the phone runs the same search in Python (docs/reference/rewriter.md, "The spin wait search in C")
-  sh $HERE/../../dm/tools/rwspin_native/build.sh $S/lib/libdmsh_rwspin.so $=CC
-  $BIN/llvm-strip --strip-debug $S/lib/libdmsh_rwspin.so
-  if grep -qaF "$HOME" $S/lib/libdmsh_rwspin.so; then echo "[RED] $S/lib/libdmsh_rwspin.so names this machine's home folder"; exit 1; fi
-  # PEANUTS end
-  # PEANUTS begin: libunoodle.so (dm/third_party/ooz: ooz's Oodle decoder, GPL-3.0-or-later, the worker the PC builder runs, as a library): the split loads it in a
-  # worker process (dm/gfx/tools/ooz_split.py) and decodes Oodle streams without the game's own decoder, so it does not wait for the rewrite beside it. It carries
-  # the SHA-256 of its sources (unoodle_source), which build.gradle checks
-  sh $HERE/../../dm/third_party/ooz/build.sh $S/lib/libunoodle.so $BIN/clang++ --target=aarch64-linux-android33
-  $BIN/llvm-strip --strip-debug $S/lib/libunoodle.so
-  if grep -qaF "$HOME" $S/lib/libunoodle.so; then echo "[RED] $S/lib/libunoodle.so names this machine's home folder"; exit 1; fi
-  # PEANUTS end
 fi
 if [[ $WHAT == all || $WHAT == tools ]]; then
   [ -d $S/lib ] || { echo "[RED] $S has no lib/: run build.sh $W python first"; exit 1; }

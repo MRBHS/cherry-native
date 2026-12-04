@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Front A's own strings (driver import, Vulkan 1.3 readiness): kept apart from strings.xml, which Front B owns -->
+<resources>
+    <string name="def_a_import_driver">Import driver…</string>
+    <string name="def_a_driver_bad_abi">the driver\'s library is %1$s; this app loads only arm64 libraries</string>
+    <string name="def_a_pick_driver">Choose or import a driver</string>
+    <string name="def_a_check_again">Check again</string>
+    <string name="def_a_needs_vk13">This phone\'s GPU driver is Vulkan %1$s. The game needs Vulkan 1.3: started with this driver it would crash. A custom driver (Turnip for Adreno, PanVK for Mali) can give Vulkan 1.3.</string>
+</resources>

@@ -188,8 +188,8 @@ public final class PUi {
             addView(text, fill());
             copy = button(c, "Copy details", Kind.QUIET, v -> {
                 android.content.ClipboardManager cm = c.getSystemService(android.content.ClipboardManager.class);
-                if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("Peanuts Native details", text.getText()));   // PEANUTS: rebrand
-                android.widget.Toast.makeText(c, "Details copied", android.widget.Toast.LENGTH_SHORT).show();
+                if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("Cherry Native details", text.getText()));   // PEANUTS: rebrand
+                android.widget.Toast.makeText(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_details_copied), android.widget.Toast.LENGTH_SHORT).show();
             });
             copy.setPadding(dp(c, 4), 0, dp(c, 4), 0);
             copy.setVisibility(GONE);
@@ -202,7 +202,7 @@ public final class PUi {
         public void open(boolean on) {
             text.setVisibility(on ? VISIBLE : GONE);
             copy.setVisibility(on ? VISIBLE : GONE);
-            toggle.setText(on ? "Hide details" : "Details");
+            toggle.setText(on ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_hide_details) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_details));
             toggle.setContentDescription(on ? "Hide details" : "Show details");
         }
 
@@ -236,16 +236,27 @@ public final class PUi {
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         t.setContentDescription(s + ": tap for details");
-        t.setOnClickListener(v -> new AlertDialog.Builder(a).setTitle(title).setMessage(message).setPositiveButton("OK", null).show());
+        t.setOnClickListener(v -> new AlertDialog.Builder(a).setTitle(title).setMessage(message).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null).show());
         return t;
     }
 
-    /** A game's tile: the first letter of its name on banana yellow, rounded */
+    /**
+     * A game's tile without its picture: its name on the cherry, rounded (DEF-B B8: the whole name, up to four lines, sized to fit, not one letter: a cover with no
+     * picture still says which game it is). A small tile (under 64 dp: the queue's, the build card's) keeps the first letter
+     */
     public static TextView tile(Context c, String name, int sizeDp) {
         String n = name == null ? "" : name.trim();
-        TextView t = text(c, n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT), sizeDp * 0.4f, R.color.bn_on_banana, 800);
+        boolean whole = sizeDp >= 64 && !n.isEmpty();
+        TextView t = text(c, n.isEmpty() ? "?" : whole ? n : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT), whole ? sizeDp * 0.14f : sizeDp * 0.4f, R.color.bn_on_banana, 800);
         t.setGravity(Gravity.CENTER);
         t.setIncludeFontPadding(false);
+        if (whole) {
+            int pad = dp(c, Math.max(6, sizeDp / 12));
+            t.setPadding(pad, pad, pad, pad);
+            t.setMaxLines(4);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            t.setAutoSizeTextTypeUniformWithConfiguration(10, Math.max(11, (int) (sizeDp * 0.16f)), 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        }
         t.setBackground(round(col(c, R.color.bn_banana), dp(c, 16), 0, 0));
         t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         t.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
@@ -520,10 +531,10 @@ public final class PUi {
     /** The banana with a face in a leaf-green circle (Home's header) */
     public static ImageView badge(Context c, int sizeDp) {
         ImageView v = new ImageView(c);
-        v.setImageDrawable(new android.graphics.drawable.InsetDrawable(c.getDrawable(R.drawable.ic_banana_happy), -0.16f));   // the banana fills more of the circle
+        v.setImageDrawable(new android.graphics.drawable.InsetDrawable(c.getDrawable(R.drawable.ic_cherry), -0.16f));   // the banana fills more of the circle
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
-        g.setColor(0xFF1E5B3A);
+        g.setColor(0xFF121214);   // (289: the cherry icon's background)
         v.setBackground(g);
         v.setScaleType(ImageView.ScaleType.FIT_CENTER);
         v.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
@@ -652,7 +663,7 @@ public final class PUi {
      */
     public static void confirmDanger(Activity a, String title, CharSequence message, String yes, Runnable r) {
         AlertDialog d = new AlertDialog.Builder(a).setTitle(title).setMessage(message)
-                .setPositiveButton(yes, (x, w) -> r.run()).setNegativeButton("Cancel", null).create();
+                .setPositiveButton(yes, (x, w) -> r.run()).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cancel), null).create();
         d.setOnShowListener(x -> {
             Button b = d.getButton(AlertDialog.BUTTON_POSITIVE);
             if (b != null) b.setTextColor(col(a, R.color.bn_danger));

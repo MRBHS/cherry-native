@@ -656,12 +656,12 @@ public final class StatsView extends FrameLayout {
         vLow.setText(Float.isNaN(low) ? "—" : String.format(Locale.ROOT, "%.0f", low));
         vRun.setText(GameStats.clock(SystemClock.elapsedRealtime() - startedAt));
         graph.aim(tgt, Float.isNaN(low) ? Float.NaN : 1000f / low);
-        if (graph.longView) graphNote.setText("Last 30 s");
+        if (graph.longView) graphNote.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_last_30_s));
         else {
             int shownBars = Math.min(BARS, n);
             float span = 0f;
             for (int i = n - shownBars; i < n; i++) span += frames[i];
-            graphNote.setText(shownBars == 0 ? "Waiting for frames" : "Live");
+            graphNote.setText(shownBars == 0 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_waiting_for_frames) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_live));
         }
     }
 
@@ -678,12 +678,12 @@ public final class StatsView extends FrameLayout {
         mGpu.peak(gpuPeak < 0 ? -1f : gpuPeak / 100f);
         long cur = device.cpuKHz(), max = device.cpuMaxKHz();
         float cap = device.cpuCap();
-        vCpu.setText(cur <= 0 ? "—" : unit(String.format(Locale.ROOT, "%.1f", cur / 1e6f), max > 0 ? String.format(Locale.ROOT, "/%.1fGHz", max / 1e6f) : "GHz"));
+        vCpu.setText(cur <= 0 ? "—" : unit(String.format(Locale.ROOT, "%.1f", cur / 1e6f), max > 0 ? String.format(Locale.ROOT, "/%.1fGHz", max / 1e6f) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_ghz)));
         // the cap (scaling_max_freq) is information, not a warning: a performance mode sets it as well as heat (slowStats)
-        ((TextView) vCpu.getTag()).setText(!Float.isNaN(cap) && cap < 0.99f ? "CPU cap " + Math.round(cap * 100) + "%" : "CPU");
+        ((TextView) vCpu.getTag()).setText(!Float.isNaN(cap) && cap < 0.99f ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_cpu_cap) + Math.round(cap * 100) + "%" : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_cpu));
         mCpu.set(cur > 0 && max > 0 ? (float) cur / max : 0f, cCpu);
         int mode = Bridge.opModeSafe();   // the in-game panel can change it while the game runs
-        modeText.setText((mode == 1 ? "Docked" : mode == 0 ? "Handheld" : "Live") + (GameControls.host() != null && GameControls.host().consoleMode() >= 0 ? " \u25BE" : ""));
+        modeText.setText((mode == 1 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_docked) : mode == 0 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_handheld) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_live)) + (GameControls.host() != null && GameControls.host().consoleMode() >= 0 ? " \u25BE" : ""));
         state();
         if (infoLine != null) infoLine.setText(cause >= 0 ? PUi.joined(driver.getText(), thrText.getText()) : driver.getText());   // PEANUTS: PUi.joined, not a middle dot (test_separators)
     }
@@ -698,7 +698,7 @@ public final class StatsView extends FrameLayout {
         View p = (View) thrText.getParent();
         p.setVisibility(now < 0 || !shown.contains(StatsConfig.PILLS) ? View.GONE : View.VISIBLE);
         if (now < 0) return;
-        thrText.setText(now == GameStats.COOL ? "Cool" : now == GameStats.WARM ? "Warm" : now == GameStats.THROTTLING ? "Throttling" : "GPU-bound");
+        thrText.setText(now == GameStats.COOL ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_cool) : now == GameStats.WARM ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_warm) : now == GameStats.THROTTLING ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_throttling) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_gpu_bound));
         int col = now == GameStats.COOL ? good : now == GameStats.THROTTLING ? warnRed : warnYellow;
         thrDot.setBackground(PUi.round(col, PUi.dp(getContext(), 3), 0, 0));
     }
@@ -726,7 +726,7 @@ public final class StatsView extends FrameLayout {
         mSoc.peak(socPeak == SocTemp.NONE ? -1f : socPeak / 100f);
         // the peak named when it is 3 degrees above now: a run that warmed and cooled again
         boolean peaked = t != SocTemp.NONE && socPeak >= t + 3;
-        ((TextView) soc.view.getTag()).setText(bento ? (peaked ? "\u25B2" + socPeak + "\u00B0 peak" : "Now") : peaked ? "Temp \u25B2" + socPeak + "\u00B0" : "Temp");
+        ((TextView) soc.view.getTag()).setText(bento ? (peaked ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_u25b2) + socPeak + dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_u00b0_peak) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_now)) : peaked ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_temp_u25b2) + socPeak + dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_u00b0) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_temp));
 
         battery(c);
         memory(c);
@@ -753,7 +753,7 @@ public final class StatsView extends FrameLayout {
             mv = b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
             charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL || b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
         }
-        if (level < 0) { watts.set(Float.NaN); lab.setText("Battery"); mBat.set(0f, good); iconTint(StatsConfig.BAT, good); return; }
+        if (level < 0) { watts.set(Float.NaN); lab.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ready_battery)); mBat.set(0f, good); iconTint(StatsConfig.BAT, good); return; }
         BatteryManager bm = (BatteryManager) c.getSystemService(Context.BATTERY_SERVICE);
         float amps = bm == null ? Float.NaN : GameStats.amps(bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW));
         long charge = bm == null ? -1 : bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
@@ -770,7 +770,7 @@ public final class StatsView extends FrameLayout {
         String until = charging || left < 0 ? "" : GameStats.shortDuration(left);
         if (Float.isNaN(w)) {   // no current on this phone: the level is the value, as before
             watts.clear(level + "%");
-            lab.setText(charging ? "Charging" : left < 0 ? "Battery" : PUi.joined("Bat", until));
+            lab.setText(charging ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_charging) : left < 0 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ready_battery) : PUi.joined(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_bat), until));
         } else {
             watts.set(w);
             lab.setText(charging ? level + "% ⚡︎" : PUi.joined(level + "%", until));
@@ -797,13 +797,13 @@ public final class StatsView extends FrameLayout {
         // the value is the game's; the label the phone's RAM in use over all of it, coloured when it runs short (the run's peak is the meter's tick)
         int lv = FrameStats.ramLevel(used, mi.totalMem, mi.lowMemory);
         TextView lab = (TextView) vRam.getTag();
-        lab.setText(game < 0 ? "RAM" : String.format(Locale.ROOT, "%.1f/%.0fGB", used / GIB, mi.totalMem / GIB));
+        lab.setText(game < 0 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_ram) : String.format(Locale.ROOT, "%.1f/%.0fGB", used / GIB, mi.totalMem / GIB));
         lab.setTextColor(game >= 0 && lv > 0 ? warn(lv) : labelCol);
         vRam.setTextColor(game < 0 ? warn(lv) : text);
         int col = lv > 0 ? warn(lv) : cMem;
         mRam.set(game < 0 ? (float) used / mi.totalMem : (float) game / mi.totalMem, col, (float) used / mi.totalMem);
         mRam.peak(game < 0 ? -1f : (float) ramPeak / mi.totalMem);
-        if (gpuMem > 0) ((TextView) gpu.view.getTag()).setText(String.format(Locale.ROOT, "VRAM %.1fGB", gpuMem / GIB));
+        if (gpuMem > 0) ((TextView) gpu.view.getTag()).setText(String.format(Locale.ROOT, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_vram_1fgb), gpuMem / GIB));
     }
 
     /** The pixel shifter and the dim and black stages after a while without a touch */
@@ -892,8 +892,8 @@ public final class StatsView extends FrameLayout {
         if (mode) {
             int cur = h.consoleMode();
             PUi.add(box, choices(c, new String[] {"Docked", "Handheld"}, cur, new boolean[] {cur >= 0, cur >= 0},
-                    m -> { h.consoleMode(m); modeText.setText((m == 0 ? "Docked" : "Handheld") + " \u25BE"); closeControl(); }), 8);
-            if (cur < 0) { TextView n = PUi.small(c, "This game's Resolution sets the mode (Game settings)."); n.setTextColor(labelCol); PUi.add(box, n, 8); }
+                    m -> { h.consoleMode(m); modeText.setText((m == 0 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_docked) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_handheld)) + " \u25BE"); closeControl(); }), 8);
+            if (cur < 0) { TextView n = PUi.small(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_this_game_s_resolution_sets_the)); n.setTextColor(labelCol); PUi.add(box, n, 8); }
         } else {
             int[] caps = h.caps();
             int cur = h.cap(), at = -1;
@@ -1005,7 +1005,7 @@ public final class StatsView extends FrameLayout {
         // the screen: its brightness (a veil over this page only) and the black page; then the burn-in guards. Dim fixed labels and black after 30 min
         // are no longer offered (build)
         PUi.add(col, section(c, "Screen"), 16);
-        TextView bl = PUi.text(c, "Brightness " + PeanutsPrefs.statsBrightness(getContext()) + " %", 16, R.color.bn_text, 400);   // PanelPolish: name left, value right
+        TextView bl = PUi.text(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_brightness) + PeanutsPrefs.statsBrightness(getContext()) + " %", 16, R.color.bn_text, 400);   // PanelPolish: name left, value right
         bl.setTextColor(text);
         PUi.add(col, bl, 4);
         android.widget.SeekBar bright = new android.widget.SeekBar(c);
@@ -1015,7 +1015,7 @@ public final class StatsView extends FrameLayout {
             @Override public void onProgressChanged(android.widget.SeekBar s, int p, boolean user) {
                 if (!user) return;
                 PeanutsPrefs.statsBrightness(getContext(), p + 30);
-                bl.setText("Brightness " + (p + 30) + " %");
+                bl.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_brightness) + (p + 30) + " %");
                 if (stage == 0) dim.setAlpha(veil());
             }
             @Override public void onStartTrackingTouch(android.widget.SeekBar s) {}
@@ -1040,7 +1040,7 @@ public final class StatsView extends FrameLayout {
         LinearLayout gr = PUi.row(c);
         gr.setGravity(Gravity.CENTER_VERTICAL);
         gr.setMinimumHeight(PUi.dp(c, 44));
-        TextView gn = PUi.text(c, "Guide", 16, R.color.bn_text, 400);
+        TextView gn = PUi.text(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_guide), 16, R.color.bn_text, 400);
         gn.setTextColor(text);
         gr.addView(gn, PUi.weight());
         TextView chev = PUi.text(c, "›", 20, R.color.bn_text_2, 400);
@@ -1048,7 +1048,7 @@ public final class StatsView extends FrameLayout {
         gr.addView(chev, PUi.wrap());
         gr.setOnClickListener(v -> { Haptics.play(v, Haptics.Word.CLICK); sv.setVisibility(View.GONE); guide.setVisibility(View.VISIBLE); });
         PUi.add(col, gr, 4);
-        TextView note = PUi.small(c, "Tip: hold any number to see what it means. Kept for every game; a touch wakes a dimmed screen.");
+        TextView note = PUi.small(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_tip_hold_any_number_to_see_what));
         note.setTextColor(labelCol);
         PUi.add(col, note, 6);
         PanelPolish.apply(col);

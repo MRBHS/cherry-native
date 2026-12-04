@@ -3,6 +3,10 @@ picker or switch, rows keep their titles short enough for one line on a phone, a
 are there. Source checks only: the look is checked on the phone (android/README.md, The launcher)."""
 import re
 import unittest
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))   # the tests folder, for javatext (unittest by file name does not add it)
+import javatext  # noqa: E402
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -21,16 +25,26 @@ class GameSettingsPage(unittest.TestCase):
         self.gs = (SRC / 'GameSettings.java').read_text(encoding='utf-8')
 
     def test_every_setting_reachable(self):
-        # PEANUTS: xbox(a, g, again) is gone with the Xbox button label swap (owner 2026-11-26)
         for call in ('presets(a, g, again)', 'resolution(a, g, again)', 'scene(a, g, again)', 'upscaler(a, g, again)', 'sharpness(a, g, again)', 'dlssMode(a, g, again)',
                      'clarity(a, g, again)', 'dlssSharp(a, g, again)', 'display(a, g, again)', 'aspect(a, g, again)', 'cap(a, g, again)', 'drs(a, g, again)',
-                     'gpuTiming(a, g, again)', 'language(a, g, again)', 'PadMapUi.forGame(a, g, again)', 'env(a, g, again)',
+                     'driver(a, g, again)', 'gpuTiming(a, g, again)', 'language(a, g, again)', 'xbox(a, g, again)', 'PadMapUi.forGame(a, g, again)', 'env(a, g, again)',
                      'Prefs.resetGame(a, id)', 'Prefs.backToRecommended(a, id)'):
             self.assertIn(call, self.gs, f'{call}: its row is gone')
-        self.assertIn('"GPU driver", v -> dev.peanuts.ui.DriverActivity.openForGame(a, g.titleId, g.name)', self.gs)   # PEANUTS: the row opens this game's driver page
-        for setter in ('fullVegetation', 'skipLayers', 'hold60', 'decouple', 'instancedDraws', 'classicPasses', 'psoAsync', 'ramSaver', 'pauseOnReturn', 'rumble', 'pinThreads'):
+        for setter in ('fullVegetation', 'skipLayers', 'hold60', 'decouple', 'instancedDraws', 'classicPasses', 'keepGpuUp', 'psoAsync', 'ramSaver', 'pinThreads'):
             self.assertIn(f'Prefs.{setter}(a, id, on)', self.gs, f'{setter}: its switch is gone')
+        self.assertIn('Prefs.rumbleOwn(a, id, ', self.gs)
+        self.assertIn('Prefs.pauseOnReturnOwn(a, id, ', self.gs)   # Settings' default first, then the game's own
         self.assertIn('Prefs.gameOption(a, id, opt.env, checked)', self.gs, "the profile's options")
+
+    def test_keep_gpu_clock_up(self):   # PR 472's ADPF rule as a player switch: off by default (heat), on passes DM_VK_ADPF_SPAN_ANY=1, in Speed, cleared by Reset to defaults
+        prefs = (SRC / 'Prefs.java').read_text(encoding='utf-8')
+        self.assertIn('static boolean keepGpuUp(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_adpf_span_any", titleId), Recommend.bool(rec(c, titleId, Recommend.KEEP_GPU), false)); }', prefs, 'off by default')
+        self.assertRegex(prefs, r'GAME_SETTINGS = \{[^}]*"vk_adpf_span_any"', 'Reset to defaults clears it')
+        act = (SRC / 'GameActivity.java').read_text(encoding='utf-8')
+        self.assertIn('if (Prefs.keepGpuUp(this, id)) env.add("DM_VK_ADPF_SPAN_ANY=1");', act, 'only the switch on passes the env line')
+        self.assertNotIn('DM_VK_ADPF_SPAN=', act, 'the launcher never sets the share itself')
+        self.assertRegex(self.gs, r'speed\.add\(track\(recRows, Recommend\.KEEP_GPU, new Ui\.Setting\(a, "[^"]+", "Keep GPU clock up", null\)\.toggle\(a, Prefs\.keepGpuUp\(a, id\)', 'a Speed row on the Performance tab')
+        self.assertIn('the phone runs warmer', self.gs, 'the row says the cost')
 
     def test_short_titles(self):
         t = titles(self.gs)
@@ -43,8 +57,8 @@ class GameSettingsPage(unittest.TestCase):
         for key, label in (('picture', 'Picture'), ('speed', 'Speed'), ('options', 'Game options'), ('controls', 'Controls'), ('advanced', 'Advanced')):
             self.assertIn(f'"{key}", ', self.gs); self.assertIn(f'"{label}")', self.gs)
         self.assertIn('new Ui.Segmented(a, new String[] {"Recommended", "Custom"}', self.gs)
-        self.assertIn('screenWidthDp >= 600', self.gs, 'a wide window gets the rail')
-        self.assertIn('rail(a, content, all, reset, again)', self.gs); self.assertIn('column(a, content, all, reset)', self.gs)
+        self.assertIn('screenWidthDp >= 600', self.gs, 'a wide window gets the left column')
+        self.assertIn('Ui.navItem(a, e, labels[k]', self.gs, 'the left column lists the tabs'); self.assertIn('column(a, content, all, reset)', self.gs)
         self.assertNotIn('Ui.sheet(a, "Game settings', self.gs, 'a page, not a dialog')
 
     def test_ui_helpers(self):
@@ -59,9 +73,9 @@ class GameSettingsPage(unittest.TestCase):
         self.assertNotIn('Ui.sheet(this, null, box)', ma)
         self.assertIn('{"Performance", "Game", "Saves", "Storage"}', self.gs)
         self.assertIn('Ui.tabs(a, labels, t, ', self.gs)
-        # PEANUTS: Play's tap goes through the launcher's feel (dev.peanuts.ui.Feel.launch: the haptic and the fade); what it does is still a.launch(g), in the header
-        self.assertIn('Ui.button(a, "Play", Ui.Kind.PRIMARY, dev.peanuts.ui.Feel.launch(v -> a.launch(g)))', self.gs.split('private static LinearLayout header(')[1].split('return out;')[0], 'Play in the header')   # PEANUTS
-        self.assertIn('t.setMaxLines(2);', self.gs.split('private static LinearLayout header(')[1].split('return out;')[0], 'a long name wraps')
+        bar = self.gs.split('private static void topBar(')[1].split('\n    }\n')[0]
+        self.assertIn('v -> a.launch(g)', bar, 'Play in the top bar (a round button on a narrow window, the left column has it on a wide one)')
+        self.assertIn('name.setMaxLines(play ? 2 : 1)', bar, 'a long name wraps on a narrow window')
         m = ma.split('void gameTab(LinearLayout content, Game g, boolean savesTab) {')[1].split('\n    }\n')[0]
         for s in titles(m): self.assertLessEqual(len(s), MAX_TITLE, s)
         for call in ('SaveUi.backup(this, g)', 'SaveUi.restoreList(this, g)', 'SaveUi.importPick(this, g)', 'Ondevice.prepare(this, new File(g.gameDir), true)',
@@ -92,11 +106,23 @@ class GameSettingsPage(unittest.TestCase):
 
     def test_option_descriptions_for_players(self):   # game.tsv option rows: plain sentences for the player, no developer wording
         rows = [l.split('\t') for p in sorted((REPO / 'dm/games').glob('*/game.tsv')) for l in p.read_text(encoding='utf-8').splitlines() if l.startswith('option\t')]
-        self.assertTrue(rows)   # PEANUTS: two option rows are left once the Switch 2 profiles are gone (upstream: more than 2)
+        self.assertGreater(len(rows), 2)
         for r in rows:
             d = r[3]
             self.assertGreater(len(d), 40, r[2]); self.assertLess(len(d), 260, r[2])
             for word in ('guest memory', 'allocation', 'update step', 'capped at', ';', '|'): self.assertNotIn(word, d, f'{r[2]}: {word}')
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+def setUpModule():
+    javatext.install()   # the launcher text is in strings.xml: this module reads the Java source with its English
+
+
+def tearDownModule():
+    javatext.uninstall()
+
 
 if __name__ == '__main__':
     unittest.main()

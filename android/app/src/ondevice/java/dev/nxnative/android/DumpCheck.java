@@ -49,7 +49,20 @@ final class DumpCheck {
     /** The work folder a dump's job uses: <dump>/../<title ID>-work (the Mac's layout; the pack goes to its android-pack) */
     static File workOf(File dump, String titleId) {
         File parent = dump.getAbsoluteFile().getParentFile();
-        return new File(parent != null ? parent : dump, titleId + "-work");
+        File base = parent != null ? parent : dump;
+        // DEF-A A4: a dump in the console folders (<build folder>/SWITCHn/<title ID>/, PeanutsPrefs.buildGameDir) is already apart: its work folder sits beside it
+        File up = parent == null ? null : parent.getParentFile();
+        if (up != null && (up.getName().equals("SWITCH1") || up.getName().equals("SWITCH2"))) return new File(base, titleId + "-work");
+        // EVOLVED: 274 §4A — a Switch 1 title (01…) builds in its own SWITCH1/ folder, apart from Switch 2's <id>-work (kept where 273 put it)
+        if (pipeline(titleId) == 1) return new File(new File(base, "SWITCH1"), titleId + "-work");
+        return new File(base, titleId + "-work");
+    }
+
+    /** EVOLVED: 274 §4A — which Prepare pipeline a title takes: 1 = Switch 1 (Peanuts scripts), 2 = Switch 2 (Evolved); by the title ID's prefix */
+    static int pipeline(String titleId) { return titleId != null && titleId.startsWith("01") ? 1 : 2; }
+
+    /** The build log's first line (PackService) */
+    static String pipelineLine(String titleId) { return pipeline(titleId) == 1 ? "pipeline: switch1 (peanuts)" : "pipeline: switch2 (evolved)";
     }
 
     /** needFree: check the free space too (a fresh job; a resumed one has written most of what it needs already); anyBuild: Try anyway (DumpLayout.find) */

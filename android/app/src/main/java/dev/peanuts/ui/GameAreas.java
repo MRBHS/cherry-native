@@ -23,8 +23,10 @@ public final class GameAreas {
 
     /** One area: its key, its label on its tile and over its page, its Peanuts icon, and the line the bottom screen and a phone's page show under its name */
     public static final class Area {
-        public final String key, label, icon, line;
-        Area(String key, String label, String icon, String line) { this.key = key; this.label = label; this.icon = icon; this.line = line; }
+        public final String key, icon;
+        public String label, line;   // 296: in the app's language (words)
+        public final String enLabel;   // the English label, which the table's groups are named by
+        Area(String key, String label, String icon, String line) { this.key = key; this.label = label; this.icon = icon; this.line = line; this.enLabel = label; }
     }
 
     /** The areas in the order of their tiles; Advanced last, as a quieter tile across the width */
@@ -40,6 +42,47 @@ public final class GameAreas {
             new Area(FILES, "Files", "storage", "The game's files, its pack, its folders and its shortcut."),
             new Area(HELP, "Help", "info", "Your play time, the newest log for a bug report, and the game's details."),
             new Area(ADVANCED, "Advanced", "settings", "For testing and troubleshooting. Each switch starts at Auto.")));
+
+    /** 296 (Cherry): an area's label and line in the app's language (GamePage.localize; the JVM test keeps the English) */
+    public static void words(String key, String label, String line) {
+        Area a = area(key);
+        if (a == null) return;
+        if (label != null) a.label = label;
+        if (line != null) a.line = line;
+    }
+
+    /** 296 (Cherry): a row's title, heading or value as the app shows it (PT-BR) to the English this table is keyed by; GamePage.localize fills it */
+    private static final Map<String, String> ALIAS = new HashMap<>();
+
+    private static final Map<String, String> SHOWN = new HashMap<>();
+
+    public static void alias(String shown, String english) {
+        if (shown == null || english == null || shown.equals(english)) return;
+        ALIAS.put(shown.trim(), english);
+        SHOWN.putIfAbsent(english, shown.trim());
+    }
+
+    /** A group's name as the page shows it (its English name when no alias) */
+    public static String shown(String english) {
+        String s = SHOWN.get(english);
+        return s != null ? s : english;
+    }
+
+    static String en(String s) {
+        if (s == null) return null;
+        String e = ALIAS.get(s.trim());
+        return e != null ? e : s;
+    }
+
+    /** The English titles, headings and values the table is keyed by: GamePage.localize aliases only these */
+    public static java.util.Set<String> keys() {
+        java.util.Set<String> out = new java.util.HashSet<>(ROWS.keySet());
+        out.addAll(HEADINGS.keySet());
+        for (String[] r : BY_VALUE) for (String s : r) out.add(s);
+        for (String g : GROUP_ORDER) out.add(g.substring(g.indexOf('/') + 1));
+        out.add(MORE);
+        return out;
+    }
 
     public static Area area(String key) {
         for (Area a : ALL) if (a.key.equals(key)) return a;
@@ -66,12 +109,18 @@ public final class GameAreas {
     private static final List<String> GROUP_ORDER = new ArrayList<>();
 
     private static void group(String area, String group, String... titlesAndIcons) {
-        GROUP_ORDER.add(area + "/" + group);
-        for (int i = 0; i < titlesAndIcons.length; i += 2) ROWS.put(titlesAndIcons[i], new Place(area, group, titlesAndIcons[i + 1], i / 2));
+        if (!GROUP_ORDER.contains(area + "/" + group)) GROUP_ORDER.add(area + "/" + group);   // 298: a group may be named again (its Switch 2 rows after its own)
+        int base = 0;
+        for (Place q : ROWS.values()) if (q.area.equals(area) && q.group.equals(group)) base = Math.max(base, q.order + 1);
+        for (int i = 0; i < titlesAndIcons.length; i += 2) {
+            if (ROWS.containsKey(titlesAndIcons[i])) throw new IllegalStateException("GameAreas: " + titlesAndIcons[i] + " is in two groups");   // no row in two cards
+            ROWS.put(titlesAndIcons[i], new Place(area, group, titlesAndIcons[i + 1], base + i / 2));
+        }
     }
 
     static {
         group(GRAPHICS, "Driver", "GPU driver", "driver");
+        GROUP_ORDER.add(GRAPHICS + "/Preset");   // 298: the presets come before the picture
         group(GRAPHICS, "Picture", "Resolution", "resolution", "Window", "window", "3D scene", "scene", "Upscaling quality", "pie", "Graphics quality", "quality",
                 "Console mode", "docked", "Resolution scale", "scale", "Upscaler", "upscale", "Motion clarity", "clarity", "Sharpness", "contrast",
                 "Temporal sharpness", "contrast", "FSR sharpness", "contrast", "Display", "display", "Aspect ratio", "aspect");
@@ -87,7 +136,46 @@ public final class GameAreas {
         group(FILES, "On this device", "Folders", "folder", "Add to home screen", "shortcut");
         group(HELP, "Help", "Played", "clock", "Share log…", "share", "Share log", "share", "Share build log", "log-build");
         group(ADVANCED, "Advanced", "GPU timing", "timing", "Instanced draws", "copies", "Classic render passes", "passes", "Background pipelines", "pipeline",
-                "RAM saver", "memory", "Use fast cores", "cores", "Pause on return", "pause", "Advanced switches", "search", "Extra environment", "terminal");
+                "RAM saver", "memory", "Use fast cores", "cores", "Pause on return", "pause", "Advanced switches", "search");
+        // 298 item 3 (b): the Switch 2 rows Cherry's GameSettings builds for a 0400... game, keyed by their English titles (GamePage.localize maps PT to EN)
+        group(GRAPHICS, "Preset", "Performance 60", "gauge", "Fidelity 30", "quality", "Low End 30", "memory", "Recommended", "check", "Custom", "settings");
+        group(GRAPHICS, "Picture", "Mode", "docked", "VRS", "dynamic", "Game upscaler (DLSS)", "upscale", "Screen scaling", "scale", "Screen sharpness", "contrast",
+                "Picture size", "display", "Overlay", "display", "Building shaders label", "hourglass");
+        group(GRAPHICS, "Speed", "Automatic mesh shaders", "prism", "Frame generation", "fast-forward", "Keep GPU clock up", "gauge");
+        group(OPTIONS, "Game options", "Cover image", "picture", "Banner", "picture");
+        group(CONTROLS, "Controls", "On-screen controls", "controller", "On-screen controls look", "controller", "Controller panel", "controller",
+                "Xbox button labels", "buttons", "Screen rotation", "display");
+        group(BUILD, "Shaders", "Shaders", "prism", "Shaders while playing", "prism", "Shader check skipped", "prism");
+        group(HELP, "Details", "Title ID", "info");
+        group(ADVANCED, "Live", "Occlusion", "layers", "Ground plants and stones", "leaf", "Optimize the game's computes", "cores", "Two frames in flight at 60 (experimental)", "copies",
+                "GPU clock floor", "gauge", "Keep the CPU awake", "cores", "Memory use", "memory", "Draw distance", "scene", "Fog at the cut", "scene", "Foliage distance", "leaf",
+                "Automatic distance", "scene", "Restore Zelda defaults", "history");
+        group(ADVANCED, "Tester", "Extra environment", "terminal", "Incremental push descriptors", "search", "Occlusion without queries", "search", "Passes in one piece", "search",
+                "Automatic GPU clock floor", "search", "Automatic busy wait", "search", "GPU profile at spikes", "search", "NaN guard", "search", "Two frames in flight at 30", "search",
+                "Dispatch order", "search", "Compute 9e6b as 8x4x2", "search", "Mesh: direct payload", "search", "Memory page index", "search", "Depth-only passes without colour", "search",
+                "Barriers by attachment", "search", "Free images of finalized pools", "search", "Temporal GSR2 (Qualcomm)", "search", "Import pipeline keys", "pipeline",
+                "Export pipeline keys", "pipeline", "Pipeline prewarm", "pipeline", "Presentation sharpness", "contrast", "Fast FP16 shader math", "search");
+    }
+
+    /** 298 item 3 (c, e): the areas only the Peanuts engine has (Switch 1): no row of theirs shows for a Switch 2 title, so their tiles do not show */
+    public static final java.util.Set<String> S1_AREAS = new java.util.HashSet<>(Arrays.asList(MODS, AMIIBO, COMPANION));
+    /** 298 item 3 (e): the rows of one console only, by English title (the other console's page never shows them) */
+    public static final java.util.Set<String> S2_ONLY = new java.util.HashSet<>(Arrays.asList("Performance 60", "Fidelity 30", "Low End 30", "Mode", "VRS",
+            "Game upscaler (DLSS)", "Automatic mesh shaders", "Keep GPU clock up", "Occlusion", "Ground plants and stones", "Optimize the game's computes",
+            "Two frames in flight at 60 (experimental)", "GPU clock floor", "Keep the CPU awake", "Memory use", "Draw distance", "Fog at the cut", "Foliage distance",
+            "Automatic distance", "Restore Zelda defaults", "Incremental push descriptors", "Occlusion without queries", "Passes in one piece", "Automatic GPU clock floor",
+            "Automatic busy wait", "GPU profile at spikes", "NaN guard", "Two frames in flight at 30", "Dispatch order", "Compute 9e6b as 8x4x2", "Mesh: direct payload",
+            "Memory page index", "Depth-only passes without colour", "Barriers by attachment", "Free images of finalized pools", "Temporal GSR2 (Qualcomm)",
+            "Import pipeline keys", "Export pipeline keys", "Pipeline prewarm", "Presentation sharpness"));
+    public static final java.util.Set<String> S1_ONLY = new java.util.HashSet<>(Arrays.asList("Console mode", "Resolution scale", "Cheats", "Cheat files", "amiibo",
+            "Dual-screen companion", "Install from file", "Second screen"));
+
+    /** Whether a row (its English title, the area it goes to) shows on this title's page: a Switch 2 title (0400...) shows no S1 row nor any row of the Peanuts-only areas, a Switch 1 title no S2 row */
+    public static boolean shows(String titleId, String title, String area) {
+        boolean s2 = titleId != null && titleId.startsWith("04");
+        String en = en(title);
+        if (s2) return !(en != null && S1_ONLY.contains(en.trim())) && !S1_AREAS.contains(area);
+        return !(en != null && S2_ONLY.contains(en.trim()));
     }
 
     /** The headings upstream builds its rows under (its sections and the Saves and Storage tabs' labels), to the area a row it adds later goes to */
@@ -115,6 +203,8 @@ public final class GameAreas {
 
     /** The place of a row by its title; heading is the label it was built under (null: none), emoji its tile's emoji (a profile option's icon) */
     public static Place place(String title, String heading, String emoji) {
+        title = en(title);
+        heading = en(heading);
         Place p = title == null ? null : ROWS.get(title.trim());
         if (p != null) return p;
         String area = heading == null ? null : HEADINGS.get(heading.trim().toLowerCase(Locale.ROOT));
@@ -143,6 +233,8 @@ public final class GameAreas {
     /** The icon of a row as it is set now: by its value or its switch where the row's icon follows them, else the table's (null: keep the emoji) */
     public static String icon(Place p, String title, CharSequence value, Boolean on) {
         if (p == null) return null;
+        title = en(title);
+        if (value != null) value = en(value.toString());
         for (String[] r : BY_VALUE) {
             if (!r[0].equals(title)) continue;
             String v = on != null ? (on ? "on" : "off") : value == null ? "" : value.toString().trim();

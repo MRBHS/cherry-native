@@ -33,10 +33,10 @@ final class FontGate {
     static void check(Activity a, String titleId, String name, Runnable go) {
         String why = refusal(a, titleId, name);
         if (why == null) { go.run(); return; }
-        new AlertDialog.Builder(a).setTitle("Firmware needed")
+        new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_firmware_needed))
                 .setMessage(why)
-                .setPositiveButton("Choose firmware…", (d, w) -> LibrarySettings.pickFirmwareSource(a))
-                .setNeutralButton("Play anyway", (d, w) -> go.run())
-                .setNegativeButton("Cancel", null).show();
+                .setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_choose_firmware), (d, w) -> LibrarySettings.pickFirmwareSource(a))
+                .setNeutralButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_play_anyway), (d, w) -> go.run())
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cancel), null).show();
     }
 }

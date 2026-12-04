@@ -15,7 +15,6 @@
 #include <stdatomic.h>
 #include "romfs_image.h"
 #include "nup_image.h"
-#include "../peanuts/peanuts_nsp.h"   // PEANUTS: DM_ROMFS=nsp:<dump>[|<dump>]: the RomFS read straight from the player's dumps (an image whose file entries have IMG_ENT_NSP)
 #include "save_sync.h"
 
 // Every take-over in this file runs on the big host stack (hle_bigstack.c): path buffers are sized by PATH_MAX and one file open takes 6-7 KB of stack, while a game's save thread can have as little as 8 KB (Super Mario 3D World + Bowser's Fury)
@@ -24,7 +23,6 @@
 
 #define RES_PATH_NOT_FOUND 0x202u      // fs module 2, description 1
 #define RES_PATH_EXISTS    0x402u      // fs module 2, description 2
-#define RES_MOUNT_NAME_EXISTS 0x7802u  // PEANUTS: fs module 2, description 60 (ResultMountNameAlreadyExists)
 #define RES_TARGET_NOT_FOUND 0x7D402u   // fs module 2, description 1002
 enum { MODE_READ = 1, MODE_WRITE = 2, MODE_APPEND = 4 };
 enum { ENT_DIR = 0, ENT_FILE = 1 };
@@ -41,13 +39,10 @@ _Static_assert(sizeof(DirectoryEntry) == 0x310, "DirectoryEntry layout");
 // RomFS image (dm/tools/romfs_image.py): DM_ROMFS may name one image file instead of a folder. Its index is read at mount; a file handle is then an entry of the image
 // (IMG_HANDLE, bit 58 set, never a valid fd), read with pread at its offset in the one descriptor kept open, and a directory lists its consecutive child entries.
 // One file instead of a few hundred thousand copies to an iPhone at full speed: a folder copy of Tears of the Kingdom's 304,000 files ran the phone's file service out of open files
-// PEANUTS begin: image handles encode (image slot, 16-bit generation, entry index) so handles stay valid across Unmount and stale/double-closed handles cannot touch a reused slot
-#define IMG_HANDLE(si, gen, k) ((1ull << 58) | (((uint64_t)(gen) & 0xffffull) << 42) | (((uint64_t)(si) & 0x3ffull) << 32) | (uint64_t)(k))
+#define IMG_HANDLE(mi, k) ((1ull << 58) | ((uint64_t)(mi) << 32) | (uint64_t)(k))
 #define IMG_H(h) (((h) >> 58) == 1)
-#define IMG_M(h) ((int)(((h) >> 32) & 0x3ff))
-#define IMG_G(h) ((uint16_t)(((h) >> 42) & 0xffff))
+#define IMG_M(h) ((int)(((h) >> 32) & 0x3ffffff))
 #define IMG_K(h) ((uint32_t)(h))
-// PEANUTS end
 // On Horizon a FileHandle is a pointer to the SDK's FileAccessor, a heap object, so its low bits are clear, and a game may use them: Metroid Prime 4's file device masks
 // them off (handle & ~7) before ReadFile, which read image entry 7 as entry 0 (another file, then a null pointer at boot). The guest sees the host's handle shifted
 // left by 4, 16-byte aligned as AArch64 heap blocks are (the image flag then lands on bit 62, as before): FH_OUT where a handle goes to the guest, FH_IN in each call that takes one
@@ -56,11 +51,9 @@ _Static_assert(sizeof(DirectoryEntry) == 0x310, "DirectoryEntry layout");
 typedef struct {
     char name[32]; char dir[1024]; char overlay[4096]; char commit[1024];
     romfs_img *img;                  // non-NULL: dir is a RomFS image file
-    // PEANUTS begin: detached image slot index and non-save mount refcount
-    int img_slot;                    // index in g_imgs[], or -1
-    int mount_refs;                  // duplicate mount count for non-save mounts
-    // PEANUTS end
     int ro;
+    int aoc;                         // add-on content: Unmount releases the name (mount_aoc)
+    int released;                    // an add-on content entry after its Unmount: kept for open handles and a later mount of its image, matched by no name (mnt_is)
     int txn_root;                    // canonical mount entry for this backing transaction, or -1
     int save;                        // mounted as save data (a transaction, or its read-only fallback): Unmount frees its name (h_fs_Unmount)
     _Atomic int poison;              // failure state belongs to this backing, not to the process
@@ -68,21 +61,9 @@ typedef struct {
 } mount_t;
 static mount_t g_mnt[MAX_MOUNT];   // commit non-empty = transactional save mount
 static int g_nmnt;
-// PEANUTS begin: detached image slots with per-slot lock, atomic refcount, generation, and closing state so ReadFile/GetFileSize/CloseFile never block on g_path_lock during save copies
-#define MAX_IMG_SLOTS 1024
-typedef struct {
-    romfs_img *img;
-    _Atomic int refs;
-    uint16_t gen;
-    uint8_t in_use;
-    uint8_t closing;                 // unmounted: close img when refs reaches 0
-} img_slot_t;
-static img_slot_t g_imgs[MAX_IMG_SLOTS];
-static pthread_mutex_t g_img_lock[MAX_IMG_SLOTS];
-static pthread_once_t g_img_lock_once = PTHREAD_ONCE_INIT;
-static void img_locks_init(void) { for (int i = 0; i < MAX_IMG_SLOTS; i++) pthread_mutex_init(&g_img_lock[i], NULL); }
-static void img_locks_ensure(void) { pthread_once(&g_img_lock_once, img_locks_init); }
-// PEANUTS end
+// Whether entry m is mounted under the n-byte name s; a released entry (aoc_release) is under none
+static int mnt_is(const mount_t *m, const char *s, size_t n) { return !m->released && strlen(m->name) == n && !strncmp(m->name, s, n); }
+static int mnt_named(const mount_t *m, const char *name) { return mnt_is(m, name, strlen(name)); }
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_path_lock = PTHREAD_MUTEX_INITIALIZER;
 static void path_unlock(pthread_mutex_t **m) { pthread_mutex_unlock(*m); }
@@ -131,100 +112,21 @@ static int save_txn_from_path(const char *hp) {
 __attribute__((weak)) void front_save_failed(int err) { LOG("front_save_failed(errno=%d): no front end attached (default weak implementation)", err); }
 // DM_FSLOG=<file>: each ReadFile logs one TSV line "seconds since boot\tguest path\toffset\tlength\tguest buffer address" (which bytes boot read, for offline reverse lookup against the manifest)
 static FILE *g_fslog; static char *g_fdpath[4096]; static pthread_mutex_t g_fslog_lock = PTHREAD_MUTEX_INITIALIZER;
-// PEANUTS begin: DM_FSLOG names files of an image mount (a .nup package, a RomFS image) too: their handles carry (image slot, gen, entry), not an fd, so the path
-// each entry was opened by is kept per image slot while the log is on (it printed "?" for every read of a .nup game: a replay could not tell the files apart)
-static char **g_imgpath[MAX_IMG_SLOTS];
-static void fslog_img_open(int si, int64_t k, const char *path) {
-    if (!g_fslog || si < 0 || si >= MAX_IMG_SLOTS || k < 0 || !g_imgs[si].img || (uint64_t)k >= g_imgs[si].img->n) return;
+// DM_FSLOG names files of an image mount (a .nup package, a RomFS image) too: their handles carry (mount, entry), not an fd, so the path each entry was opened by
+// is kept per mount while the log is on (it printed "?" for every read of a .nup game: a replay could not tell the files apart). Image mounts are never unmounted
+// (h_fs_Unmount frees save names only), so an entry's path stays valid for the run
+static char **g_imgpath[MAX_MOUNT];
+static void fslog_img_open(int mi, int64_t k, const char *path) {
+    if (!g_fslog || mi < 0 || mi >= MAX_MOUNT || k < 0 || !g_mnt[mi].img || (uint64_t)k >= g_mnt[mi].img->n) return;
     pthread_mutex_lock(&g_fslog_lock);
-    if (!g_imgpath[si]) g_imgpath[si] = calloc(g_imgs[si].img->n, sizeof(char *));
-    if (g_imgpath[si] && !g_imgpath[si][k]) g_imgpath[si][k] = strdup(path);
+    if (!g_imgpath[mi]) g_imgpath[mi] = calloc(g_mnt[mi].img->n, sizeof(char *));
+    if (g_imgpath[mi] && !g_imgpath[mi][k]) g_imgpath[mi][k] = strdup(path);
     pthread_mutex_unlock(&g_fslog_lock);
 }
 static const char *fslog_img_path(uint64_t h) {   // under g_fslog_lock
-    int si = IMG_M(h); uint64_t k = IMG_K(h);
-    return si >= 0 && si < MAX_IMG_SLOTS && g_imgpath[si] && g_imgs[si].img && k < g_imgs[si].img->n && g_imgpath[si][k] ? g_imgpath[si][k] : "?";
+    int mi = IMG_M(h); uint64_t k = IMG_K(h);
+    return mi < MAX_MOUNT && g_imgpath[mi] && g_mnt[mi].img && k < g_mnt[mi].img->n && g_imgpath[mi][k] ? g_imgpath[mi][k] : "?";
 }
-static char **fslog_img_detach(int si) {
-    if (si < 0 || si >= MAX_IMG_SLOTS) return NULL;
-    pthread_mutex_lock(&g_fslog_lock);
-    char **p = g_imgpath[si];
-    g_imgpath[si] = NULL;
-    pthread_mutex_unlock(&g_fslog_lock);
-    return p;
-}
-static void fslog_img_free_detached(char **p, uint64_t n) {
-    if (!p) return;
-    for (uint64_t j = 0; j < n; j++) free(p[j]);
-    free(p);
-}
-static int img_slot_alloc(romfs_img *m) {
-    img_locks_ensure();
-    for (int si = 0; si < MAX_IMG_SLOTS; si++) {
-        pthread_mutex_lock(&g_img_lock[si]);
-        if (!g_imgs[si].in_use) {
-            g_imgs[si].in_use = 1;
-            g_imgs[si].closing = 0;
-            g_imgs[si].img = m;
-            atomic_store(&g_imgs[si].refs, 0);
-            g_imgs[si].gen++;
-            pthread_mutex_unlock(&g_img_lock[si]);
-            return si;
-        }
-        pthread_mutex_unlock(&g_img_lock[si]);
-    }
-    return -1;
-}
-static void img_slot_detach(int si) {   // called on Unmount: closes img immediately if refs == 0, else marks closing for the last img_put_ref
-    if (si < 0 || si >= MAX_IMG_SLOTS) return;
-    img_locks_ensure();
-    pthread_mutex_lock(&g_img_lock[si]);
-    romfs_img *to_close = NULL; char **imgpath = NULL;
-    if (atomic_load(&g_imgs[si].refs) == 0 && g_imgs[si].img) {
-        to_close = g_imgs[si].img;
-        g_imgs[si].img = NULL;
-        g_imgs[si].closing = 0;
-        g_imgs[si].in_use = 0;
-        imgpath = fslog_img_detach(si);
-    } else if (g_imgs[si].img) {
-        g_imgs[si].closing = 1;
-    }
-    pthread_mutex_unlock(&g_img_lock[si]);
-    if (to_close) { fslog_img_free_detached(imgpath, to_close->n); romfs_image_close(to_close); }
-}
-static void img_put_ref(int si) {
-    if (si < 0 || si >= MAX_IMG_SLOTS) return;
-    img_locks_ensure();
-    pthread_mutex_lock(&g_img_lock[si]);
-    romfs_img *to_close = NULL; char **imgpath = NULL;
-    int r = atomic_load(&g_imgs[si].refs);
-    if (r > 0) { r--; atomic_store(&g_imgs[si].refs, r); }
-    if (r == 0 && g_imgs[si].closing && g_imgs[si].img) {
-        to_close = g_imgs[si].img;
-        g_imgs[si].img = NULL;
-        g_imgs[si].closing = 0;
-        g_imgs[si].in_use = 0;
-        imgpath = fslog_img_detach(si);
-    }
-    pthread_mutex_unlock(&g_img_lock[si]);
-    if (to_close) { fslog_img_free_detached(imgpath, to_close->n); romfs_image_close(to_close); }
-}
-static int img_get_handle_ref(uint64_t h, int *si_out, uint32_t *k_out) {
-    int si = IMG_M(h); uint16_t gen = IMG_G(h); uint32_t k = IMG_K(h);
-    if (si < 0 || si >= MAX_IMG_SLOTS) return 0;
-    img_locks_ensure();
-    pthread_mutex_lock(&g_img_lock[si]);
-    romfs_img *m = g_imgs[si].img;
-    if (!m || !g_imgs[si].in_use || g_imgs[si].gen != gen || k >= m->n) {
-        pthread_mutex_unlock(&g_img_lock[si]);
-        return 0;
-    }
-    atomic_fetch_add(&g_imgs[si].refs, 1);
-    pthread_mutex_unlock(&g_img_lock[si]);
-    *si_out = si; *k_out = k;
-    return 1;
-}
-// PEANUTS end
 static void fslog_init(void) { static int done; if (done) return; done = 1; const char *e = getenv("DM_FSLOG"); if (e && !(g_fslog = fopen(e, "w"))) die("cannot open DM_FSLOG %s", e); if (g_fslog) setvbuf(g_fslog, NULL, _IOLBF, 0); }   // line-buffered: runs end at the time-limit alarm or a crash, which never flush stdio
 
 static const char *envdir(const char *var, const char *rel, char *buf, size_t n) {
@@ -234,7 +136,7 @@ static const char *envdir(const char *var, const char *rel, char *buf, size_t n)
 }
 
 // Steps that end in a failed write: test injection DM_TEST_FS_FAILAT=<point>[:<count>][,...] -- in a save transaction, mountclone (clone the work directory at mount),
-// reclone (reclone after a refused commit), guestname (write the guest name after a rename), renameback (rename rollback) fail with ENOSPC for the first <count> times (default 1),
+// reclone (reclone after a refused commit), commitsync (fsync of a commit's new version), guestname (write the guest name after a rename), renameback (rename rollback) fail with ENOSPC for the first <count> times (default 1),
 // to check "no exit, committed version unchanged, next commit works" (tests/t_fs.c 6). Without the variable it costs one getenv
 static int dm_fs_test_fail(const char *pt) {
     static char spec[256]; static int cnt[8]; const char *e = getenv("DM_TEST_FS_FAILAT"); if (!e || !e[0]) return 0;
@@ -247,30 +149,36 @@ static int dm_fs_test_fail(const char *pt) {
 }
 static int in_txn_dir(const char *hp) { return save_txn_from_path(hp); }
 static int rm_tree(const char *p);
+// Commit durability. A commit's new version is a fresh copy (.new); the swap that makes it the save is a rename (or, on shared storage, a journal of renames whose marker
+// is fsynced). Without the copy's data on the storage first, a power loss or a forced restart (the phone held off, a kernel reset) after the swap could leave the save as
+// files of the right names and sizes with their data never written: zeros, or nothing. So every file and folder of .new is fsynced before the swap, and the folder holding
+// the save after it. A filesystem that cannot sync (EINVAL, ENOTSUP, EROFS) is taken as it is; a file whose fsync fails otherwise (EIO, ENOSPC) refuses the commit
+static int sync_ok(int r) { return !r || errno == EINVAL || errno == ENOTSUP || errno == EROFS; }
+static void sync_one(const char *p) { int fd = open(p, O_RDONLY | O_DIRECTORY | O_CLOEXEC); if (fd >= 0) { fsync(fd); close(fd); } }   // a folder: best effort
+static void sync_dir_of(const char *p) { char d[1100]; snprintf(d, sizeof d, "%s", p); char *s = strrchr(d, '/'); if (s && s != d) { *s = 0; sync_one(d); } else sync_one(s ? "/" : "."); }
+static int sync_tree(const char *p) {
+    struct stat st; if (lstat(p, &st)) return -1;
+    if (S_ISLNK(st.st_mode)) return 0;
+    if (!S_ISDIR(st.st_mode)) { int fd = open(p, O_RDONLY | O_CLOEXEC); if (fd < 0) return -1; int r = fsync(fd), e = errno; close(fd); errno = e; return sync_ok(r) ? 0 : -1; }
+    DIR *d = opendir(p); if (!d) return -1;
+    struct dirent *e; char c[1100]; int rc = 0;
+    while (!rc && (e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (snprintf(c, sizeof c, "%s/%s", p, e->d_name) >= (int)sizeof c) { errno = ENAMETOOLONG; rc = -1; break; }
+        rc = sync_tree(c);
+    }
+    int er = errno; closedir(d); sync_one(p); errno = er; return rc;
+}
+// Whether a save swap journal (plat_rename_swap's file-level fallback: <save>.pend1 / .pend2) stands beside the save
+static int swap_journal_left(const char *b) {
+    char m[1100]; snprintf(m, sizeof m, "%s.pend1", b); if (!access(m, F_OK)) return 1;
+    snprintf(m, sizeof m, "%s.pend2", b); return !access(m, F_OK);
+}
 // Reads and checks a RomFS image's header and index; NULL (and a red line) when it is not a complete image. A NUP container package
 // ("<file>.nup[:<selector>]", nup_image.h, android/NUP.md) opens as an image too
 static romfs_img *img_open(const char *path) {
-    // PEANUTS begin: a dump spec (peanuts_nsp.h) opens as an image too. The dumps must be the running game's: its application ID and its main module's build ID
-    // are checked there. Whatever cannot be read this way is one red line here and no mount (the callers fail as for a .nup that does not open)
-    if (pn_nsp_is_spec(path)) {
-        static uint64_t pid; if (!pid) { const char *e = getenv("DM_PROGRAM_ID"); pid = e ? strtoull(e, NULL, 16) : DM_GAME_PROGRAM_ID; }
-        char why[400] = ""; romfs_img *m = pn_nsp_open(path, pid, dm_main_build(), why, sizeof why);
-        if (m) LOG("fs dumps %s: %llu entries, read where they are (%s)", path, (unsigned long long)m->n, pn_nsp_describe(m));
-        else LOG("[RED] fs dumps %s: %s (errno=%d)", path, why, errno);
-        return m;
-    }
-    // PEANUTS end
     if (nup_is_spec(path)) {
         char why[256] = ""; romfs_img *m = nup_image_open(path, why, sizeof why);
-#ifdef DM_NSP_DIRECT
-        // PEANUTS begin: DM_AOC_DIR's <index>.nsp (aoc_dir) is upstream's plaintext NSP first (nsp_toc.h); one that is not is the add-on's own dump (NSP or XCI), read
-        // where it is through the dumps' reader (peanuts_nsp.h "nsp:<file>|aoc/<index>"; <file> may be fd:<n>/<name>, the launcher's descriptor)
-        if (!m) { const char *c = strstr(path, ".nsp:aoc/"); char alt[1100];
-            if (c && !strstr(c + 1, ".nsp:") && snprintf(alt, sizeof alt, "nsp:%.*s|%s", (int)(c + 4 - path), path, c + 5) < (int)sizeof alt) {
-                LOG("fs NUP %s: upstream's reader of plaintext NSPs did not take it (%s); read as the add-on's own dump instead", path, why);
-                return img_open(alt); } }
-        // PEANUTS end
-#endif
         if (m) LOG("fs NUP %s: %llu entries, %llu compressed files (decompressed when opened, cache %llu MiB)", path, (unsigned long long)m->n,
                    (unsigned long long)((nup_aux *)m->aux)->nz, (unsigned long long)(((nup_aux *)m->aux)->budget >> 20));
         else LOG("[RED] fs NUP %s: %s (errno=%d)", path, why, errno);
@@ -317,77 +225,46 @@ static const char *fwd_slashes(const char *p, char *buf, size_t n) {
 static int norm_rest(const char *rest, char *out, size_t n);
 static int rom_overlay_path(const mount_t *m, const char *rest, char *out, size_t n);
 // A path on an image mount: returns 1 with the mount in *mi and the entry in *k (-1 with errno set when there is none); 0 for a path on any other mount, or one an overlay folder (DM_ROMFS_OVERLAY) has, which then opens as a host file
-// PEANUTS begin: img_path_ref acquires an image slot reference and returns (si, gen) so callers can use g_imgs[si].img safely after releasing PATH_LOCK()
-static int img_path_ex(const char *p, int *mi, int64_t *k, int hold_ref, int *si_out, uint16_t *gen_out) {
+static int img_path(const char *p, int *mi, int64_t *k) {
     PATH_LOCK(); char fwd[1024]; p = fwd_slashes(p, fwd, sizeof fwd); const char *c = p ? strchr(p, ':') : NULL; if (!c) return 0;
     size_t ln = c - p;
     for (int i = 0; i < g_nmnt; i++) {
-        if (strlen(g_mnt[i].name) != ln || strncmp(g_mnt[i].name, p, ln)) continue;
+        if (!mnt_is(&g_mnt[i], p, ln)) continue;
         if (!g_mnt[i].img) return 0;
         char normed[1024]; const char *rest = c + 1; *mi = i;
         if (strstr(rest, "/.")) { if (!norm_rest(rest, normed, sizeof normed)) { *k = -1; return 1; } rest = normed; }
         char ov[1024]; if (g_mnt[i].overlay[0] && rom_overlay_path(&g_mnt[i], rest, ov, sizeof ov)) return 0;
-        *k = img_find(g_mnt[i].img, rest);
-        if (hold_ref && *k >= 0) {
-            int si = g_mnt[i].img_slot;
-            img_locks_ensure();
-            pthread_mutex_lock(&g_img_lock[si]);
-            atomic_fetch_add(&g_imgs[si].refs, 1);
-            if (si_out) *si_out = si;
-            if (gen_out) *gen_out = g_imgs[si].gen;
-            pthread_mutex_unlock(&g_img_lock[si]);
-        }
-        return 1;
+        *k = img_find(g_mnt[i].img, rest); return 1;
     }
     return 0;
 }
-static int img_path(const char *p, int *mi, int64_t *k) { return img_path_ex(p, mi, k, 0, NULL, NULL); }
-static int img_path_ref(const char *p, int *mi, int64_t *k, int *si, uint16_t *gen) { return img_path_ex(p, mi, k, 1, si, gen); }
-// PEANUTS end
 // soft: game files that cannot be opened answer "target not found" with a [RED] line instead of stopping the host (add-on content: the game runs without that DLC)
-// PEANUTS: the RomFS overlay is attached inside the RomFS mount
-// rom: the game's own RomFS (nn::fs::MountRom, under whatever name the game gives it: "rom", Trinity's "data", ...): the mods' folders (DM_ROMFS_OVERLAY) attach to it
-// PEANUTS: rom 2 is the SD card (h_fs_MountSdCard): the mods' SD card folders (DM_SDCARD_OVERLAY) attach to it the same way
-static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, int soft, int rom) {
+static Result mount_ex(const char *name, const char *dir, int ro, int txn, int soft) {
     pthread_once(&g_txn_lock_once, txn_locks_init);
     PATH_LOCK(); pthread_mutex_lock(&g_lock);
     for (int i = 0; i < g_nmnt; i++)
-        if (!strcmp(g_mnt[i].name, name)) {
-            // PEANUTS begin: duplicate non-save mounts of the same dir increment mount_refs so a single Unmount keeps them mounted; a different dir returns 0x7802 (MountNameAlreadyExists)
-            if (!g_mnt[i].save) {
-                if (!txn && !strcmp(g_mnt[i].dir, dir)) { g_mnt[i].mount_refs++; pthread_mutex_unlock(&g_lock); return RES_OK; }
-                LOG("[RED] fs mount %s: already mounted at %s, not %s (returning 0x7802)", name, g_mnt[i].dir, dir);
-                pthread_mutex_unlock(&g_lock); return RES_MOUNT_NAME_EXISTS;
-            }
-            // PEANUTS end
+        if (mnt_named(&g_mnt[i], name)) {
             // A save mounted under a name that already holds another user's save, with no Unmount between: on Horizon the mount fails (the name exists); here the name keeps
             // the save it has, which the game then reads as the other user's
             if (txn && g_mnt[i].save && g_mnt[i].commit[0] && strcmp(g_mnt[i].commit, dir)) LOG("[RED] fs mount %s: the name still holds the save %s, not %s (no Unmount before it)", name, g_mnt[i].commit, dir);
             pthread_mutex_unlock(&g_lock); return RES_OK;
         }
-    // PEANUTS begin: take an entry an Unmount freed, unless a mounted entry still shares its transaction (txn_root) or save fds are still open on it:
-    // a game that mounts and unmounts its save or add-on content again and again then reuses entries instead of filling the table
+    // A save takes an entry an Unmount freed (h_fs_Unmount: only save entries are ever freed), unless a mounted entry still shares that entry's transaction (txn_root):
+    // a game that mounts and unmounts its save again and again then keeps one entry instead of filling the table. Other mounts are never unmounted: they always append
     int s = g_nmnt;
-    for (int f = 0; f < g_nmnt && s == g_nmnt; f++) {
+    for (int f = 0; txn && f < g_nmnt && s == g_nmnt; f++) {
         if (g_mnt[f].name[0]) continue;
         int used = 0; for (int j = 0; j < g_nmnt && !used; j++) used = g_mnt[j].name[0] && g_mnt[j].txn_root == f;
-        if (!used && g_mnt[f].txn_root == f) {
-            uint16_t tok = (uint16_t)(f + 1);
-            for (int fk = 0; fk < 65536 && !used; fk++) used = atomic_load(&g_ftxn[fk]) == tok;
-        }
         if (!used) s = f;
     }
-    // PEANUTS end
     if (s == g_nmnt && g_nmnt >= MAX_MOUNT) die("mount table full");
     strlcpy(g_mnt[s].name, name, sizeof g_mnt[0].name);
     g_mnt[s].ro = ro; g_mnt[s].overlay[0] = 0; g_mnt[s].commit[0] = 0;
-    g_mnt[s].txn_root = -1; g_mnt[s].save = txn;
-    g_mnt[s].img_slot = -1; g_mnt[s].mount_refs = txn ? 0 : 1;   // PEANUTS: non-save mount refcount and detached image slot
+    g_mnt[s].txn_root = -1; g_mnt[s].save = txn; g_mnt[s].aoc = 0; g_mnt[s].released = 0;
     atomic_store(&g_mnt[s].poison, 0);
     atomic_store(&g_mnt[s].first_write_ns, 0);
-    const char *ovl = getenv(rom == 2 ? "DM_SDCARD_OVERLAY" : "DM_ROMFS_OVERLAY");   // PEANUTS: rom 2, the SD card, takes the mods' SD card folders
-    if ((rom || !strcmp(name, "rom")) && ovl)   // PEANUTS: set before the mount is logged, so "(overlay first)" shows for every name the RomFS is mounted under
-        strlcpy(g_mnt[s].overlay, ovl, sizeof g_mnt[0].overlay);
+    if (!strcmp(name, "rom") && getenv("DM_ROMFS_OVERLAY"))
+        strlcpy(g_mnt[s].overlay, getenv("DM_ROMFS_OVERLAY"), sizeof g_mnt[0].overlay);
     // The transaction directory cannot be set up (leftovers cannot be cleared / clone failed, which really happens on a full disk): do not exit; mount the committed directory read-only -- saves still read, every write fails, commits are no-ops, the committed version is untouched, and the front end is told
     // (each of these three failures used to call die: with the phone's storage full the game exited as soon as it mounted its saves)
     int txn_err = 0, k = 0;
@@ -397,18 +274,12 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
         g_mnt[s].txn_root = g_mnt[k].txn_root;
     } else if (txn) {
         char work[1100], neu[1100]; snprintf(work, sizeof work, "%s.work", dir); snprintf(neu, sizeof neu, "%s.new", dir);
-        plat_swap_recover(dir);   // a commit killed inside the file-level swap (plat_rename_swap on Android: the save folder is updated in place) is finished
-        {   // PEANUTS: a stopped reclone's journal on the work directory goes with it: the work directory is made again below
-            char wj[1200]; snprintf(wj, sizeof wj, "%s.pend1", work); unlink(wj); snprintf(wj, sizeof wj, "%s.pend2", work); unlink(wj);
-            snprintf(wj, sizeof wj, "%s.re", work); if (!access(wj, F_OK)) rm_tree(wj);
-        }
-        // PEANUTS: a journal the recovery above could not finish (a full disk, an I/O error) still needs its .new: keep it, and the save, for the next mount
-        int pend = 0; { char pj[1200]; snprintf(pj, sizeof pj, "%s.pend1", dir); pend = !access(pj, F_OK); snprintf(pj, sizeof pj, "%s.pend2", dir); pend |= !access(pj, F_OK); }
+        plat_swap_recover(dir);   // a commit killed inside the file-level swap that stands in for RENAME_EXCHANGE on shared storage is finished (plat_rename_swap)
         mkdir(dir, 0755);
         const char *why = NULL;
-        int fresh = !pend && !access(work, F_OK) && !plat_update_tree(dir, work);   // PEANUTS: !pend
-        if (pend) { errno = EIO; why = "an earlier commit's journal (.pend1 / .pend2) could not be finished; it and its .new are kept and the next mount finishes it"; }   // PEANUTS
-        else if (fresh) { if (!access(neu, F_OK) && rm_tree(neu)) why = "cannot clear the .new left over from last time"; }
+        // A journal the recovery could not finish (its [RED] line says why) still names <save>.new: clearing that copy below would leave the save as the half-swapped
+        // mix for good. Both stay as they are, and the save mounts read-only
+        if (swap_journal_left(dir)) { errno = EBUSY; why = "an unfinished save swap journal is left beside it (the line above says why; the save and its .new are kept as they are)"; }
         else if (!access(work, F_OK) && rm_tree(work)) why = "cannot clear the work directory left over from last time";
         else if (!access(neu, F_OK) && rm_tree(neu)) why = "cannot clear the .new left over from last time";
         else if (dm_fs_test_fail("mountclone") || plat_clone_tree(dir, work))   // ENOTSUP: HFS+ and exFAT can neither clone nor swap directories (RENAME_SWAP), so no transaction can work on them
@@ -428,31 +299,15 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
         // A path that is neither is a stale or mistyped one (an old run command still naming the RomFS folder a rebuild replaced with RomFS.img): stop here, not at the game's
         // first failed read (Echoes of Wisdom crashed 0.3 s after nnMain, GitHub issue #615). Add-on content and system data check their own paths before they mount
         const char *bad = NULL;
-        if (nup_is_spec(dir) || pn_nsp_is_spec(dir)) { if (!(g_mnt[s].img = img_open(dir))) bad = "cannot be used as a NUP package or as dumps (the log line above says why)"; }   // PEANUTS: or a dump spec (peanuts_nsp.h)
+        if (nup_is_spec(dir)) { if (!(g_mnt[s].img = img_open(dir))) bad = "cannot be used as a NUP package (the log line above says why)"; }
         else if (stat(dir, &ist) || !(S_ISDIR(ist.st_mode) || S_ISREG(ist.st_mode))) bad = "are missing: neither a folder nor a RomFS image";
         else if (S_ISREG(ist.st_mode) && !(g_mnt[s].img = img_open(dir))) bad = "are not a complete RomFS image";
         if (bad && soft) {
-            // PEANUTS begin: clear tentative slot fields so a failed soft mount does not leak the slot
-            g_mnt[s].name[0] = 0; g_mnt[s].mount_refs = 0; g_mnt[s].overlay[0] = 0;
-            // PEANUTS end
             pthread_mutex_unlock(&g_lock);
             LOG("[RED] fs mount %s: the files %s %s: answered \"target not found\"", name, dir, bad);
             return RES_TARGET_NOT_FOUND;
         }
         if (bad) die("the game files %s (%s:) %s%s", dir, name, bad, strstr(bad, "missing") ? " (the rom mount is DM_ROMFS, or $DM_ROOT/romfs when DM_ROMFS is unset)" : "");
-        // PEANUTS begin: attach opened image to a detached image slot (g_imgs[])
-        if (g_mnt[s].img) {
-            int si = img_slot_alloc(g_mnt[s].img);
-            if (si < 0) {
-                romfs_image_close(g_mnt[s].img); g_mnt[s].img = NULL;
-                g_mnt[s].name[0] = 0; g_mnt[s].mount_refs = 0; g_mnt[s].overlay[0] = 0;
-                pthread_mutex_unlock(&g_lock);
-                if (soft) return RES_TARGET_NOT_FOUND;
-                die("image table full");
-            }
-            g_mnt[s].img_slot = si;
-        }
-        // PEANUTS end
     }
     int reused = s < g_nmnt; if (!reused) g_nmnt++;
     char shown[sizeof g_mnt[0].dir]; strlcpy(shown, txn ? g_mnt[s].dir : dir, sizeof shown); int ov = g_mnt[s].overlay[0] != 0;   // read under the lock: an Unmount and a later mount may take the entry again
@@ -462,9 +317,49 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
     LOG("fs mount %s: → %s%s%s%s", name, shown, ro || txn_err ? " (read-only)" : txn ? " (transactional save: work directory, swapped in atomically on Commit)" : "", ov ? " (overlay first)" : "", reused ? " (an unmounted entry taken again)" : "");
     return RES_OK;
 }
-// PEANUTS: the RomFS overlay is attached inside the RomFS mount
-static Result mount_ex(const char *name, const char *dir, int ro, int txn, int soft) { return mount_rom_ex(name, dir, ro, txn, soft, 0); }
 static Result mount(const char *name, const char *dir, int ro) { return mount_ex(name, dir, ro, 0, 0); }
+
+// Add-on content under a name the game gives back. On Horizon Unmount releases the name and the next mount under it gets the add-on it names: Pokémon Friends'
+// AocVersionCheker mounts each add-on as "AVCtitle", reads its AocVersion/AocVersion_<label>.json and unmounts it. The host's table keeps its entries, as an open
+// image file names its entry by index (IMG_HANDLE): Unmount marks an add-on's entry released (aoc_release; it keeps its name for the log, and no name lookup matches it, mnt_is), and a later mount of the same image takes that entry back,
+// so cycling through the add-ons does not grow the table. A name still in use keeps its target, as mount_ex does for every mount.
+static Result mount_aoc(const char *name, const char *dir) {
+    {
+        PATH_LOCK(); pthread_mutex_lock(&g_lock);
+        int back = -1;
+        for (int i = 0; i < g_nmnt; i++) {
+            if (mnt_named(&g_mnt[i], name)) { pthread_mutex_unlock(&g_lock); return RES_OK; }
+            if (g_mnt[i].released && !strcmp(g_mnt[i].dir, dir)) back = i;
+        }
+        if (back >= 0) {
+            strlcpy(g_mnt[back].name, name, sizeof g_mnt[0].name); g_mnt[back].released = 0;
+            pthread_mutex_unlock(&g_lock);
+            LOG("fs mount %s: → %s (read-only, the entry it had before its unmount)", name, dir);
+            return RES_OK;
+        }
+        pthread_mutex_unlock(&g_lock);
+    }
+    Result r = mount_ex(name, dir, 1, 0, 1);   // mount_ex logs it (soft: files that no longer open answer "target not found")
+    if (r == RES_OK) {
+        PATH_LOCK(); pthread_mutex_lock(&g_lock);
+        for (int i = g_nmnt - 1; i >= 0; i--) if (mnt_named(&g_mnt[i], name)) { g_mnt[i].aoc = 1; break; }
+        pthread_mutex_unlock(&g_lock);
+    }
+    return r;
+}
+// Unmount of an add-on content mount: the name is released, the entry and its image stay (a handle left open still reads the image it opened). 1 if the name was one
+static int aoc_release(const char *name) {
+    PATH_LOCK(); pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < g_nmnt; i++)
+        if (g_mnt[i].aoc && mnt_named(&g_mnt[i], name)) {
+            g_mnt[i].released = 1;
+            pthread_mutex_unlock(&g_lock);
+            LOG("fs unmount %s: add-on content released (%s)", name, g_mnt[i].dir);
+            return 1;
+        }
+    pthread_mutex_unlock(&g_lock);
+    return 0;
+}
 
 // APFS is case-insensitive by default, Horizon paths are case-sensitive: every component is looked up exactly by guest name.
 // Ordinary host names are unchanged; only when a name collides on the host is a separate physical name chosen, with the guest name stored in an xattr.
@@ -567,21 +462,10 @@ static int root_path(const char *root, const char *rest, char *out, size_t n) {
     }
     return 1;
 }
-const char *dm_rom_redirect(const char *rest) __attribute__((weak));   // PEANUTS: a game's host can ask for another file of the overlay first (hle_mk8_cups.c: an extra track's music)
 static int rom_overlay_path(const mount_t *m, const char *rest, char *out, size_t n) {
     char *roots = strdup(m->overlay);
     if (!roots) die("rom overlay path allocation failed");
     char *save = NULL;
-    const char *alt = dm_rom_redirect ? dm_rom_redirect(rest) : NULL;   // PEANUTS: served only when an overlay folder has it, else the path as asked
-    if (alt) {   // PEANUTS begin
-        char *alt_roots = strdup(m->overlay), *alt_save = NULL;
-        if (!alt_roots) die("rom overlay path allocation failed");
-        for (char *root = strtok_r(alt_roots, ":", &alt_save); root; root = strtok_r(NULL, ":", &alt_save)) {
-            char candidate[1024];
-            if (root_path(root, alt, candidate, sizeof candidate) && !access(candidate, F_OK)) { strlcpy(out, candidate, n); free(alt_roots); free(roots); return 1; }
-        }
-        free(alt_roots);
-    }   // PEANUTS end
     for (char *root = strtok_r(roots, ":", &save); root; root = strtok_r(NULL, ":", &save)) {
         char candidate[1024];
         if (root_path(root, rest, candidate, sizeof candidate) && !access(candidate, F_OK)) {
@@ -621,7 +505,7 @@ static int host_path_ex(const char *p, char *out, size_t n, int *ro, int create)
     if (!c) { errno = ENOENT; return 0; }
     size_t ln = c - p;
     for (int i = 0; i < g_nmnt; i++) {
-        if (strlen(g_mnt[i].name) != ln || strncmp(g_mnt[i].name, p, ln)) continue;
+        if (!mnt_is(&g_mnt[i], p, ln)) continue;
         if (ro) *ro = g_mnt[i].ro;
         char normed[1024]; const char *rest = c + 1;
         if (strstr(rest, "/.")) { if (!norm_rest(rest, normed, sizeof normed)) return 0; rest = normed; }   // only paths with "." components are normalized; the rest walk component by component as before
@@ -672,16 +556,14 @@ static Result err_res(const char *op, const char *path) {
 HLE_FORCE("_ZN2nn2fs22QueryMountRomCacheSizeEPm", "fsp-srv; rom reads the host directory directly, the cache gets only the minimum size", Result, h_fs_QueryRomCache, size_t *out) { *out = 0x1000; return RES_OK; }
 HLE_FORCE("_ZN2nn2fs8MountRomEPKcPvm", "fsp-srv; rom → host RomFS directory", Result, h_fs_MountRom, const char *name, void *cache, size_t sz) { dm_thread_service_request();
     (void)cache; (void)sz; char b[1024];
-    // PEANUTS: DM_NSP_ROMFS=<base dump>[|<update dump>], a diagnostic, mounts rom from the dumps (peanuts_nsp.h, "nsp:" before the value) in place of what DM_ROMFS
-    // names: the one way to run a game from its dumps, as the launcher sets no DM_ROMFS=nsp:... (and its env files do not take DM_ROMFS, a path only it sets)
-    // A value too long for the spec is refused, not cut (a cut path could name another file)
-    char nb[1100]; const char *nd = getenv("DM_NSP_ROMFS");
-    if (nd && *nd && snprintf(nb, sizeof nb, "nsp:%s", nd) >= (int)sizeof nb) {
-        LOG("[RED] fs mount %s: DM_NSP_ROMFS is %zu characters, more than the %zu a dump spec holds: nothing is mounted", name, strlen(nd), sizeof nb - 5);
-        return RES_TARGET_NOT_FOUND;
+    Result r = mount(name, envdir("DM_ROMFS", "romfs", b, sizeof b), 1);
+    if (r == RES_OK && getenv("DM_ROMFS_OVERLAY")) {
+        PATH_LOCK();
+        for (int i = 0; i < g_nmnt; i++) if (mnt_named(&g_mnt[i], name)) {
+            strlcpy(g_mnt[i].overlay, getenv("DM_ROMFS_OVERLAY"), sizeof g_mnt[i].overlay); break;
+        }
     }
-    // PEANUTS: the RomFS overlay is attached inside the RomFS mount
-    return mount_rom_ex(name, nd && *nd ? nb : envdir("DM_ROMFS", "romfs", b, sizeof b), 1, 0, 0, 1);   // the overlay attaches inside the mount, whatever the name
+    return r;
 }
 // SDK 19+ overloads with a program index after the name (Metroid Prime 4: Beyond; a Switch 2 Edition's program 1, which reads program 0's RomFS too: Super Mario Bros. Wonder
 // mounts its own as "content" and the original's as "conorig"). Index n mounts DM_ROMFS_PROGRAM_<n> (a directory or a RomFS / .nup spec, as DM_ROMFS); without one, index 0
@@ -722,7 +604,7 @@ static void romfs_tables(const char *dir, size_t *ndir, size_t *dbytes, size_t *
 static size_t romfs_work_size(const char *dir) {
     size_t ndir = 1, dbytes = 0x18, nfile = 0, fbytes = 0;   // the root directory has an entry with an empty name
     struct stat st;
-    if (nup_is_spec(dir) || pn_nsp_is_spec(dir) || (!stat(dir, &st) && S_ISREG(st.st_mode))) {   // PEANUTS: or a dump spec (peanuts_nsp.h)
+    if (nup_is_spec(dir) || (!stat(dir, &st) && S_ISREG(st.st_mode))) {
         romfs_img *m = img_open(dir);
         if (!m) return 0x1000;
         for (uint64_t k = 1; k < m->n; k++) {
@@ -743,18 +625,8 @@ static int aoc_dir(char *dir, size_t n, int index) {
         if (!(base && *base && snprintf(dir, n, "%s/%d.%s", base, index, ext) < (int)n)) break;
         if (!stat(dir, &st) && S_ISREG(st.st_mode)) return snprintf(dir, n, "%s/%d.%s:aoc/%d", base, index, ext, index) < (int)n;
         char t[512]; ssize_t L = readlink(dir, t, sizeof t - 1); int fd;
-        if (L > 0 && (t[L] = 0, nup_fd_spec(t, &fd) > 0)) {
-            int ok = snprintf(dir, n, "%s:aoc/%d", t, index) < (int)n;
-#ifdef DM_NSP_DIRECT
-            // PEANUTS: <index>.nsp linked to the launcher's descriptor of a dump whose name does not end in ".nsp" (an XCI, "DLC.NSP"): no spec of upstream's reader
-            // (nup_is_spec), so img_open's second try never came; the dumps' reader takes the descriptor itself (peanuts_nsp.h "nsp:<file>|aoc/<index>")
-            if (ok && x && !nup_is_spec(dir)) ok = snprintf(dir, n, "nsp:%s|aoc/%d", t, index) < (int)n;
-#endif
-            return ok;
-        }
+        if (L > 0 && (t[L] = 0, nup_fd_spec(t, &fd) > 0)) return snprintf(dir, n, "%s:aoc/%d", t, index) < (int)n;
     }
-    // PEANUTS: an <index>.nsp that is the add-on's own dump (encrypted, not upstream's plaintext NSP) is found by the loop above too and read through the dumps'
-    // reader where the plaintext reader refuses it (img_open)
     if (base && *base && snprintf(dir, n, "%s/%d.img", base, index) < (int)n && !stat(dir, &st) && S_ISREG(st.st_mode)) return 1;
     return base && *base && snprintf(dir, n, "%s/%d", base, index) < (int)n && !stat(dir, &st) && S_ISDIR(st.st_mode);
 }
@@ -767,12 +639,13 @@ int dm_aoc_usable(int index) {
         LOG("[RED] aoc: add-on content %d in DM_AOC_DIR=%s is neither a folder, a RomFS image nor a .nup that is there: the game runs without it", index, base ? base : "unset");
         return 0;
     }
-    if (nup_is_spec(dir) || pn_nsp_is_spec(dir) || (!stat(dir, &st) && S_ISREG(st.st_mode))) {   // PEANUTS: or a dump spec (peanuts_nsp.h)
+    if (nup_is_spec(dir) || (!stat(dir, &st) && S_ISREG(st.st_mode))) {
         romfs_img *m = img_open(dir);   // a red line says why when it does not open
         if (!m) { LOG("[RED] aoc: add-on content %d (%s) cannot be read (the line above says why): the game runs without it", index, dir); return 0; }
         romfs_image_close(m);
-    } else if (stat(dir, &st)) {   // PEANUTS: what aoc_dir named is neither a spec nor a path that is there (a link to a descriptor no reader takes): not owned, where it counted as owned and then did not mount
-        LOG("[RED] aoc: add-on content %d (%s) is neither a package, a dump nor a folder that is there: the game runs without it", index, dir); return 0;
+    } else if (stat(dir, &st)) {   // neither a package spec nor a path that is there: a link to the launcher's descriptor of a file whose name no reader takes
+        // (it does not end in ".nup" or ".nsp", e.g. "DLC.NSP"). It counted as owned and then did not mount
+        LOG("[RED] aoc: add-on content %d (%s) is neither a package, a RomFS image nor a folder that is there: the game runs without it", index, dir); return 0;
     }
     return 1;
 }
@@ -787,37 +660,19 @@ HLE_FORCE("_ZN2nn2fs17MountAddOnContentEPKciPvm", "fsp-srv; add-on content → D
         LOG("fs mount add-on content %s: index %d does not exist (DM_AOC_DIR=%s)", name, index, getenv("DM_AOC_DIR") ? getenv("DM_AOC_DIR") : "unset");
         return RES_TARGET_NOT_FOUND;
     }
-    Result r = mount_ex(name, dir, 1, 0, 1);   // mount_ex logs it; files that no longer open answer "target not found" (soft), never a FATAL
-    // PEANUTS begin: a mod's files for this add-on (DM_AOC_OVERLAY_<index>, dev.peanuts.mods.ModRuntime) are read first, as DM_ROMFS_OVERLAY's are for rom (#633).
-    // The cache size above leaves files a mod adds out: the host never uses the cache, and a size too large is what broke Mario Kart 8 Deluxe's add-on heap
-    char key[40]; snprintf(key, sizeof key, "DM_AOC_OVERLAY_%d", index); const char *ov = getenv(key);
-    if (r == RES_OK && ov && *ov) {
-        { PATH_LOCK(); for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) { strlcpy(g_mnt[i].overlay, ov, sizeof g_mnt[i].overlay); break; } }
-        LOG("fs mount %s: add-on content %d reads %s first", name, index, ov);
-    }
-    // PEANUTS end
-    return r;
+    return mount_aoc(name, dir);   // mount_ex logs it; files that no longer open answer "target not found" (soft), never a FATAL
 }
-// System data archives are firmware content, which the host does not have. The one a game has needed so far is 0100000000000802, MiiModel (Mario Kart 8 Deluxe mounts it as MiiResource: and
-// builds Mii heads from it at boot, for the title screen's demo race): the host writes a stand-in with every part empty (hle_mii.c dm_mii_standin) into <DM_TEMP>_sysdata/<id> and mounts it
-// read-only. Any other archive answers "target not found", as for a title that is not installed
+// System data archives are firmware content, which the host does not have. The two Mii model archives are the host's stand-in, one directory of files in their shared layout with
+// every part blank (hle_mii.c dm_mii_standin), written into <DM_TEMP>_sysdata/mii and mounted read-only: the Switch's MiiModel, 0100000000000802 (Mario Kart 8 Deluxe mounts it as
+// MiiResource: and builds Mii heads from it at boot, for the title screen's demo race), and the Switch 2's, 0400000000000849 (Nintendo Switch Sports Resort mounts it as MiiResource:;
+// refused, the game went on with an empty Mii resource and, minutes later in two-player Avioneta, read its texture file's part sizes through a null pointer, main+0x1cdcfb4 under
+// main+0x1cd2e30). Any other archive answers "target not found", as for a title that is not installed
 #define SYSDATA_MIIMODEL 0x0100000000000802ull
+#define SYSDATA_MIIMODEL_SW2 0x0400000000000849ull
 int dm_mii_standin(const char *dir);
-// PEANUTS begin: DM_MII_MODEL=<folder> (the Android app: MiiModel extracted from the player's firmware beside its shared fonts, nximport.c font_try_mii): the real
-// MiiModel, mounted as it is, so Mario Kart 8 Deluxe draws Mii heads. The stand-in only when the folder lacks one of the six files the SDK reads whole
-static int sysdata_real_mii(char *dir, size_t n) {
-    static const char *need[] = {"NXTextureLowLinear.dat", "NXTextureLowSRGB.dat", "NXTextureMidLinear.dat", "NXTextureMidSRGB.dat", "ShapeMid.dat", "ShapeHigh.dat"};
-    const char *e = getenv("DM_MII_MODEL"); struct stat st;
-    if (!e || !*e || snprintf(dir, n, "%s", e) >= (int)n) return 0;
-    for (int i = 0; i < 6; i++) { char p[1200]; snprintf(p, sizeof p, "%s/%s", e, need[i]); if (stat(p, &st) || !S_ISREG(st.st_mode) || !st.st_size) return 0; }
-    static int logged; if (!logged++) LOG("mii: MiiModel system data from the firmware in %s (DM_MII_MODEL)", e);
-    return 1;
-}
-// PEANUTS end
 static int sysdata_dir(char *dir, size_t n, uint64_t id) {
     char t[1024];
-    if (id == SYSDATA_MIIMODEL && sysdata_real_mii(dir, n)) return 1;   // PEANUTS: the firmware's MiiModel first
-    if (id != SYSDATA_MIIMODEL || snprintf(dir, n, "%s_sysdata/%016llx", envdir("DM_TEMP", "run/platform/temp", t, sizeof t), (unsigned long long)id) >= (int)n) return 0;
+    if ((id != SYSDATA_MIIMODEL && id != SYSDATA_MIIMODEL_SW2) || snprintf(dir, n, "%s_sysdata/mii", envdir("DM_TEMP", "run/platform/temp", t, sizeof t)) >= (int)n) return 0;
     return dm_mii_standin(dir);
 }
 HLE_FORCE("_ZN2nn2fs29QueryMountSystemDataCacheSizeEPmNS_3ncm12SystemDataIdE", "fsp-srv; system data reads the host directory directly, the cache is the size of its RomFS file table", Result, h_fs_QuerySysDataCache, size_t *out, uint64_t id) {
@@ -825,24 +680,25 @@ HLE_FORCE("_ZN2nn2fs29QueryMountSystemDataCacheSizeEPmNS_3ncm12SystemDataIdE", "
     *out = sysdata_dir(dir, sizeof dir, id) ? romfs_work_size(dir) : 0x1000;
     return RES_OK;
 }
-HLE_FORCE("_ZN2nn2fs15MountSystemDataEPKcNS_3ncm12SystemDataIdEPvm", "fsp-srv; system data: the host's MiiModel stand-in, nothing else", Result, h_fs_MountSysData, const char *name, uint64_t id, void *cache, size_t sz) {
+HLE_FORCE("_ZN2nn2fs15MountSystemDataEPKcNS_3ncm12SystemDataIdEPvm", "fsp-srv; system data: the host's stand-in for the Switch's and the Switch 2's Mii model data, nothing else", Result, h_fs_MountSysData, const char *name, uint64_t id, void *cache, size_t sz) {
     (void)cache; (void)sz; char dir[1024];
     if (!sysdata_dir(dir, sizeof dir, id)) { LOG("[RED] fs mount system data %s: the host has no %016llx", name, (unsigned long long)id); return RES_TARGET_NOT_FOUND; }
     return mount(name, dir, 1);
 }
-// IsMounted: the original SDK checks its own mount table, which stays empty because the host takes over mounting. Engage (IL2CPP) uses it to check whether "rom:" is mounted before opening a file; a "no" fails with an invalid-parameter error (0x57) and global-metadata.dat cannot be opened
-HLE_FORCE("_ZN2nn2fs9IsMountedEPKc", "fsp-srv; looks up the host mount table", int, h_fs_IsMounted, const char *name) {   // bool in w0: 1 / 0
+static int host_mounted(const char *name) {
     PATH_LOCK();
-    for (int i = 0; name && i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) return 1;
+    for (int i = 0; name && i < g_nmnt; i++) if (mnt_named(&g_mnt[i], name)) return 1;
     return 0;
 }
+// IsMounted: the original SDK checks its own mount table, which the host's mounts never enter. Engage (IL2CPP) uses it to check whether "rom:" is mounted before opening a file; a "no" fails with an invalid-parameter error (0x57) and global-metadata.dat cannot be opened
+HLE_FORCE("_ZN2nn2fs9IsMountedEPKc", "fsp-srv; looks up the host mount table", int, h_fs_IsMounted, const char *name) { return host_mounted(name); }   // bool in w0: 1 / 0
 // IsPathMounted / GetPathLengthMax: the SDK's C library (nnmusl) checks every path with them before it calls nn::fs (sdk+0x8ef50, under open / stat / opendir), and the original SDK answers from
 // its own empty mount table. Ace Attorney Investigations Collection (Unity 2022 IL2CPP): File.Exists → SystemNative_Stat → stat → open failed with no nn::fs call at all, so Addressables
 // never found StreamingAssets/aa/settings.json and the game crashed on a null asset (main+0x31100ec; found by armyja, GitHub issue #18). The mount name is the part before ':', as in FindFileSystem
 HLE_FORCE("_ZN2nn2fs13IsPathMountedEPKc", "fsp-srv; looks up the host mount table", int, h_fs_IsPathMounted, const char *path) {   // bool in w0: 1 / 0
     const char *c = path ? strchr(path, ':') : NULL;
     PATH_LOCK();
-    for (int i = 0; c && i < g_nmnt; i++) if (strlen(g_mnt[i].name) == (size_t)(c - path) && !strncmp(g_mnt[i].name, path, c - path)) return 1;
+    for (int i = 0; c && i < g_nmnt; i++) if (mnt_is(&g_mnt[i], path, (size_t)(c - path))) return 1;
     if (g_flag.fs) LOG("fs path not mounted: %s", path ? path : "(null)");
     return 0;
 }
@@ -859,38 +715,6 @@ HLE_FORCE("_ZN2nn2fs21GetUtf16PathLengthMaxEPbPmPKc", "fsp-srv; host mounts have
 HLE_FORCE("_ZN2nn2fs26GetUtf16EntryNameLengthMaxEPbPmPKc", "fsp-srv; host mounts have no UTF-16 entry name limit", Result, h_fs_GetUtf16EntryNameLengthMax, uint8_t *limited, uint64_t *out, const char *path) {
     (void)path; *limited = 0; *out = 0x300; return RES_OK;
 }
-// PEANUTS begin: the SD card. Mods with code use it: Cobalt (Fire Emblem Engage, an exlaunch module) reads its mods from sd:/engage/mods and writes sd:/engage/config,
-// Skyline mounts it for its log. DM_SDCARD is the game's own folder for it and takes the writes; the enabled mods' SD card files are read first (DM_SDCARD_OVERLAY,
-// ':'-separated, first folder with the file wins, as the RomFS overlay). A write to a file a mod has changes the mod's copy, as on a console's card
-// The mods' folders are made in the card's own folder too (folders only): a path the game creates is looked up there, and its parent folder may be a mod's
-// (Cobalt writes sd:/engage/config/..., where sd:/engage comes from Cobalt's own SD card files)
-static void sd_mirror_dirs(const char *from, const char *to) {
-    DIR *d = opendir(from); if (!d) return;
-    struct dirent *e;
-    while ((e = readdir(d))) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        char a[1024], b[1024]; struct stat st;
-        if (snprintf(a, sizeof a, "%s/%s", from, e->d_name) >= (int)sizeof a || snprintf(b, sizeof b, "%s/%s", to, e->d_name) >= (int)sizeof b) continue;
-        if (stat(a, &st) || !S_ISDIR(st.st_mode)) continue;
-        mkdir(b, 0755); sd_mirror_dirs(a, b);
-    }
-    closedir(d);
-}
-static Result mount_sd(const char *name) {
-    char b[1024]; const char *d = envdir("DM_SDCARD", "run/platform/sdcard", b, sizeof b), *ov = getenv("DM_SDCARD_OVERLAY");
-    mkdir(d, 0755);
-    char *roots = ov ? strdup(ov) : NULL, *save = NULL;
-    for (char *r = roots ? strtok_r(roots, ":", &save) : NULL; r; r = strtok_r(NULL, ":", &save)) sd_mirror_dirs(r, d);
-    free(roots);
-    return mount_rom_ex(name, d, 0, 0, 0, 2);
-}
-HLE_FORCE("_ZN2nn2fs19MountSdCardForDebugEPKc", "fsp-srv; the SD card → host directory DM_SDCARD, the mods' SD card files first", Result, h_fs_MountSdDebug, const char *name) {
-    dm_thread_service_request(); return mount_sd(name);
-}
-HLE_FORCE("_ZN2nn2fs11MountSdCardEPKc", "fsp-srv; the SD card → host directory DM_SDCARD, the mods' SD card files first", Result, h_fs_MountSd, const char *name) {
-    dm_thread_service_request(); return mount_sd(name);
-}
-// PEANUTS end
 HLE_FORCE("_ZN2nn2fs21MountTemporaryStorageEPKc", "fsp-srv; temporary storage → host directory", Result, h_fs_MountTemp, const char *name) {
     char b[1024]; return mount(name, envdir("DM_TEMP", "run/platform/temp", b, sizeof b), 0);
 }
@@ -934,7 +758,6 @@ HLE_FORCE("_ZN2nn2fs14ExtendSaveDataERKNS_7account3UidEll", "fsp-srv; extend sav
 // (the fs unit tests); the host's strong ones replace them
 __attribute__((weak)) int dm_account_save_dir(const void *uid, const char *base, char *out, size_t cap) { (void)uid; snprintf(out, cap, "%s", base); return 1; }
 __attribute__((weak)) int dm_account_users(void) { return 1; }
-__attribute__((weak)) void crash_dump_now(const char *why) { LOG("state dump asked (%s): no dump in this build (crash.c not linked)", why); }   // PEANUTS: save watch; crash.c has the real one
 static int user_save_dir(const void *uid, char *dd, size_t cap) {
     const char *d = getenv("DM_SAVE");
     if (!d) die("DM_SAVE is not set: point it at a writable copy of a save directory");
@@ -986,59 +809,57 @@ HLE_FORCE("_ZN2nn2fs20ExtendDeviceSaveDataEll", "fsp-srv; extend device save dat
 // The restore flag marks save data the system restored from a backup (cloud save data backup), which a game may check once and then clear with the commit option below; the host never restores
 HLE_FORCE("_ZN2nn2fs22GetSaveDataRestoreFlagEPbPKc", "fsp-srv; save data restored from a backup: never", Result, h_fs_RestoreFlag, uint8_t *out, const char *name) { (void)name; *out = 0; return RES_OK; }
 static _Atomic uint64_t g_save_commits;   // number of successful commits (used by the front end when going to background to wait for "the game's current save has been committed")
-// PEANUTS: save watch (DM_SAVE_WATCH, DM_SAVE_DUMP_AFTER)
-static _Atomic uint64_t g_last_commit_ns;   // when the last commit ended (save_watch)
-// A save that never ends: the game's save manager writes its files, then waits for something before (or after) it Commits, and its saving icon stays on. The host log shows nothing then: every
-// request the game made was answered. This thread watches the save transactions and dumps what every guest thread is waiting on (the same dump as DM_CTL dump, crash.c), once, when
-//   - a transaction has had writes for DM_SAVE_WATCH seconds (default 0 = off; 10 for a diagnostic run) and no Commit, and again at five times that; or
-//   - DM_SAVE_DUMP_AFTER=<s> (default 0, off): s seconds after each commit, to see a save manager that waits after its Commit.
-// It only reads and logs. The dump suspends each thread for a moment, so the second switch is for a run made to find the cause.
-static void *save_watch_main(void *arg) {
-    (void)arg;
-    const char *e = getenv("DM_SAVE_WATCH"); long lim = e && *e ? atol(e) : 0;
-    const char *a = getenv("DM_SAVE_DUMP_AFTER"); long aft = a && *a ? atol(a) : 0;
-    if (lim <= 0 && aft <= 0) return NULL;
-    uint64_t seen_w[MAX_MOUNT] = {0}, seen_w2[MAX_MOUNT] = {0}, seen_c = 0; int after_done = 1;
-    for (;;) {
-        sleep(1);
-        uint64_t now = plat_clock_ns(CLOCK_MONOTONIC);
-        for (int i = 0; lim > 0 && i < g_nmnt && i < MAX_MOUNT; i++) {
-            if (g_mnt[i].txn_root != i || !g_mnt[i].commit[0]) continue;
-            uint64_t fw = atomic_load(&g_mnt[i].first_write_ns);
-            if (!fw || now < fw) continue;
-            uint64_t age = (now - fw) / 1000000000ull;
-            if ((long)age >= lim && seen_w[i] != fw) { seen_w[i] = fw;
-                LOG("[RED] save: %s has had save writes for %llu s and no Commit (%d save writes, %llu commits so far): thread state follows", g_mnt[i].name, (unsigned long long)age, atomic_load(&g_save_writes), (unsigned long long)atomic_load(&g_save_commits));
-                crash_dump_now("save writes without Commit"); }
-            else if ((long)age >= lim * 5 && seen_w2[i] != fw) { seen_w2[i] = fw;
-                LOG("[RED] save: %s still has no Commit after %llu s: thread state follows", g_mnt[i].name, (unsigned long long)age);
-                crash_dump_now("save writes without Commit, again"); }
-        }
-        uint64_t c = atomic_load(&g_save_commits);
-        if (aft > 0 && c != seen_c) { seen_c = c; after_done = 0; }
-        if (aft > 0 && !after_done) { uint64_t lc = atomic_load(&g_last_commit_ns);
-            if (lc && now >= lc && (long)((now - lc) / 1000000000ull) >= aft) { after_done = 1;
-                LOG("save: %ld s since commit #%llu: thread state follows (DM_SAVE_DUMP_AFTER)", aft, (unsigned long long)c);
-                crash_dump_now("after a save commit"); } }
-    }
-    return NULL;
-}
-static pthread_once_t g_save_watch_once = PTHREAD_ONCE_INIT;
-static void save_watch_start(void) { pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED); pthread_create(&t, &at, save_watch_main, NULL); pthread_attr_destroy(&at); }
 uint64_t dm_fs_commit_count(void) { return atomic_load(&g_save_commits); }
-// PEANUTS: the commit folder is mid-update while a failed commit's journal (.pend1 / .pend2) is pending: recover it, then say whether a marker remains (a clone of it would be a mix)
-static int save_journal_pending(const char *dir) {
-    plat_swap_recover(dir);
-    char pm[1200]; snprintf(pm, sizeof pm, "%s.pend1", dir); if (!access(pm, F_OK)) return 1;
-    snprintf(pm, sizeof pm, "%s.pend2", dir); return !access(pm, F_OK);
-}
 // The cloud sender's copy of a committed save (save_sync.c): a Commit holds both locks for its clone and swap, so the clone taken under them is one whole committed version
 int dm_fs_clone_committed(const char *dir, const char *to) {
     PATH_LOCK(); pthread_mutex_lock(&g_lock);
-    int r, e;
-    if (save_journal_pending(dir)) { r = -1; e = EIO; } else { r = plat_clone_tree(dir, to); e = errno; }   // PEANUTS: never upload the half state of a commit that failed after its marker
+    int r = plat_clone_tree(dir, to), e = errno;
     pthread_mutex_unlock(&g_lock);
     errno = e; return r;
+}
+// Deduplicate repeated commit failures on the same .new path (e.g. a leftover directory the app lacks permission to remove) so a retry loop does not flood the log. Caller holds g_lock.
+enum { COMMIT_ERR_NONE = 0, COMMIT_ERR_CLEAR, COMMIT_ERR_CLONE, COMMIT_ERR_SWAP };
+#define COMMIT_ERR_MAX 32
+typedef struct {
+    char path[1100];
+    int kind, err;
+    uint64_t count, next_log;
+} commit_err_t;
+static commit_err_t g_commit_err[COMMIT_ERR_MAX];
+static int g_ncommit_err;
+static commit_err_t *commit_err_find(const char *path, int create) {
+    for (int i = 0; i < g_ncommit_err; i++)
+        if (!strcmp(g_commit_err[i].path, path)) return &g_commit_err[i];
+    if (!create || g_ncommit_err >= COMMIT_ERR_MAX) return NULL;
+    commit_err_t *e = &g_commit_err[g_ncommit_err++];
+    memset(e, 0, sizeof *e);
+    strlcpy(e->path, path, sizeof e->path);
+    return e;
+}
+static void commit_err_emit(const char *path, int kind, int err) {
+    if (kind == COMMIT_ERR_CLEAR) LOG("[RED] save commit: cannot clear the %s left over errno=%d (committed version unchanged)", path, err);
+    else if (kind == COMMIT_ERR_CLONE) LOG("[RED] save commit: clonefile %s failed errno=%d (committed version unchanged)", path, err);
+    else LOG("[RED] save commit: atomic swap failed errno=%d (committed version unchanged)", err);
+}
+static void commit_err_log(const char *path, int kind, int err) {
+    commit_err_t *e = commit_err_find(path, 1);
+    if (!e) { commit_err_emit(path, kind, err); return; }
+    if (e->count && e->kind == kind && e->err == err) {
+        if (++e->count == e->next_log) {
+            LOG("[RED] save commit: %s still failing (errno=%d, %llu times so far)", path, err, (unsigned long long)e->count);
+            e->next_log = e->next_log <= UINT64_MAX / 10 ? e->next_log * 10 : UINT64_MAX;
+        }
+        return;
+    }
+    if (e->count > 1) LOG("save commit: %s previous error (errno=%d) occurred %llu times", path, e->err, (unsigned long long)e->count);
+    e->kind = kind; e->err = err; e->count = 1; e->next_log = 10;
+    commit_err_emit(path, kind, err);
+}
+static void commit_err_clear(const char *path) {
+    commit_err_t *e = commit_err_find(path, 0);
+    if (!e || !e->count) return;
+    if (e->count > 1) LOG("save commit: %s cleared after %llu failed attempts (last errno=%d)", path, (unsigned long long)e->count, e->err);
+    e->kind = COMMIT_ERR_NONE; e->err = 0; e->count = 0; e->next_log = 0;
 }
 // Both Commit overloads share this transaction engine. Caller holds the path
 // and mount locks; front-end failure notification is delivered after unlocking.
@@ -1046,11 +867,8 @@ static Result commit_mount_locked(int i, int *notify_error) {
     int txn = g_mnt[i].txn_root;
     if (txn < 0 || txn >= g_nmnt) return RES_FAIL;
     pthread_once(&g_txn_lock_once, txn_locks_init);
-    // PEANUTS: save watch (DM_SAVE_WATCH, DM_SAVE_DUMP_AFTER)
-    uint64_t tl0 = plat_clock_ns(CLOCK_MONOTONIC);
     pthread_rwlock_wrlock(&g_txn_lock[txn]);
     pthread_rwlock_t *txn_guard __attribute__((cleanup(txn_unlock))) = &g_txn_lock[txn];
-    { uint64_t w = (plat_clock_ns(CLOCK_MONOTONIC) - tl0) / 1000000; if (w >= 500) LOG("save commit: waited %llu ms for a save write in progress", (unsigned long long)w); }
     uint64_t tc1 = plat_clock_ns(CLOCK_MONOTONIC), tw0 = atomic_exchange(&g_mnt[txn].first_write_ns, 0);
     int perr = atomic_exchange(&g_mnt[txn].poison, 0);
     if (perr) {                                                         // a write failed in this transaction: refuse the commit, discard the working directory
@@ -1068,11 +886,10 @@ static Result commit_mount_locked(int i, int *notify_error) {
         for (int k = 0; k < 65536; k++) nopen += atomic_load(&g_ftxn[k]) == token;   // these handles point into the deleted old working directory after re-cloning
         // First clone the committed version into a sibling temporary directory; once that succeeds, atomically swap it with the tainted work directory and delete the swapped-out one. If any step fails, do not exit: the work directory stays and the "tainted" mark is put back
         // (the next commit is refused again and recloning is retried); the committed version is unchanged (before, the work directory was deleted first and then recloned, and a failed clone called die, so with a full disk the process exited and the work directory was gone)
-        char re[1100]; snprintf(re, sizeof re, "%s.re", g_mnt[i].dir); int rerr = 0, sr;
+        char re[1100]; snprintf(re, sizeof re, "%s.re", g_mnt[i].dir); int rerr = 0;
         if (!access(re, F_OK) && rm_tree(re)) rerr = errno ? errno : EIO;
-        else if (save_journal_pending(g_mnt[i].commit)) rerr = EIO;   // PEANUTS: an unfinished journal: the commit folder is a mix until it is finished, so no reclone from it (the work directory stays tainted)
         else if (dm_fs_test_fail("reclone") || plat_clone_tree(g_mnt[i].commit, re)) { rerr = errno ? errno : EIO; rm_tree(re); }
-        else if ((sr = plat_rename_swap(re, g_mnt[i].dir))) { rerr = errno ? errno : EIO; if (sr != -2) rm_tree(re); }   // PEANUTS: -2 keeps re for its journal
+        else if (plat_rename_swap(re, g_mnt[i].dir)) { rerr = errno ? errno : EIO; rm_tree(re); }
         else rm_tree(re);                                               // the swapped-out tainted work directory
         if (rerr) { save_poison_txn(txn, perr); LOG("[RED] save transaction: recloning the work directory failed errno=%d -- the work directory is left as it is and stays tainted (the next commit is refused again and retries), the committed version is unchanged", rerr); }
         LOG("[RED] save commit refused: a save write failed in this transaction errno=%d (0-byte files in the work directory: %s); the committed version is unchanged, the work directory %s%s", perr, tl ? torn + 1 : "none", rerr ? "could not be recloned (see the previous line)" : "was recloned from the committed version", nopen ? "; [RED] save files are still open" : "");
@@ -1080,31 +897,30 @@ static Result commit_mount_locked(int i, int *notify_error) {
         return RES_FAIL;
     }
     char neu[1100]; snprintf(neu, sizeof neu, "%s.new", g_mnt[i].commit);
-    Result r = RES_OK; int sr;
-    if (save_journal_pending(g_mnt[i].commit)) { LOG("[RED] save commit: an earlier commit's journal (%s.pend1 / .pend2) could not be finished; this commit is refused (it is finished at the next mount)", g_mnt[i].commit); r = RES_FAIL; }   // PEANUTS
-    else if (!access(neu, F_OK) && rm_tree(neu)) { LOG("[RED] save commit: cannot clear the %s left over errno=%d (committed version unchanged)", neu, errno); r = RES_FAIL; }
-    else if (plat_clone_changed(g_mnt[i].dir, g_mnt[i].commit, neu)) {   // PEANUTS: a copy of what changed (#571)
-        LOG("[RED] save commit: clonefile %s failed errno=%d (committed version unchanged)", neu, errno); r = RES_FAIL; }
-    else if ((sr = plat_rename_swap(neu, g_mnt[i].commit))) {   // PEANUTS: -2: failed after the journal marker, so neu stays for the roll-forward
-        LOG("[RED] save commit: %s errno=%d", sr == -2 ? "the in-place update failed after its journal marker (it is finished at the next commit or mount)" : "atomic swap failed (committed version unchanged)", errno);
-        if (sr != -2) rm_tree(neu);
-        r = RES_FAIL; }
-    else rm_tree(neu);                                                  // PEANUTS: what the swap left in .new (empty on Android, the old version on the Mac)
+    Result r = RES_OK;
+    if (swap_journal_left(g_mnt[i].commit)) plat_swap_recover(g_mnt[i].commit);   // a swap an earlier commit of this run left part way: finished first, never its .new cleared
+    if (swap_journal_left(g_mnt[i].commit)) { LOG("[RED] save commit: an unfinished save swap journal is left beside %s: refused, the save and its .new are kept for the next start's recovery", g_mnt[i].commit); r = RES_FAIL; }
+    else if (!access(neu, F_OK) && rm_tree(neu)) { commit_err_log(neu, COMMIT_ERR_CLEAR, errno); r = RES_FAIL; }
+    else if (plat_clone_tree(g_mnt[i].dir, neu)) { commit_err_log(neu, COMMIT_ERR_CLONE, errno); r = RES_FAIL; }
+    else if (dm_fs_test_fail("commitsync") || sync_tree(neu)) { LOG("[RED] save commit: the new version %s could not be written to the storage (fsync errno=%d; committed version unchanged)", neu, errno); rm_tree(neu); r = RES_FAIL; }
+    else if (plat_rename_swap(neu, g_mnt[i].commit)) {
+        int e = errno;
+        if (swap_journal_left(g_mnt[i].commit)) LOG("[RED] save commit: the file-level swap stopped part way errno=%d: %s and its journal are kept, the next start (or commit) finishes it", e, neu);
+        else { commit_err_log(neu, COMMIT_ERR_SWAP, e); rm_tree(neu); }
+        r = RES_FAIL;
+    } else { sync_dir_of(g_mnt[i].commit); sync_one(g_mnt[i].commit); rm_tree(neu); }   // the swap on the storage before the old version (swapped out into .new) goes
     // Timing readouts (integer microseconds, no floating point): how long the clone + atomic swap took; how long in total from this transaction's first save write to the end of the commit (the game writing files + the commit; 0 = no save write in this transaction)
-    static int n; if (r == RES_OK) { uint64_t tc2 = plat_clock_ns(CLOCK_MONOTONIC);
+    static int n; if (r == RES_OK) { commit_err_clear(neu); uint64_t tc2 = plat_clock_ns(CLOCK_MONOTONIC);
         LOG("save commit #%d: %s swapped atomically into %s (%d save writes so far) (clone + swap %llu us, since this transaction's first write %llu us)", ++n, g_mnt[i].dir, g_mnt[i].commit, atomic_load(&g_save_writes),
-            // PEANUTS: save watch (DM_SAVE_WATCH, DM_SAVE_DUMP_AFTER)
-            (unsigned long long)((tc2 - tc1) / 1000), (unsigned long long)(tw0 ? (tc2 - tw0) / 1000 : 0)); atomic_fetch_add(&g_save_commits, 1); atomic_store(&g_last_commit_ns, tc2);
+            (unsigned long long)((tc2 - tc1) / 1000), (unsigned long long)(tw0 ? (tc2 - tw0) / 1000 : 0)); atomic_fetch_add(&g_save_commits, 1);
         save_sync_committed();   // wakes the cloud sender, which clones the committed save through dm_fs_clone_committed above (save_sync.h)
     }
     return r;
 }
-void dm_save_commit_extra(const char *name, const char *work_dir) __attribute__((weak));   // PEANUTS: writes a host part's file into a save's working folder before it is committed
 HLE_FORCE("_ZN2nn2fs6CommitEPKc", "fsp-srv; transactional save: the whole work directory tree is cloned, then swapped atomically with the committed directory (renamex_np RENAME_SWAP)", Result, h_fs_Commit, const char *name) { dm_thread_service_request();
     PATH_LOCK(); pthread_mutex_lock(&g_lock);
-    int i = 0; while (i < g_nmnt && strcmp(g_mnt[i].name, name)) i++;
+    int i = 0; while (i < g_nmnt && !mnt_named(&g_mnt[i], name)) i++;
     if (i == g_nmnt || !g_mnt[i].commit[0]) { pthread_mutex_unlock(&g_lock); return RES_OK; }   // non-transactional mount: nothing to commit
-    if (dm_save_commit_extra) dm_save_commit_extra(name, g_mnt[i].dir);   // PEANUTS: a host part's own file joins this commit (hle_mk8_cups.c: the extra tracks' records)
     int notify_error = 0; Result r = commit_mount_locked(i, &notify_error);
     pthread_mutex_unlock(&g_lock);
     if (notify_error) front_save_failed(notify_error);
@@ -1122,7 +938,7 @@ HLE_FORCE("_ZN2nn2fs6CommitEPKPKci", "fsp-srv; commit a validated mount list sha
     int target = -1, notify_error = 0; Result r = RES_FAIL;
     for (int k = 0; k < count; k++) {
         if (!names[k] || strnlen(names[k], sizeof g_mnt[0].name) == sizeof g_mnt[0].name) goto out;
-        int i = 0; while (i < g_nmnt && strcmp(g_mnt[i].name, names[k])) i++;
+        int i = 0; while (i < g_nmnt && !mnt_named(&g_mnt[i], names[k])) i++;
         if (i == g_nmnt || g_mnt[i].ro) goto out;
         if (!g_mnt[i].commit[0]) continue;
         if (target >= 0 && (strcmp(g_mnt[target].commit, g_mnt[i].commit) || strcmp(g_mnt[target].dir, g_mnt[i].dir))) {
@@ -1141,38 +957,56 @@ out:
 HLE_FORCE("_ZN2nn2fs6CommitEPKcRKNS0_12CommitOptionE", "fsp-srv; same as Commit (the option only clears the restore flag)", Result, h_fs_CommitOpt, const char *name, const void *opt) { (void)opt; return h_fs_Commit(name); }
 // SDK 11's old name: CommitSaveData(mount name) is the later Commit (Metroid Dread)
 HLE_FORCE("_ZN2nn2fs14CommitSaveDataEPKc", "fsp-srv; same as Commit (SDK 11's old name)", Result, h_fs_CommitSaveData, const char *name) { return h_fs_Commit(name); }
-// PEANUTS begin: Unmount frees a non-save mount when its mount_refs reaches 0 (detaching any image to g_imgs[] so the mount slot is immediately reusable while open handles stay valid);
-// with more than one user (dm_account_users >= 2), Unmount also frees a save's name (dropping uncommitted writes), while with one user save Unmount stays a no-op
-HLE_FORCE("_ZN2nn2fs7UnmountEPKc", "fsp-srv; frees a non-save mount (closing its image once open files close); with more than one user, frees a save's name (dropping uncommitted writes)", void, h_fs_Unmount, const char *name) {
-    if (!name || !*name) return;
-    PATH_LOCK(); pthread_mutex_lock(&g_lock);
-    int multi = dm_account_users() >= 2;
-    int detach_si = -1;
-    for (int i = 0; i < g_nmnt; i++) {
-        if (strcmp(g_mnt[i].name, name)) continue;
-        if (g_mnt[i].save) {
-            if (!multi) continue;
-            LOG("fs unmount %s (save %s)", name, g_mnt[i].commit[0] ? g_mnt[i].commit : g_mnt[i].dir);
-            g_mnt[i].name[0] = 0;
-        } else {
-            if (--g_mnt[i].mount_refs > 0) continue;
-            LOG("fs unmount %s (%s)", name, g_mnt[i].dir);
-            g_mnt[i].name[0] = 0;
-            g_mnt[i].overlay[0] = 0;
-            g_mnt[i].img = NULL;
-            detach_si = g_mnt[i].img_slot;
-            g_mnt[i].img_slot = -1;
-        }
+// Unmount of a host mount: a save's name is freed, so the next MountSaveData under it mounts that user's save (Super Mario Bros. Wonder unmounts "save" and mounts it again
+// for the user whose save file it opens: a permanent table kept the first user's save under the name, and every user's save file was the first user's). What was not committed
+// is dropped, as on Horizon. An add-on content mount's name is released (aoc_release, mount_aoc: a game may mount the next add-on under it), with any number of users.
+// Other host mounts (rom, cache storage) stay: their table entries are permanent, as before. The freed entry is taken by the next save
+// mount (mount_ex), so a game that mounts and unmounts its save again and again does not fill the table.
+// Only with more than one user (dm_account_users): with one, every MountSaveData names the same save, so a kept name mounts the right one, and Unmount stays the no-op it
+// always was (a game that unmounts with writes not committed keeps them, as every earlier run did).
+// A mount call the host does not take over runs in the SDK and registers in the SDK's own table (nn::fs::MountRamDisk), and only the SDK can release it. Paper Mario: The
+// Thousand-Year Door unmounts its "cache" RAM disk, frees the buffer and mounts it again, which with the entry left behind failed with MountNameAlreadyExists and aborted
+// (main+0x303b74, GitHub issue #1012). The SDK's Unmount aborts on a name it does not hold, hence its IsMounted first; a name in neither table stays a no-op. No host lock is
+// held across the SDK's calls, which take the SDK's own locks and free guest memory
+HLE_FORCE("_ZN2nn2fs7UnmountEPKc", "fsp-srv; host mounts: an add-on content mount releases its name, with more than one user a save's name is freed (its uncommitted writes dropped), others stay; a mount in the SDK's own table (RAM disk) is released there", void, h_fs_Unmount, const char *name) {
+    if (!name) return;
+    if (host_mounted(name)) {
+        if (aoc_release(name) || dm_account_users() < 2) return;
+        PATH_LOCK(); pthread_mutex_lock(&g_lock);
+        for (int i = 0; i < g_nmnt; i++)
+            if (g_mnt[i].save && !strcmp(g_mnt[i].name, name)) { LOG("fs unmount %s (save %s)", name, g_mnt[i].commit[0] ? g_mnt[i].commit : g_mnt[i].dir); g_mnt[i].name[0] = 0; }
+        pthread_mutex_unlock(&g_lock);
+        return;
     }
-    pthread_mutex_unlock(&g_lock);
-    if (detach_si >= 0) img_slot_detach(detach_si);
+    int (*sdk_is_mounted)(const char *) = guest_sym("_ZN2nn2fs9IsMountedEPKc");
+    void (*sdk_unmount)(const char *) = guest_sym("_ZN2nn2fs7UnmountEPKc");
+    if (!sdk_is_mounted || !sdk_unmount || !sdk_is_mounted(name)) return;
+    LOG("fs unmount %s: in the SDK's own mount table, released there", name);
+    sdk_unmount(name);
 }
-// PEANUTS end
 
 // ---------- Files ----------
 // With DM_FS: the host's time in open(2) and pread(2) for the game, one line every 2 s while it reads (how much of a load the files take; on Android's shared storage each
 // open goes through FUSE)
 static _Atomic uint64_t g_fst_open_n, g_fst_open_ns, g_fst_read_n, g_fst_read_ns, g_fst_read_b, g_fst_last;
+// EVOLVED: 284 M8 (286 item 10: the 284 readahead hint, DM_FS_READAHEAD / posix_fadvise, removed). Window counters for the "[m] fs:" line (vka_perf.c): bytes and time in pread, time in the
+// zstd decompression of packed files, the largest read and its thread
+static _Atomic uint64_t g_fsm_bytes, g_fsm_read_ns, g_fsm_z_ns, g_fsm_big, g_fsm_big_ns; static _Atomic int g_fsm_big_tid;
+#if defined(__linux__)
+static long dm_fs_tid(void) { return (long)gettid(); }
+#else
+static long dm_fs_tid(void) { return 0; }
+#endif
+void dm_fs_window(uint64_t *bytes, uint64_t *read_ns, uint64_t *z_ns, uint64_t *big, uint64_t *big_ns, int *big_tid) {   // and starts the next window
+    *bytes = atomic_exchange(&g_fsm_bytes, 0); *read_ns = atomic_exchange(&g_fsm_read_ns, 0); *z_ns = atomic_exchange(&g_fsm_z_ns, 0);
+    *big = atomic_exchange(&g_fsm_big, 0); *big_ns = atomic_exchange(&g_fsm_big_ns, 0); *big_tid = atomic_exchange(&g_fsm_big_tid, 0);
+}
+extern int vka_diag_level __attribute__((weak));   // EVOLVED: 288 part F ([m] fs at level 1)
+static void fsm_note(uint64_t bytes, uint64_t ns, int z) {
+    if (!(&vka_diag_level && vka_diag_level)) return;
+    atomic_fetch_add(&g_fsm_bytes, bytes); atomic_fetch_add(z ? &g_fsm_z_ns : &g_fsm_read_ns, ns);
+    if (bytes > atomic_load(&g_fsm_big)) { atomic_store(&g_fsm_big, bytes); atomic_store(&g_fsm_big_ns, ns); atomic_store(&g_fsm_big_tid, (int)dm_fs_tid()); }
+}
 static void fs_stat_note(int read, uint64_t t0, uint64_t bytes) {
     uint64_t t = now_ns(), dt = t - t0;
     if (read) { atomic_fetch_add(&g_fst_read_n, 1); atomic_fetch_add(&g_fst_read_ns, dt); atomic_fetch_add(&g_fst_read_b, bytes); }
@@ -1202,8 +1036,7 @@ void dm_fs_time(uint64_t *open_ns, uint64_t *read_ns, uint64_t *read_bytes) {
 #ifndef DM_GAME_ROMFS_SUBST
 #define DM_GAME_ROMFS_SUBST ""
 #endif
-// PEANUTS begin: img_subst / img_serve take romfs_img * directly so callers holding a detached image slot ref never touch g_mnt[] after releasing PATH_LOCK()
-static int64_t img_subst(romfs_img *img, const char *path, const char **donor, int *dlen) {   // the substitute entry for a damaged path (-1: none named, or not in the image)
+static int subst_name(const char *path, const char **donor, int *dlen) {   // the substitute romfs_substitute (or DM_ROMFS_SUBST) names for a damaged path, without the mount: 0 when none
     const char *c = strchr(path, ':'), *rest = c ? c + 1 : path, *s = getenv("DM_ROMFS_SUBST");
     while (*rest == '/') rest++;
     if (!s) s = DM_GAME_ROMFS_SUBST;
@@ -1211,53 +1044,82 @@ static int64_t img_subst(romfs_img *img, const char *path, const char **donor, i
     while (*s) {
         while (*s == ' ' || *s == '\t') s++;
         const char *end = s + strcspn(s, " \t"), *eq = memchr(s, '=', (size_t)(end - s));
-        if (eq && (size_t)(eq - s) == rl && !memcmp(s, rest, rl)) {
-            char d[1024]; snprintf(d, sizeof d, "/%.*s", (int)(end - eq - 1), eq + 1);
-            if (donor) { *donor = eq + 1; *dlen = (int)(end - eq - 1); }
-            int64_t k = img_find(img, d);
-            return k > 0 && img->e[k].type ? k : -1;
-        }
+        if (eq && (size_t)(eq - s) == rl && !memcmp(s, rest, rl)) { *donor = eq + 1; *dlen = (int)(end - eq - 1); return 1; }
         s = end;
     }
-    return -1;
+    return 0;
+}
+static int64_t img_subst(mount_t *m, const char *path, const char **donor, int *dlen) {   // the substitute entry for a damaged path (-1: none named, or not in the image)
+    const char *d0; int dl0;
+    if (!subst_name(path, &d0, &dl0)) return -1;
+    if (donor) { *donor = d0; *dlen = dl0; }
+    char d[1024]; snprintf(d, sizeof d, "/%.*s", dl0, d0);
+    int64_t k = img_find(m->img, d);
+    return k > 0 && m->img->e[k].type ? k : -1;
+}
+static int zstd_check_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_ROMFS_ZSTD_CHECK"); on = !(e && *e == '0'); } return on; }
+static int zstd_head_bad(const uint8_t h[4]) {   // neither a zstd frame nor a skippable frame begins here
+    uint32_t mg = (uint32_t)h[0] | (uint32_t)h[1] << 8 | (uint32_t)h[2] << 16 | (uint32_t)h[3] << 24;
+    return mg != 0xFD2FB528u && (mg & 0xFFFFFFF0u) != 0x184D2A50u;
+}
+// The same check for a game file in a folder (a read-only mount: the RomFS folder, an overlay): a *.zs whose first 4 bytes are no zstd frame is answered as a damaged image
+// entry is, with the same [RED] line (served as the substitute, a file of the same mount, when the profile names one; else "not found"). Before, a folder served it as it was and
+// only the game's own decompression failed, with no line from the host (Donkey Kong Bananza logs "LoadResult = 5" for such a model, then reads its null result). It does not
+// find a file cut short after a good first block (the frame is not walked). Returns the descriptor to use: fd itself, the substitute's (fd closed), or -1 (fd closed).
+// Called with the path lock held (host_path)
+static int folder_zcheck(int fd, const struct stat *st, const char *path) {
+    size_t pl = strlen(path);
+    if (!zstd_check_on() || pl <= 3 || strcmp(path + pl - 3, ".zs") || st->st_size < 4) return fd;
+    uint8_t h[4];
+    if (pread(fd, h, 4, 0) != 4 || !zstd_head_bad(h)) return fd;
+    close(fd);
+    const char *d = NULL; int dl = 0, sfd = -1;
+    if (subst_name(path, &d, &dl)) {
+        const char *c = strchr(path, ':');
+        char sp[1024], shp[1024]; snprintf(sp, sizeof sp, "%.*s:/%.*s", c ? (int)(c - path) : 0, path, dl, d);
+        if (host_path(sp, shp, sizeof shp, NULL)) sfd = open(shp, O_RDONLY);
+    }
+    static atomic_int n;
+    if (atomic_fetch_add(&n, 1) < 64) {
+        if (sfd >= 0) LOG("[RED] fs %s is not a zstd stream (begins %02x %02x %02x %02x; damaged): served as %.*s (romfs_substitute)", path, h[0], h[1], h[2], h[3], dl, d);
+        else LOG("[RED] fs %s is not a zstd stream (begins %02x %02x %02x %02x; damaged): answered \"not found\"%s (DM_ROMFS_ZSTD_CHECK=0 serves it as stored)%s", path, h[0], h[1], h[2], h[3],
+                 d ? ", its substitute is not in the folder" : "", h[0] | h[1] | h[2] | h[3] ? "" : "; it begins with zeros: a copy that stopped or was cut, copy the game files again");
+    }
+    return sfd;
 }
 // The entry to serve for entry k: k itself, a damaged file's substitute, or -1 (answered "not found")
-static int64_t img_serve(romfs_img *img, int64_t k, const char *path) {
-    img_ent *ent = &img->e[k];
-    const char *nm = img->names + ent->name;
+static int64_t img_serve(mount_t *m, int64_t k, const char *path) {
+    img_ent *ent = &m->img->e[k];
+    const char *nm = m->img->names + ent->name;
     if (!ent->type || ent->nlen <= 3 || memcmp(nm + ent->nlen - 3, ".zs", 3)) return k;   // other files keep their flags as they are
     uint8_t f = __atomic_load_n(&ent->flags, __ATOMIC_ACQUIRE);
-    if (f & IMG_ENT_ZCHECKED) return f & IMG_ENT_BADZSTD ? img_subst(img, path, NULL, NULL) : k;
+    if (f & IMG_ENT_ZCHECKED) return f & IMG_ENT_BADZSTD ? img_subst(m, path, NULL, NULL) : k;
     const char *d = NULL; int dl = 0;
-    int64_t sub = img_subst(img, path, &d, &dl);
+    int64_t sub = img_subst(m, path, &d, &dl);
     if (sub >= 0) {
         LOG("[RED] fs %s is a known damaged file: served as %.*s (romfs_substitute)", path, dl, d);
         __atomic_fetch_or(&ent->flags, (uint8_t)(IMG_ENT_ZCHECKED | IMG_ENT_BADZSTD), __ATOMIC_RELEASE);
         return sub;
     }
-    static int on = -1; if (on < 0) { const char *e = getenv("DM_ROMFS_ZSTD_CHECK"); on = !(e && *e == '0'); }
     int bad = 0; int64_t r = k;
-    if (on && ent->b >= 4) {
+    if (zstd_check_on() && ent->b >= 4) {
         uint8_t h[4];
         int got_header = 0;
-        if (img->aux && (ent->flags & IMG_ENT_ZSTD)) {
-            char why[200] = "";
-            const uint8_t *zbytes = nup_z_get(img, ent->a, why, sizeof why);
+        if (m->img->aux && (ent->flags & IMG_ENT_ZSTD)) {
+            char why[400] = "";
+            const uint8_t *zbytes = nup_z_get(m->img, ent->a, why, sizeof why);
             if (zbytes) {
                 memcpy(h, zbytes, 4);
-                nup_z_put(img, ent->a);
+                nup_z_put(m->img, ent->a);
                 got_header = 1;
             }
-        } else if (ent->flags & IMG_ENT_NSP) {   // PEANUTS: a file of a dump image has no bytes at the image's descriptor (peanuts_nsp.h)
-            got_header = pn_nsp_read(img, ent, 0, h, 4);
         } else {
-            got_header = romfs_image_read(img->fd, h, 4, (off_t)ent->a);
+            got_header = romfs_image_read(m->img->fd, h, 4, (off_t)ent->a);
         }
         if (got_header) {
-            uint32_t mg = (uint32_t)h[0] | (uint32_t)h[1] << 8 | (uint32_t)h[2] << 16 | (uint32_t)h[3] << 24;
-            bad = mg != 0xFD2FB528u && (mg & 0xFFFFFFF0u) != 0x184D2A50u;
+            bad = zstd_head_bad(h);
             if (bad) {
-                d = NULL; dl = 0; r = img_subst(img, path, &d, &dl);
+                d = NULL; dl = 0; r = img_subst(m, path, &d, &dl);
                 if (r >= 0) LOG("[RED] fs %s is not a zstd stream (begins %02x %02x %02x %02x; damaged): served as %.*s (romfs_substitute)", path, h[0], h[1], h[2], h[3], dl, d);
                 else LOG("[RED] fs %s is not a zstd stream (begins %02x %02x %02x %02x; damaged): answered \"not found\"%s (DM_ROMFS_ZSTD_CHECK=0 serves it as stored)", path, h[0], h[1], h[2], h[3], d ? ", its substitute is not in the image" : "");
             }
@@ -1266,44 +1128,41 @@ static int64_t img_serve(romfs_img *img, int64_t k, const char *path) {
     __atomic_fetch_or(&ent->flags, (uint8_t)(IMG_ENT_ZCHECKED | (bad ? IMG_ENT_BADZSTD : 0)), __ATOMIC_RELEASE);
     return r;
 }
-// PEANUTS end
 // Xbox button labels (DM_XBOX_LABELS=1, below h_fs_GetFileOpenMode): a font archive the game opens is served patched from memory; -1 when it is not one or the patch did not apply
 static int labels_open(const char *path, int mode);
-// PEANUTS begin: use detached image slot (si, gen) and img_get_handle_ref without g_path_lock
-static void img_ref_cleanup(int *si) { if (*si >= 0) img_put_ref(*si); }
 HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Result, h_fs_OpenFile, uint64_t *out, const char *path, int mode) { dm_thread_service_request();
-    int mi, si = -1; uint16_t gen = 0; int64_t k; uint64_t fst0 = now_ns();
+    int mi; int64_t k; uint64_t fst0 = now_ns();
     { int lf = labels_open(path, mode); if (lf >= 0) { g_fmode[lf] = (uint8_t)mode; *out = FH_OUT(lf); return RES_OK; } }
-    if (img_path_ref(path, &mi, &k, &si, &gen)) {
+    if (img_path(path, &mi, &k)) {
         if (k < 0) return err_res("open", path);
-        romfs_img *m = g_imgs[si].img;
-        if (!m->e[k].type) { img_put_ref(si); return RES_PATH_NOT_FOUND; }
-        if (mode & (MODE_WRITE | MODE_APPEND)) { LOG("fs write to a read-only mount: %s", path); img_put_ref(si); return RES_FAIL; }
-        img_ent *ent = &m->e[k];   // a damaged file is named once, at its first open
+        if (!g_mnt[mi].img->e[k].type) return RES_PATH_NOT_FOUND;
+        if (mode & (MODE_WRITE | MODE_APPEND)) { LOG("fs write to a read-only mount: %s", path); return RES_FAIL; }
+        img_ent *ent = &g_mnt[mi].img->e[k];   // a damaged file is named once, at its first open
         if ((ent->flags & IMG_ENT_DAMAGED) && !(__atomic_fetch_or(&ent->flags, IMG_ENT_REPORTED, __ATOMIC_RELAXED) & IMG_ENT_REPORTED))
             LOG("[RED] fs %s is marked damaged in its image (it failed a hash check when the image was made); its bytes may be wrong", path);
-        if ((k = img_serve(m, k, path)) < 0) { img_put_ref(si); return RES_PATH_NOT_FOUND; }
-        ent = &m->e[k];
+        if ((k = img_serve(&g_mnt[mi], k, path)) < 0) return RES_PATH_NOT_FOUND;
+        ent = &g_mnt[mi].img->e[k];
         if (ent->flags & IMG_ENT_ZSTD) {   // a compressed file of a NUP package: decompressed now, held until CloseFile
-            char why[200] = "";
-            if (!nup_z_get(m, ent->a, why, sizeof why)) { LOG("[RED] fs %s: cannot decompress it from %s: %s", path, ((nup_aux *)m->aux)->what, why); img_put_ref(si); return RES_FAIL; }
+            char why[400] = "";
+            if (!nup_z_get(g_mnt[mi].img, ent->a, why, sizeof why)) { LOG("[RED] fs %s: cannot decompress it from %s: %s", path, ((nup_aux *)g_mnt[mi].img->aux)->what, why); return RES_FAIL; }
         }
-        *out = FH_OUT(IMG_HANDLE(si, gen, k));
-        fslog_img_open(si, k, path);   // DM_FSLOG names image files (fslog_img_open above)
+        *out = FH_OUT(IMG_HANDLE(mi, k));
+        fslog_img_open(mi, k, path);   // DM_FSLOG names image files
         if (g_flag.fs) LOG("fs open [%.2fs] %s mode=%d → image entry %lld", (now_ns() - g_t0_ns) / 1e9, path, mode, (long long)k);
         return RES_OK;
     }
-// PEANUTS end
     HP(path);
     if (mode & (MODE_WRITE | MODE_APPEND)) RW();
     int fd = open(hp, (mode & (MODE_WRITE | MODE_APPEND)) ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);
     if (fd < 0) return err_res("open", hp);
     struct stat st; fstat(fd, &st);
     if (S_ISDIR(st.st_mode)) { close(fd); return RES_PATH_NOT_FOUND; }
+    if (ro && (fd = folder_zcheck(fd, &st, path)) < 0) return RES_PATH_NOT_FOUND;   // a damaged *.zs game file (above)
     if (fd >= (int)sizeof g_fmode) die("fd beyond the table");
     g_fmode[fd] = (uint8_t)mode; *out = FH_OUT(fd);
+    if (fd == 0) LOG("[RED] fs open %s returned descriptor 0 (stdin was closed in this process): the guest sees a null handle", hp);
     { const char *c = strchr(path, ':'); size_t ln = c ? (size_t)(c - path) : 0; uint16_t token = 0;
-      for (int i = 0; c && i < g_nmnt; i++) if (strlen(g_mnt[i].name) == ln && !strncmp(g_mnt[i].name, path, ln) && g_mnt[i].txn_root >= 0) { token = (uint16_t)(g_mnt[i].txn_root + 1); break; }
+      for (int i = 0; c && i < g_nmnt; i++) if (mnt_is(&g_mnt[i], path, ln) && g_mnt[i].txn_root >= 0) { token = (uint16_t)(g_mnt[i].txn_root + 1); break; }
       atomic_store(&g_ftxn[fd], token); }
     fslog_init();
     if (g_fslog && fd < 4096) { pthread_mutex_lock(&g_fslog_lock); free(g_fdpath[fd]); g_fdpath[fd] = strdup(path); pthread_mutex_unlock(&g_fslog_lock); }
@@ -1314,41 +1173,20 @@ HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Re
 HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", Result, h_fs_ReadFile, size_t *out, uint64_t h, int64_t off, void *buf, size_t sz) { dm_thread_service_request(); h = FH_IN(h);
     if (!h) { *out = 0; return RES_FAIL; }   // a file handle is an fd; 0 is stdin and never a file the game opened: the null handle the game keeps using after a failed open
     size_t got = 0; int reprep = 0, fd = (int)h; int64_t base = 0;
-    int img_si __attribute__((cleanup(img_ref_cleanup))) = -1;   // PEANUTS: detached image slot ref
     if (IMG_H(h)) {   // an image entry: read the image's descriptor at the entry's offset, never past its end
-        // PEANUTS begin: use detached image slot g_imgs[img_si] without g_path_lock
-        uint32_t img_k = 0;
-        if (!img_get_handle_ref(h, &img_si, &img_k)) { *out = 0; return RES_FAIL; }
-        romfs_img *m = g_imgs[img_si].img;
-        const img_ent *x = &m->e[img_k];
-        fd = m->fd; base = (int64_t)x->a;
+        const img_ent *x = &g_mnt[IMG_M(h)].img->e[IMG_K(h)];
+        fd = g_mnt[IMG_M(h)].img->fd; base = (int64_t)x->a;
         sz = off < 0 || (uint64_t)off >= x->b ? 0 : (size_t)(x->b - off) < sz ? (size_t)(x->b - off) : sz;
         if (x->flags & IMG_ENT_ZSTD) {   // a compressed NUP file: its decompressed bytes, held by the open (one more reference for this read, in case the game reads a closed handle)
-            char why[200] = ""; uint64_t f0 = now_ns();
+            romfs_img *m = g_mnt[IMG_M(h)].img; char why[400] = ""; uint64_t f0 = now_ns();
             const uint8_t *src = nup_z_get(m, x->a, why, sizeof why);
             if (!src) { LOG("[RED] fs ReadFile: cannot decompress a file of %s: %s", ((nup_aux *)m->aux)->what, why); return RES_FAIL; }
             dm_guest_write_prepare(buf, sz);
             memcpy(buf, src + off, sz);
             nup_z_put(m, x->a);
-            *out = sz; fs_stat_note(1, f0, sz);
+            *out = sz; fs_stat_note(1, f0, sz); fsm_note(sz, now_ns() - f0, 1);   // (284 M8: a packed file's read is its decompression)
             return RES_OK;
         }
-        // a file of a dump image (peanuts_nsp.h): its bytes come from the NCA section reader (decrypted, patched and decompressed as read), by any
-        // number of threads at once. A read that fails (the dump gone, a damaged block) is a red line, the first eight times, and a failed read to the game.
-        // A destination the graphics layer write-protected again during the read (EFAULT, as in the pread loop below) is prepared and read again
-        if (x->flags & IMG_ENT_NSP) {
-            uint64_t f0 = now_ns(); int again = 0;
-            dm_guest_write_prepare(buf, sz);
-            while (!pn_nsp_read(m, x, (uint64_t)off, buf, sz)) {
-                if (errno == EFAULT && again++ < 8) { dm_guest_write_prepare(buf, sz); continue; }
-                static _Atomic int said; if (said++ < 8) LOG("[RED] fs ReadFile: cannot read %zu bytes at %lld of a file of the dumps (%s): %s", sz, (long long)off, pn_nsp_describe(m), pn_nsp_last_error());
-                return RES_FAIL;
-            }
-            *out = sz; fs_stat_note(1, f0, sz);
-            if (g_fslog) { pthread_mutex_lock(&g_fslog_lock); fprintf(g_fslog, "%.4f\t%s\t%lld\t%zu\t%p\n", (now_ns() - g_t0_ns) / 1e9, fslog_img_path(h), (long long)off, sz, buf); pthread_mutex_unlock(&g_fslog_lock); }
-            return RES_OK;
-        }
-        // PEANUTS end
     }
     uint64_t fst0 = now_ns();
     dm_guest_write_prepare(buf, sz);   // The destination may be a texture pool page write-protected by the graphics layer: a kernel write to a read-only page returns EFAULT instead of page-faulting, so unprotect and mark dirty first
@@ -1371,12 +1209,12 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
         got += r;
     }
     *out = got;
-    fs_stat_note(1, fst0, got);
+    fs_stat_note(1, fst0, got); fsm_note(got, now_ns() - fst0, 0);   // (284 M8)
     if (g_fslog) { pthread_mutex_lock(&g_fslog_lock);
         static int hash_on = -1; if (hash_on < 0) hash_on = getenv("DM_FSLOG_HASH") != NULL;   // DM_FSLOG_HASH=1: append a column with the FNV-1a 64 of the content read (to compare whether the bytes read from two resource packs match)
         uint64_t fh = 0xcbf29ce484222325ull; if (hash_on) for (size_t i = 0; i < got; i++) fh = (fh ^ ((uint8_t *)buf)[i]) * 0x100000001b3ull;
-        if (hash_on) fprintf(g_fslog, "%.4f\t%s\t%lld\t%zu\t%p\t%016llx\n", (now_ns() - g_t0_ns) / 1e9, IMG_H(h) ? fslog_img_path(h) : (int)h < 4096 && g_fdpath[(int)h] ? g_fdpath[(int)h] : "?", (long long)off, got, buf, (unsigned long long)fh);   // PEANUTS: image paths (fslog_img_path)
-        else fprintf(g_fslog, "%.4f\t%s\t%lld\t%zu\t%p\n", (now_ns() - g_t0_ns) / 1e9, IMG_H(h) ? fslog_img_path(h) : (int)h < 4096 && g_fdpath[(int)h] ? g_fdpath[(int)h] : "?", (long long)off, got, buf);   // PEANUTS: image paths (fslog_img_path)
+        if (hash_on) fprintf(g_fslog, "%.4f\t%s\t%lld\t%zu\t%p\t%016llx\n", (now_ns() - g_t0_ns) / 1e9, IMG_H(h) ? fslog_img_path(h) : (int)h < 4096 && g_fdpath[(int)h] ? g_fdpath[(int)h] : "?", (long long)off, got, buf, (unsigned long long)fh);
+        else fprintf(g_fslog, "%.4f\t%s\t%lld\t%zu\t%p\n", (now_ns() - g_t0_ns) / 1e9, IMG_H(h) ? fslog_img_path(h) : (int)h < 4096 && g_fdpath[(int)h] ? g_fdpath[(int)h] : "?", (long long)off, got, buf);
         pthread_mutex_unlock(&g_fslog_lock); }
     if (g_flag.fs) {   // Read metering: print a line every 64 MiB accumulated or every 1000 reads
         static uint64_t n, bytes, next_b = 64 << 20; static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
@@ -1394,8 +1232,6 @@ HLE_FORCE("_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", "fsp
     (void)opt; size_t put = 0;
     if (txn >= 0) {                                                     // Save write injection point (for deterministic regression; only writes on the save mount are counted)
         pthread_once(&g_save_test_once, save_test_init);
-        // PEANUTS: save watch (DM_SAVE_WATCH, DM_SAVE_DUMP_AFTER)
-        pthread_once(&g_save_watch_once, save_watch_start);
         int n = atomic_fetch_add(&g_save_writes, 1) + 1;
         { uint64_t z = 0; atomic_compare_exchange_strong(&g_mnt[txn].first_write_ns, &z, plat_clock_ns(CLOCK_MONOTONIC)); }
         if (g_save_kill_n && n == g_save_kill_n) { LOG("DM_TEST_KILL_AT: save write #%d, calling _exit (simulates being killed mid-write)", n); _exit(9); }
@@ -1409,15 +1245,11 @@ HLE_FORCE("_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", "fsp
     }
     return RES_OK;
 }
-HLE_FORCE("_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE", "fsp-srv → fstat(2)", Result, h_fs_GetFileSize, int64_t *out, uint64_t h) { dm_thread_service_request(); h = FH_IN(h);
-    if (!h) return RES_FAIL;
-    // PEANUTS begin: use detached image slot g_imgs[si] without g_path_lock
-    if (IMG_H(h)) {
-        int si __attribute__((cleanup(img_ref_cleanup))) = -1; uint32_t k = 0;
-        if (!img_get_handle_ref(h, &si, &k)) return RES_FAIL;
-        *out = (int64_t)g_imgs[si].img->e[k].b; return RES_OK;
-    }
-    // PEANUTS end
+HLE_FORCE("_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE", "fsp-srv → fstat(2)", Result, h_fs_GetFileSize, int64_t *out, uint64_t h) { dm_thread_service_request(); uint64_t guest_h = h; h = FH_IN(h);
+    if (!h) {   // a file handle is an fd; 0 is never a file the game opened. Named: a game that aborts on a failed size (Fire Emblem: Fortune's Weave, thread sndSetup) gave no hint here
+        static atomic_int n; if (atomic_fetch_add(&n, 1) < 8) LOG("[RED] fs GetFileSize: null file handle (the guest passed %#llx): the open before it handed none back, or the game lost it", (unsigned long long)guest_h);
+        return RES_FAIL; }
+    if (IMG_H(h)) { *out = (int64_t)g_mnt[IMG_M(h)].img->e[IMG_K(h)].b; return RES_OK; }
     struct stat st; if (fstat((int)h, &st)) return err_res("fstat", "fd");
     *out = st.st_size; return RES_OK;
 }
@@ -1432,18 +1264,10 @@ HLE_FORCE("_ZN2nn2fs11SetFileSizeENS0_10FileHandleEl", "fsp-srv → ftruncate(2)
 }
 HLE_FORCE("_ZN2nn2fs9FlushFileENS0_10FileHandleE", "fsp-srv; host writes are already in the page cache, flushing is a no-op", Result, h_fs_FlushFile, uint64_t h) { dm_thread_service_request(); (void)h; return RES_OK; }
 HLE_FORCE("_ZN2nn2fs9CloseFileENS0_10FileHandleE", "fsp-srv → close(2)", void, h_fs_CloseFile, uint64_t h) { dm_thread_service_request(); h = FH_IN(h);
-    // PEANUTS begin: use detached image slot g_imgs[si] without g_path_lock
     if (h && IMG_H(h)) {   // an image entry holds no descriptor; a compressed NUP file gives back the bytes its open held
-        int si = -1; uint32_t k = 0;
-        if (img_get_handle_ref(h, &si, &k)) {
-            romfs_img *m = g_imgs[si].img;
-            const img_ent *x = &m->e[k];
-            if (x->flags & IMG_ENT_ZSTD) nup_z_put(m, x->a);
-            img_put_ref(si);   // temporary ref from img_get_handle_ref
-            img_put_ref(si);   // open-file ref from OpenFile
-        }
+        const img_ent *x = &g_mnt[IMG_M(h)].img->e[IMG_K(h)];
+        if (x->flags & IMG_ENT_ZSTD) nup_z_put(g_mnt[IMG_M(h)].img, x->a);
         return; }
-    // PEANUTS end
     if (!h) return;   // the null handle after a failed open (see ReadFile): do not touch fd 0
     g_fmode[(int)h & 0xffff] = 0; atomic_store(&g_ftxn[(int)h & 0xffff], 0);
     close((int)h); }
@@ -1654,18 +1478,25 @@ static int rm_entry(const char *c) {
     struct stat st; if (lstat(c, &st)) return -1;
     return S_ISDIR(st.st_mode) ? rm_tree(c) : unlink(c);
 }
+// The next entry of a directory, without . and ..: NULL at its end with errno 0, NULL with errno set when reading failed (readdir answers both with NULL; only errno tells them apart)
+static struct dirent *dir_next(DIR *d) {
+    struct dirent *e;
+    do { errno = 0; e = readdir(d); } while (e && (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")));
+    return e;
+}
+// Stops at the first child that fails and returns -1 with its errno (or the directory read's); rmdir only once every child is gone
 static int rm_tree(const char *p) {
     struct stat st; if (lstat(p, &st)) return -1;
     if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return -1; }   // a symlink to a directory is not entered: opendir would follow it and empty its target
     DIR *d = opendir(p); if (!d) return -1;
     struct dirent *e; char c[1024]; int rc = 0;
-    while ((e = readdir(d))) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    while ((e = dir_next(d))) {
         snprintf(c, sizeof c, "%s/%s", p, e->d_name);
-        rc |= rm_entry(c);
+        if ((rc = rm_entry(c))) break;   // keep the first failure, before readdir can clear errno
     }
-    closedir(d);
-    return rc | rmdir(p);
+    int err = errno; closedir(d);
+    if (rc || err) { errno = err; return -1; }
+    return rmdir(p);
 }
 HLE_FORCE("_ZN2nn2fs26DeleteDirectoryRecursivelyEPKc", "fsp-srv → recursive delete (only inside writable mounts)", Result, h_fs_DeleteDirRec, const char *path) { dm_thread_service_request();
     HP(path); RW(); return rm_tree(hp) ? err_res("rmtree", hp) : RES_OK;
@@ -1675,13 +1506,13 @@ HLE_FORCE("_ZN2nn2fs25CleanDirectoryRecursivelyEPKc", "fsp-srv → recursively d
     HP(path); RW();
     DIR *d = opendir(hp); if (!d) return err_res("cleandir", hp);
     struct dirent *e; char c[1024]; int rc = 0;
-    while ((e = readdir(d))) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    while ((e = dir_next(d))) {
         snprintf(c, sizeof c, "%s/%s", hp, e->d_name);
-        rc |= rm_entry(c);
+        if ((rc = rm_entry(c))) break;
     }
-    closedir(d);
-    return rc ? err_res("cleandir", hp) : RES_OK;
+    int err = errno; closedir(d);
+    if (rc || err) { errno = err; return err_res("cleandir", hp); }
+    return RES_OK;
 }
 // file data cache (a global read cache in the fs process): the host reads through the page cache and leaves the buffer unused
 HLE_FORCE("_ZN2nn2fs25EnableGlobalFileDataCacheEPvm", "fsp-srv global read cache; unused by the host", void, h_fs_EnableGlobalCache, void *buf, size_t sz) { (void)buf; (void)sz; }
@@ -1714,16 +1545,8 @@ HLE_FORCE("_ZN2nn2fs10RenameFileEPKcS2_", "fsp-srv → rename(2)", Result, h_fs_
 // The Great Ace Attorney Chronicles (SDK 10) imports it; a directory carries its guest name the same way as a file
 HLE_FORCE("_ZN2nn2fs15RenameDirectoryEPKcS2_", "fsp-srv → rename(2) of a directory", Result, h_fs_RenameDir, const char *from, const char *to) { dm_thread_service_request(); return rename_entry(from, to); }
 HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → stat(2)", Result, h_fs_GetEntryType, int32_t *out, const char *path) { dm_thread_service_request();
-    // PEANUTS begin: hold image slot ref across img_serve / entry stat
-    int mi, si = -1; int64_t k;
-    if (img_path_ref(path, &mi, &k, &si, NULL)) {
-        if (k < 0) return err_res("stat", path);
-        int img_si __attribute__((cleanup(img_ref_cleanup))) = si;
-        romfs_img *m = g_imgs[img_si].img;
-        if (img_serve(m, k, path) < 0) return RES_PATH_NOT_FOUND;
-        *out = m->e[k].type ? ENT_FILE : ENT_DIR; return RES_OK;
-    }   // a damaged .zs without a substitute is "not found" here too (img_serve)
-    // PEANUTS end
+    int mi; int64_t k;
+    if (img_path(path, &mi, &k)) { if (k < 0) return err_res("stat", path); if (img_serve(&g_mnt[mi], k, path) < 0) return RES_PATH_NOT_FOUND; *out = g_mnt[mi].img->e[k].type ? ENT_FILE : ENT_DIR; return RES_OK; }   // a damaged .zs without a substitute is "not found" here too (img_serve)
     HP(path); struct stat st;
     if (stat(hp, &st)) return err_res("stat", hp);
     *out = S_ISDIR(st.st_mode) ? ENT_DIR : ENT_FILE; return RES_OK;
@@ -1778,15 +1601,11 @@ static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
     free(resolved); free(rel); free(guest); free(parent); free(all); free(names); free(roots);
 }
 HLE_FORCE("_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci", "fsp-srv → opendir(3)", Result, h_fs_OpenDirectory, uint64_t *out, const char *path, int mode) { dm_thread_service_request();
-    // PEANUTS begin: hold image slot ref while snapshotting directory entries
-    int mi, si = -1; int64_t k;
-    if (img_path_ref(path, &mi, &k, &si, NULL)) {   // an image directory: its children are one run of entries, listed from a snapshot like the overlay's
+    int mi; int64_t k;
+    if (img_path(path, &mi, &k)) {   // an image directory: its children are one run of entries, listed from a snapshot like the overlay's
+        if (k >= 0 && g_mnt[mi].img->e[k].type) errno = ENOTDIR, k = -1;
         if (k < 0) return err_res("opendir", path);
-        int img_si __attribute__((cleanup(img_ref_cleanup))) = si;
-        const romfs_img *m = g_imgs[img_si].img;
-        if (m->e[k].type) { errno = ENOTDIR; return err_res("opendir", path); }
-        const img_ent *x = &m->e[k];
-    // PEANUTS end
+        const romfs_img *m = g_mnt[mi].img; const img_ent *x = &m->e[k];
         dirh_t *h = calloc(1, sizeof *h); if (!h || !(h->snap = calloc(x->b ? x->b : 1, sizeof *h->snap))) die("RomFS image directory allocation failed");
         h->nsnap = (int64_t)x->b; h->mode = mode; strlcpy(h->path, path, sizeof h->path);
         for (uint64_t j = 0; j < x->b; j++) {
@@ -1802,19 +1621,18 @@ HLE_FORCE("_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci", "fsp-srv → o
     if (!h) { int e = errno; closedir(d); errno = e; return err_res("directory allocation", hp); }
     h->d = d; strlcpy(h->path, hp, sizeof h->path); h->mode = mode;
     const char *c = strchr(path, ':');
-    if (c) for (int i = 0; i < g_nmnt; i++) if (g_mnt[i].overlay[0] && strlen(g_mnt[i].name) == (size_t)(c - path) && !strncmp(g_mnt[i].name, path, (size_t)(c - path))) {
+    if (c) for (int i = 0; i < g_nmnt; i++) if (g_mnt[i].overlay[0] && mnt_is(&g_mnt[i], path, (size_t)(c - path))) {
         dir_snapshot(h, &g_mnt[i], c + 1); break;
     }
     *out = (uint64_t)h; return RES_OK;
 }
-int dm_save_hidden(const char *file) __attribute__((weak));   // PEANUTS: a host part's own file in a save's folder (dm_save_commit_extra) is not the game's: a game may delete the files it does not know (Mario Kart 8 Deluxe at boot)
 HLE_FORCE("_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandleEl", "fsp-srv → readdir(3)", Result, h_fs_ReadDirectory, int64_t *count, DirectoryEntry *ents, uint64_t hh, int64_t max) { dm_thread_service_request();
     if (!hh) { *count = 0; return RES_FAIL; }
     PATH_LOCK(); dirh_t *h = (dirh_t *)hh; int64_t n = 0; struct dirent *e;
     if (h->snap) { while (n < max && h->psnap < h->nsnap) { DirectoryEntry *src = &h->snap[h->psnap++]; if (!(h->mode & (src->type == ENT_DIR ? DIRMODE_DIR : DIRMODE_FILE))) continue; ents[n++] = *src; } *count = n; return RES_OK; }
     int dfd = dirfd(h->d);
     while (n < max && (e = readdir(h->d))) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || (dm_save_hidden && dm_save_hidden(e->d_name))) continue;   // PEANUTS: dm_save_hidden
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
         // a directory's type comes from d_type without stat; files need a size, taken with fstatat relative to the directory fd (following links, like the old stat)
         struct stat st; int isdir;
         if (e->d_type == DT_DIR) isdir = 1;
@@ -1842,23 +1660,16 @@ HLE_FORCE("_ZN2nn2fs8ReadFileENS0_10FileHandleElPvm", "fsp-srv → pread(2), mus
 }
 HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvmRKNS0_10ReadOptionE", "fsp-srv → pread(2) (overload with read options, which the host ignores)", Result, h_fs_ReadFileOpt,
           size_t *out, uint64_t h, int64_t off, void *buf, size_t sz, const void *opt) { (void)opt; return h_fs_ReadFile(out, h, off, buf, sz); }
-
-// PEANUTS(upstream-candidate): exact ReadFile overload with ReadOption (SDK 6.4.0).
-HLE_FORCE("_ZN2nn2fs8ReadFileENS0_10FileHandleElPvmRKNS0_10ReadOptionE",
-          "fsp-srv: exact read with read options",
-          Result, h_fs_ReadFileExactOpt,
-          uint64_t h, int64_t off, void *buf,
-          size_t sz, const void *opt) {
-    (void)opt;
-    return h_fs_ReadFileExact(h, off, buf, sz);
-}
+// With read options and no bytes-read output: must read in full, like h_fs_ReadFileExact. Unhooked, the SDK's own reads the host's handle as a FileAccessor* (SD GUNDAM G GENERATION CROSS RAYS)
+HLE_FORCE("_ZN2nn2fs8ReadFileENS0_10FileHandleElPvmRKNS0_10ReadOptionE", "fsp-srv → pread(2), must read in full (overload with read options, which the host ignores)", Result, h_fs_ReadFileExactOpt,
+          uint64_t h, int64_t off, void *buf, size_t sz, const void *opt) { (void)opt; return h_fs_ReadFileExact(h, off, buf, sz); }
 HLE_FORCE("_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE", "fsp-srv; directory entry count (filtered by the mode given at open, read position untouched)", Result, h_fs_DirCount, int64_t *out, uint64_t hh) { dm_thread_service_request();
     PATH_LOCK(); dirh_t *h = (dirh_t *)hh; int64_t n = 0;
     if (h->snap) { for (int64_t i = 0; i < h->nsnap; i++) if (h->mode & (h->snap[i].type == ENT_DIR ? DIRMODE_DIR : DIRMODE_FILE)) n++; *out = n; return RES_OK; }
     DIR *d = opendir(h->path); if (!d) return err_res("opendir", h->path);
     struct dirent *e;
     while ((e = readdir(d))) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || (dm_save_hidden && dm_save_hidden(e->d_name))) continue;   // PEANUTS: dm_save_hidden
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
         char c[1280]; snprintf(c, sizeof c, "%s/%s", h->path, e->d_name);
         struct stat st; if (stat(c, &st)) continue;
         if (h->mode & (S_ISDIR(st.st_mode) ? DIRMODE_DIR : DIRMODE_FILE)) n++;
@@ -1867,14 +1678,126 @@ HLE_FORCE("_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE", "fsp-srv
 }
 // Whether the user's save data exists: the first user's directory is created at mount time, so from the game's point of view it always exists; another user's once
 // EnsureSaveData made it. A game asks before it offers to make one (Super Mario Bros. Wonder keeps a save file per user)
-// PEANUTS begin: log per-user IsSaveDataExisting like the ApplicationId overload
-HLE_FORCE("_ZN2nn2fs18IsSaveDataExistingERKNS_7account3UidE", "fsp-srv; save data exists: the first user's always, another user's once made (returns bool)", unsigned, h_fs_SaveExists, const void *uid) {
-    unsigned r = (unsigned)user_save_exists(uid);
-    LOG("fs asks whether save data exists (user): %s", r ? "yes" : "no");
-    return r;
-}
-// PEANUTS end
+HLE_FORCE("_ZN2nn2fs18IsSaveDataExistingERKNS_7account3UidE", "fsp-srv; save data exists: the first user's always, another user's once made (returns bool)", unsigned, h_fs_SaveExists, const void *uid) { return (unsigned)user_save_exists(uid); }
 // File system access log and thread priority: on the real device both ask fsp-srv (the access log switch lives in the service); the host has no access log and priority does not affect pread
 HLE_FORCE("_ZN2nn2fs26SetPriorityOnCurrentThreadENS0_8PriorityE", "fsp-srv; file read priority, ignored by the host", void, h_fs_SetPrio, int prio) { (void)prio; }
 HLE_FORCE("_ZN2nn2fs6detail18IsEnabledAccessLogEj", "fsp-srv; access log always off (returns bool)", unsigned, h_fs_AccessLogMask, unsigned mask) { (void)mask; return 0; }
 HLE_FORCE("_ZN2nn2fs6detail18IsEnabledAccessLogEv", "fsp-srv; access log always off (returns bool)", unsigned, h_fs_AccessLog, void) { return 0; }
+
+// EVOLVED: 279 item 8 — ported from EddizEge/AnkaNative b2c0f4c (dm/host/hle_fs.c, MIT; Copyright (c) 2026 seedds, EddizEge, Swap2-Native contributors).
+// It joins the RomFS overlay this host already has (DM_ROMFS_OVERLAY, the scene palette overlay): no second overlay system.
+// ---------- Game settings › Ground plants and stones (DM_DETAIL; detail.h): the overlay of edited parameter files, made before the game mounts its RomFS ----------
+// The player's files are read from DM_ROMFS as the rom mount reads them (a folder, a RomFS image or a NUP package, whose compressed files nup_z_get decodes);
+// pack members are decoded with zstd's decoder and the dictionary their frame names (DM_NUP_ZSTD: the Android host and the unit tests; the Mac and iOS hosts have
+// no decoder, so their pack rows are red lines and only loose files are edited)
+#ifdef DM_NUP_ZSTD
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;
+ZSTD_DCtx *ZSTD_createDCtx(void);
+size_t ZSTD_freeDCtx(ZSTD_DCtx *dctx);
+size_t ZSTD_decompress_usingDict(ZSTD_DCtx *dctx, void *dst, size_t cap, const void *src, size_t n, const void *dict, size_t dn);
+#endif
+#include "detail.h"
+typedef struct { const char *dir; romfs_img *img; } detail_rom;
+static void detail_log_line(void *c, const char *line) { (void)c; LOG("%s", line); }
+static uint8_t *detail_rom_read(void *c, const char *path, size_t *n, char *why, size_t wn) {
+    detail_rom *r = c; uint8_t *out = NULL;
+    if (r->img) {
+        int64_t k = img_find(r->img, path);
+        if (k < 0 || !r->img->e[k].type) { snprintf(why, wn, "not a file of the game"); return NULL; }
+        const img_ent *x = &r->img->e[k];
+        if (!(out = malloc(x->b ? (size_t)x->b : 1))) { snprintf(why, wn, "out of memory"); return NULL; }
+        if (x->flags & IMG_ENT_ZSTD) {
+            const uint8_t *z = nup_z_get(r->img, x->a, why, wn);
+            if (!z) { free(out); return NULL; }
+            memcpy(out, z, (size_t)x->b); nup_z_put(r->img, x->a);
+        } else if (!romfs_image_read(r->img->fd, out, (size_t)x->b, (off_t)x->a)) { snprintf(why, wn, "read error (errno %d)", errno); free(out); return NULL; }
+        *n = (size_t)x->b; return out;
+    }
+    char p[1300]; snprintf(p, sizeof p, "%s/%s", r->dir, path);
+    int fd = open(p, O_RDONLY); struct stat st;
+    if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode)) { snprintf(why, wn, "cannot open %s (errno %d)", p, errno); if (fd >= 0) close(fd); return NULL; }
+    if (!(out = malloc(st.st_size ? (size_t)st.st_size : 1)) || (st.st_size && !romfs_image_read(fd, out, (size_t)st.st_size, 0))) { snprintf(why, wn, "cannot read %s (errno %d)", p, errno); free(out); close(fd); return NULL; }
+    close(fd); *n = (size_t)st.st_size; return out;
+}
+static int detail_rom_list(void *c, const char *dir, void (*cb)(void *u, const char *name), void *u) {
+    detail_rom *r = c;
+    if (r->img) {
+        int64_t k = img_find(r->img, dir);
+        if (k < 0 || r->img->e[k].type) return 0;
+        for (uint64_t j = r->img->e[k].a; j < r->img->e[k].a + r->img->e[k].b; j++) {
+            const img_ent *x = &r->img->e[j]; if (!x->type || x->nlen > 255) continue;
+            char name[256]; memcpy(name, r->img->names + x->name, x->nlen); name[x->nlen] = 0; cb(u, name);
+        }
+        return 1;
+    }
+    char p[1300]; snprintf(p, sizeof p, "%s/%s", r->dir, dir);
+    DIR *d = opendir(p); if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d))) { char f[1600]; struct stat st; snprintf(f, sizeof f, "%s/%s", p, e->d_name); if (!stat(f, &st) && S_ISREG(st.st_mode)) cb(u, e->d_name); }
+    closedir(d); return 1;
+}
+static uint8_t *detail_rom_zdecode(void *c, const uint8_t *src, size_t n, const uint8_t *dict, size_t dn, size_t cap, char *why, size_t wn) {
+    (void)c;
+#ifdef DM_NUP_ZSTD
+    uint8_t *out = malloc(cap ? cap : 1); ZSTD_DCtx *z = ZSTD_createDCtx();
+    if (!out || !z) { snprintf(why, wn, "out of memory"); free(out); if (z) ZSTD_freeDCtx(z); return NULL; }
+    size_t r = ZSTD_decompress_usingDict(z, out, cap, src, n, dict, dict ? dn : 0); ZSTD_freeDCtx(z);
+    if (ZSTD_isError(r) || r != cap) { snprintf(why, wn, "zstd: %s (%zu of %zu bytes)", ZSTD_isError(r) ? ZSTD_getErrorName(r) : "short frame", ZSTD_isError(r) ? (size_t)0 : r, cap); free(out); return NULL; }
+    return out;
+#else
+    (void)src; (void)n; (void)dict; (void)dn; (void)cap;
+    snprintf(why, wn, "this host is built without a zstd decompressor (DM_NUP_ZSTD)"); return NULL;
+#endif
+}
+// DM_DETAIL=<level>[+<level>…] (Game settings › Ground plants and stones, or a line of env.txt, which wins): the levels' overlay is built or found and put after the
+// overlay folders DM_ROMFS_OVERLAY already names (a hand-made one wins), and the levels' detail_env switches are set unless the environment sets them. Unset or
+// empty (the setting's Full, its default) does nothing at all: not a line, not a file. Called once at start, before the game mounts its RomFS (main.c)
+void dm_detail_start(void) {
+    const char *e = getenv("DM_DETAIL"); if (!e || !*e) { if (DM_GAME_NDETAIL) LOG("detail: level full, 0 scene files edited, pipelines new this start ~0 (DM_DETAIL unset: as the game draws it)"); return; }
+    static const char *const rows[] = DM_GAME_DETAIL;
+    detail_profile *p = calloc(1, sizeof *p); char why[400] = "";
+    if (!p) { LOG("[RED] [detail] DM_DETAIL=%s: out of memory: the game starts as the game draws it (Full)", e); return; }
+    detail_parse(p, rows, DM_GAME_NDETAIL, detail_log_line, NULL);
+    int64_t m = detail_choose(p, e, why, sizeof why);
+    const char *cs = getenv("DM_DETAIL_COPY"), *ds = getenv("DM_DETAIL_PACK_DICTID");
+    int copy = !cs || !*cs || !strcmp(cs, "both") ? DETAIL_COPY_BOTH : !strcmp(cs, "loose") ? DETAIL_COPY_LOOSE : !strcmp(cs, "pack") ? DETAIL_COPY_PACK : -1;
+    int dict = !ds || !*ds || !strcmp(ds, "keep") ? DETAIL_DICTID_KEEP : !strcmp(ds, "none") ? DETAIL_DICTID_NONE : -1;
+    if (m < 0) { LOG("[RED] [detail] DM_DETAIL=%s: %s: the game starts as the game draws it (Full)", e, why); free(p); return; }
+    if (copy < 0 || dict < 0) { LOG("[RED] [detail] %s=%s is not %s: the game starts as the game draws it (Full)", copy < 0 ? "DM_DETAIL_COPY" : "DM_DETAIL_PACK_DICTID", copy < 0 ? cs : ds, copy < 0 ? "both, loose or pack" : "keep or none"); free(p); return; }
+    if (!m) { LOG("[detail] DM_DETAIL=%s: as the game draws it (Full): nothing changed", e); free(p); return; }
+    char name[400] = ""; for (int i = 1; i < p->nlv; i++) if (m >> i & 1) { size_t l = strlen(name); snprintf(name + l, sizeof name - l, "%s%s", l ? "+" : "", p->lv[i].id); }
+    uint64_t t0 = now_ns(); char b[1024], out[1300] = "";
+    detail_rom r = { envdir("DM_ROMFS", "romfs", b, sizeof b), NULL }; struct stat st;
+    if (nup_is_spec(r.dir) || (!stat(r.dir, &st) && S_ISREG(st.st_mode))) {
+        if (!(r.img = img_open(r.dir))) { LOG("[RED] [detail] %s: the game files %s cannot be read: the game starts as the game draws it (Full)", name, r.dir); free(p); return; }
+    }
+    detail_io io = { &r, detail_rom_read, detail_rom_list, detail_rom_zdecode, detail_log_line };
+    // beside the game's temporary storage, not in it (DM_TEMP is the game's temp: mount, h_fs_MountTemp): "<DM_TEMP>_detail", as <DM_TEMP>_sysdata
+    const char *gt = getenv("DM_TEMP"); char dt[1100] = "";
+    if (gt && *gt) { snprintf(dt, sizeof dt, "%s", gt); size_t l = strlen(dt); while (l > 1 && dt[l - 1] == '/') dt[--l] = 0; snprintf(dt + l, sizeof dt - l, "_detail"); }
+    int ok = detail_build(p, (uint32_t)m, name, copy, dict, *dt ? dt : NULL, &io, out, sizeof out, NULL);
+    if (r.img) romfs_image_close(r.img);
+    if (!ok) { free(p); return; }   // (its red line said why: as the game draws it)
+    for (int i = 0; i < p->nenv; i++) if (p->env[i].levels & (uint32_t)m) {
+        char kv[256]; snprintf(kv, sizeof kv, "%s", p->env[i].kv); char *eq = strchr(kv, '='); *eq = 0;
+        int had = getenv(kv) != NULL; if (!had) setenv(kv, eq + 1, 0);
+        LOG("[detail] %s: %s=%s%s", name, kv, had ? getenv(kv) : eq + 1, had ? " (set by the environment, kept)" : "");
+    }
+    if (*out) {
+        const char *was = getenv("DM_ROMFS_OVERLAY"); char ov[4096];
+        if (snprintf(ov, sizeof ov, "%s%s%s", was && *was ? was : "", was && *was ? ":" : "", out) >= (int)sizeof ov || strchr(out, ':')) {
+            LOG("[RED] [detail] %s: the overlay's path %s cannot go into DM_ROMFS_OVERLAY (too long, or it has a ':'): the game starts as the game draws it (Full)", name, out);
+            free(p); return;
+        }
+        setenv("DM_ROMFS_OVERLAY", ov, 1);
+        LOG("[detail] %s: the game reads %s first (DM_ROMFS_OVERLAY=%s), %.0f ms", name, out, ov, (now_ns() - t0) / 1e6);
+    }
+    {   // EVOLVED: 279 item 8 — one line: the level, the scene files edited, and the pipelines the edited scenes make new the first start with them (Anka: 37-55 on Ocarina
+        // of Time, once: a later start finds them in the pipeline cache). The overlay built now (its manifest written in this start) is a first start with this level
+        unsigned files = 0; for (int i = 0; i < p->npar; i++) if (p->par[i].levels & (uint32_t)m) files = p->par[i].hit_files > files ? p->par[i].hit_files : files;
+        char mf[1400]; struct stat ms; snprintf(mf, sizeof mf, "%s/../detail.txt", out);
+        int fresh = *out && !stat(mf, &ms) && (uint64_t)ms.st_mtime * 1000000000ull + 2000000000ull >= (uint64_t)time(NULL) * 1000000000ull - (now_ns() - t0);
+        LOG("detail: level %s, %u scene files edited, pipelines new this start ~%s", name, files, fresh ? "37-55 (the first start with this level)" : "0 (made before: in the pipeline cache)");
+    }
+    free(p);
+}

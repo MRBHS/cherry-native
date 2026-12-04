@@ -109,11 +109,17 @@ final class PackNative {
         synchronized (PackEngine.ENV) {
             env = PackEngine.ENV.entrySet().stream().map(x -> x.getKey() + "=" + x.getValue()).toArray(String[]::new);
         }
-        return run0(new File(new File(r, "repo"), tool).getPath(), argv, env, logPath);
+        // 297 S5: every tool runs through scripts/pack_run.py, which drops the modules an earlier tool of the other console's tree left in this process's Python, then
+        // runs the tool from the tree of the console the job is for: repo/ (Switch 2, this tree) or repo/s1/ (Switch 1, Peanuts Native 0.1.11; Chains.use)
+        File repo = new File(r, "repo"), tree = Chains.s1() ? new File(repo, "s1") : repo;
+        String[] a = new String[argv.length + 1]; a[0] = new File(tree, tool).getPath(); System.arraycopy(argv, 0, a, 1, argv.length);
+        return run0(new File(repo, "scripts/pack_run.py").getPath(), a, env, logPath);
     }
 
     /** The repository's tools as unpacked from the APK (starts the packer when it has not started in this process) */
-    static File repo() throws IOException { return new File(start(), "repo"); }
+    /** 298 item 1: the packer's own folder (pack/<version>: python/, repo/), whatever console the job is for: the Python home and python/bin/nxpack_worker are here, not under repo/s1 */
+    static File home() throws IOException { return start(); }
+    static File repo() throws IOException { File repo = new File(start(), "repo"); return Chains.s1() ? new File(repo, "s1") : repo; }   // 297 S5: the Switch 1 tree for a Switch 1 job
 
     static void packInterrupt() {
         if (!loaded) return;
@@ -138,6 +144,8 @@ final class PackNative {
             Job.deleteTree(tmp);
             unzip("pack/python.zip", new File(tmp, "python"));
             unzip("pack/tools.zip", new File(tmp, "repo"));
+            File[] bins = new File(tmp, "python/bin").listFiles();   // 298 item 1: chmod 755 python/bin/* (run through /system/bin/linker64, as Peanuts does; kept executable as its stage made them)
+            if (bins != null) for (File b : bins) { b.setReadable(true, false); b.setExecutable(true, false); }
             if (!tmp.renameTo(dir)) throw new IOException("cannot rename " + tmp + " to " + dir);
             Log.i(TAG, "unpacked the packer " + version + " in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
         }

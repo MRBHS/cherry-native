@@ -274,7 +274,7 @@ static class SwshXlate
                     var reader = Translator.CreateContext(0, new Accessor(code, job, imageTypes, textureTypes), new TranslationOptions(TargetLanguage.Spirv, TargetApi.Vulkan, flags));
                     File.WriteAllBytes(Path.Combine(outDir, key + ".reader.spv"), reader.GenerateVertexPassthroughForCompute().BinaryCode);
                 }
-                File.WriteAllBytes(Path.Combine(outDir, key + ".spv"), VertexCounterLowering.Apply(code, (string)job["stage"], acc.QueryHostSubgroupSize(), p.BinaryCode, acc.Notes));
+                File.WriteAllBytes(Path.Combine(outDir, key + ".spv"), VertexCounterLowering.Apply(code, (string)job["stage"], p.BinaryCode, acc.Notes));
                 var res = new JsonObject
                 {
                     ["key"] = key, ["stage"] = (string)job["stage"], ["notes"] = new JsonArray(acc.Notes.ConvertAll(n => (JsonNode)n).ToArray()),
@@ -313,28 +313,20 @@ static class VertexCounterLowering
 {
     const string InstanceCodeHash = "F5F4D23149565ACD852F6B7091F64CC8CB3AA019CCB33BA3F88CED62C6D1FF7B";
 
-    internal static byte[] Apply(byte[] code, string stage, int subgroupSize, byte[] spirv, List<string> notes)
+    internal static byte[] Apply(byte[] code, string stage, byte[] spirv, List<string> notes)
     {
         if (stage != "vs" || Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(code)) != InstanceCodeHash) return spirv;
         uint[] w = new uint[spirv.Length / 4]; Buffer.BlockCopy(spirv, 0, w, 0, spirv.Length);
         uint lane = 0, uintType = 0, vectorType = 0, trueId = 0; int ballots = 0, loads = 0;
-        // With 64 lanes the translator emits both ballot words and uses a lane read to
-        // select one. Lane zero selects the low word, whose singleton mask is 1.
-        int expected = subgroupSize == 64 ? 2 : 1;
         for (int i = 5; i < w.Length; i += (int)(w[i] >> 16))
         {
             uint op = w[i] & 65535;
             if (op == 71 && w[i + 2] == 11 && w[i + 3] == 41) lane = w[i + 1];   // OpDecorate BuiltIn SubgroupLocalInvocationId
             if (op == 21 && w[i + 2] == 32 && w[i + 3] == 0) uintType = w[i + 1];   // OpTypeInt 32 unsigned
             if (op == 41) trueId = w[i + 2];   // OpConstantTrue
-            if (op == 339)   // OpGroupNonUniformBallot
-            {
-                if (w[i + 4] != trueId) throw new InvalidOperationException("visibility counter: ballot predicate changed");
-                if (ballots++ != 0 && vectorType != w[i + 1]) throw new InvalidOperationException("visibility counter: ballot type changed");
-                vectorType = w[i + 1];
-            }
+            if (op == 339) { vectorType = w[i + 1]; ballots++; if (w[i + 4] != trueId) throw new InvalidOperationException("visibility counter: ballot predicate changed"); }   // OpGroupNonUniformBallot
         }
-        if (lane == 0 || uintType == 0 || vectorType == 0 || ballots != expected) throw new InvalidOperationException("visibility counter: SPIR-V shape changed");
+        if (lane == 0 || uintType == 0 || vectorType == 0 || ballots != 1) throw new InvalidOperationException("visibility counter: SPIR-V shape changed");
         uint zero = w[3]++, one = w[3]++, mask = w[3]++;   // new ids past the bound
         var result = new List<uint>(w.Length + 16); result.AddRange(w.AsSpan(0, 5).ToArray());
         bool constants = false;
@@ -350,7 +342,7 @@ static class VertexCounterLowering
             else if (op == 339) result.AddRange(new uint[] { (4u << 16) | 83, w[i + 1], w[i + 2], mask });   // ballot(true) -> OpCopyObject (1, 0, 0, 0)
             else result.AddRange(w.AsSpan(i, (int)(w[i] >> 16)).ToArray());
         }
-        if (loads != expected || !constants) throw new InvalidOperationException("visibility counter: lane id use changed");
+        if (loads != 1 || !constants) throw new InvalidOperationException("visibility counter: lane id use changed");
         notes.Add("visibility counter lowered to singleton groups (one atomic add per passing vertex)");
         byte[] output = new byte[result.Count * 4]; Buffer.BlockCopy(result.ToArray(), 0, output, 0, output.Length);
         return output;

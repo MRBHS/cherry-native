@@ -2,36 +2,6 @@
 
 Update 1.0.1 (v65536), SDK 15.3.2. Intelligent Systems' engine on NintendoWare (G3d, Vfx, Atk) on NVN. Modules `main`, `subsdk0` (the SDK's movie library) and `sdk`; `sdk` is the build Celeste ships ([01002B30028F6000](../01002B30028F6000/README.md)). Playable on the iPhone since the spin waits ([CPU](#cpu)); 60 fps (30 on the Switch) through the host's frame step. On the Mac: the title, a new file, the storybook prologue, Peach in Rogueport, Mario's house, the letter and the boat into Rogueport, with Mario under control on the docks, with music and sound, at 60 fps and the game's normal speed; no crash in eight minutes.
 
-## Android on AYN Thor
-
-<!-- PEANUTS: Android gameplay, timing, and Fast Prepare evidence for 1.0.1. -->
-
-On Turnip, a fresh file played through the storybook opening, the Rogueport docks battle, and Goombella's tutorial, then saved in Rogueport Plaza. The first run used host `d21554c14b63` and shader chain `64c452c06378`. It recorded about 11 min 49 s of selected prologue scenes after the docks, including movement, dialogue, and combat. Peak sampled process PSS was 3,644.8 MiB.
-
-On `bbce2ce41bc4`, with Vulkan shader chain `67daf7a35f16`, Turnip reloaded that save and played the plaza and back alley at 60 and 30 fps. Switching between 60 and 30 took effect during play. Game owned took effect at the next start, reloaded the checkpoint, and ran at the original 30 fps. Stock Qualcomm reloaded the plaza checkpoint, drew the scene, and saved at 30 fps. Both drivers began their first run on the new chain with empty pipeline caches.
-
-| Driver | Setting | Sampled scene time | Median present interval | Slowest present interval | Peak sampled PSS |
-|---|---|---:|---:|---:|---:|
-| Turnip 27.0.0-R2 | 60 fps | 130 s | 16.68 ms | 33.35 ms | 2,776.8 MiB |
-| Turnip 27.0.0-R2 | 30 fps | 67 s | 33.35 ms | 33.37 ms | 3,066.8 MiB |
-| Turnip 27.0.0-R2 | Game owned | 27 s | 33.35 ms | 33.37 ms | 2,967.1 MiB |
-| Stock Qualcomm | 30 fps | 49 s | 33.36 ms | 33.38 ms | 2,394.3 MiB |
-
-Frame times come from SurfaceFlinger's game surface. Sampling excludes startup and save loading. PSS is the game process's `TOTAL PSS`, sampled every ten seconds. The host logged 30.05 game seconds in 30.04 wall seconds at the 60 fps target on Turnip, and 60.05 game seconds in 60.05 wall seconds at 30 fps on stock. The opening storybook movie presented at about 30 fps.
-
-### Tested on
-
-AYN Thor, Snapdragon 8 Gen 2, Adreno 740, 12 GB RAM, Android 13. Turnip 27.0.0-R2, Mesa `2648b2059f`, driver version `0x6863063`. Stock Qualcomm Vulkan 1.3.128, build `69e13475cb`, driver version `0x802a4035`. The builds used a PC-prepared pack for 1.0.1 (`v65536`), main build `0effe4af1dec3a7966b934d4a7c3d2bf`.
-
-### Fast Prepare
-
-The full split scanned 9,959 files in 17.24 s. The targeted split scanned 59 files in 1.76 s. Both found 11,858 shaders and produced identical map, facts, shader pairs and pipeline pairs. The Android library on the newer chain had 20,471 modules, all valid for Vulkan 1.3.
-
-### Open on Android
-
-Later chapters and the sewers, stock Qualcomm at 60 fps, and the complete on-device Prepare flow remain unchecked. The logs contain unbound-texture diagnostics during the opening. The tested scenes remained playable, and the logs contained no crash or device-loss reports.
-
-
 ## What it needs
 
 | Setting | Where | Why |
@@ -77,6 +47,8 @@ Later chapters and the sewers, stock Qualcomm at 60 fps, and the complete on-dev
 ## Services
 
 - **Resolved: abort in `sm::Initialize` under `nn::settings::GetAvailableLanguageCodes`** (early in `nnMain`, `main+0x327888`). The game asks for up to 32 codes and takes the index of `oe::GetDesiredLanguage`'s code in the list as its language. The host lists the system's codes in `nn::settings::Language` order, the table `LanguageCode::Make` uses (`hle_sdk16.c`). It was the one import of `main` that no host hook names and that reaches a service; `fs::MountRamDisk` and the swkbd and hid helpers it also imports run in `sdk` or were never called ([Listing a game's unhooked imports before they are met](../../../docs/reference/services.md#listing-a-games-unhooked-imports-before-they-are-met)).
+- **Resolved: abort with `Result 0x7802` at `main+0x303b74` in the Glitzville arena's introduction** (Chapter 3, as the scene fades; [GitHub issue #1012](https://github.com/seedds/nxnative/issues/1012)). The game's file cache is a RAM disk mounted as `cache`. A script-called native, `main+0x95cc20`, sets its enable flag and calls `main+0x303914`, which unmounts `cache`, frees the buffer and mounts a new one; with `Unmount` a no-op the SDK still held the name. The host now releases SDK-held mounts ([A mount in the SDK's own table stays until the SDK releases it](../../../docs/reference/services.md#a-mount-in-the-sdks-own-table-stays-until-the-sdk-releases-it)).
+- **Current: the file cache stays empty.** The host's `CreateFile` answers `cache:/<hash>` with "path not found", from boot on. The game then skips the write and does not list the file (`main+0x3026c8`, `+0x302928`), so every read comes from the game files. It costs nothing on the host, and the RAM disk's buffer stays allocated, unused.
 
 ## Rendering
 
@@ -116,10 +88,10 @@ General host changes first needed here; each applies to every game:
 - **`sub sp, sp, xN` rounded up to 16** (`site_sp_align`; `insn_census.py` counts the sites): [Stack arguments reserved with sub sp, sp, xN](../../../docs/reference/rewriter.md#stack-arguments-reserved-with-sub-sp-sp-xn).
 - **Zstd by magic** in `shader_split.py`, **`tex_dyn_slots` for combined handles** (`tex_fit_elem`), **handle arrays in a uniform buffer** (`NVN_RB_TEXU` / `SAMPU` with `n`, array length from the MSL type), **integer clears** converted at replay, **render-target use for a copy destination** (`tex_upgrade`) and **an unbound uniform slot reading the all-zero bank**: [Zstd files recognised by their magic](../../../docs/reference/shaders.md#zstd-files-recognised-by-their-magic), [Texture slots picked at run time](../../../docs/reference/shaders.md#texture-slots-picked-at-run-time), [An array of handles in a uniform buffer](../../../docs/reference/shaders.md#an-array-of-handles-in-a-uniform-buffer), [Integer colour clears](../../../docs/reference/rendering.md#integer-colour-clears), [Render-target use added on demand](../../../docs/reference/rendering.md#render-target-use-added-on-demand), [An unbound uniform slot reads the zero bank](../../../docs/reference/rendering.md#an-unbound-uniform-slot-reads-the-zero-bank).
 - **`nn::settings::GetAvailableLanguageCodes`** (`hle_sdk16.c`): [Available language codes and their count](../../../docs/reference/services.md#available-language-codes-and-their-count).
+- **`nn::fs::Unmount` of a mount in the SDK's own table** (`hle_fs.c`): [A mount in the SDK's own table stays until the SDK releases it](../../../docs/reference/services.md#a-mount-in-the-sdks-own-table-stays-until-the-sdk-releases-it).
 - **The host's StandardAllocator cap** (`hle_svc.c`, the `stdalloc_cap` key): [StandardAllocators over 12 to 62 GB of address space](../../../docs/reference/memory.md#standardallocators-over-12-to-62-gb-of-address-space).
-
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 
 - The 4 domain shaders of `shaders/tessellation.bfsha` have no Metal stage and the host does not run them; nothing seen so far draws with them.
+- One boot in 66 on the Mac (2026-11-03, no shader libraries, another run alongside) crashed 0.8 s in: `CRASH sig=11 addr=0x8 pc=main+0x7eadfc`, on the main thread, called from `main+0x3c23d8` with a null member at `+0x240`, while `data_param_*` files loaded. Cause unknown; it did not recur in 40 more boots under the same load.

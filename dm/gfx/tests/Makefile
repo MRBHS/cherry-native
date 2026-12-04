@@ -59,6 +59,13 @@ t_dirty_maps: t_dirty_maps.c ../nvn/nvn_dirty.c ../../host/crash.c ../nvn/nvn_di
 	clang $(CFLAGS) -o $@ t_dirty_maps.c ../../host/crash.c
 t_dirty_mpfail: t_dirty_mpfail.c ../nvn/nvn_dirty.c ../../host/crash.c ../nvn/nvn_dirty.h $(GAME_H)
 	clang $(CFLAGS) -o $@ t_dirty_mpfail.c ../../host/crash.c
+t_dirty_init: t_dirty_init.c ../nvn/nvn_dirty.c ../../host/crash.c ../nvn/nvn_dirty.h $(GAME_H)
+	clang $(CFLAGS) -o $@ t_dirty_init.c ../../host/crash.c ../nvn/nvn_dirty.c
+t_dirty_init_tsan: t_dirty_init.c ../nvn/nvn_dirty.c ../../host/crash.c ../nvn/nvn_dirty.h $(GAME_H)
+	clang $(CFLAGS) -fsanitize=thread -o $@ t_dirty_init.c ../../host/crash.c ../nvn/nvn_dirty.c
+.PHONY: tsan-dirty-init
+tsan-dirty-init: t_dirty_init_tsan
+	TSAN_OPTIONS=halt_on_error=1:abort_on_error=0 ./t_dirty_init_tsan   # exit, not abort: the crash handler this test installs would report the abort
 t_dirty_retire_race: t_dirty_retire_race.c ../nvn/nvn_dirty.c ../../host/crash.c ../nvn/nvn_dirty.h $(GAME_H)
 	clang $(CFLAGS) -o $@ t_dirty_retire_race.c ../../host/crash.c
 t_host_msl: t_host_msl.m ../nvn/host_msl.m ../nvn/host_msl.h $(MSL_H)
@@ -88,7 +95,7 @@ t_pace: t_pace.c ../nvn/nvn_pace.h
 t_timestamp: t_timestamp.c ../nvn/nvn_timestamp.h
 	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -o $@ $<
 t_fstep: t_fstep.c ../nvn/nvn_fstep.h
-	clang -O1 -Wall -o $@ t_fstep.c
+	clang -O1 -Wall -o $@ t_fstep.c -lm   # EVOLVED: 273 — ceil() is libm on Linux (libSystem on Apple)
 t_thermal: t_thermal.c $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_thermal.c $(MTL_T_SRC) ../nvn/nvn_mtl.m $(FW)
 t_thermal_tsan: t_thermal.c $(MTL_T_DEP)
@@ -134,6 +141,12 @@ t_capture: t_capture.c ../nvn/nvn_capture.c ../nvn/nvn_capture.h ../nvn/nvn_obj.
 .PHONY: check_t_capture
 check_t_capture: t_capture
 	./t_capture
+# The depth bounds resolver (nvn_dbnd.h) the Vulkan replay takes: off, bounds to test, bounds no stored depth meets
+t_depth_bounds: t_depth_bounds.c ../nvn/nvn_dbnd.h
+	clang $(CFLAGS) -o $@ t_depth_bounds.c
+.PHONY: check_t_depth_bounds
+check_t_depth_bounds: t_depth_bounds
+	./t_depth_bounds
 # On the GPU: two synthetic frames through the capture hooks, the second one captured, then replayed by nvn_replay (same digest, twice)
 t_capture_live: t_capture_live.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_capture_live.m $(filter-out ../nvn/hle_nvn.c,$(MTL_T_SRC)) $(FW)
@@ -331,6 +344,12 @@ check_t_upload_budget: t_upload_budget
 .PHONY: check_t_upload_budget
 t_linear_readback: t_linear_readback.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_linear_readback.m ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(filter-out ../nvn/nvn_mtl.m,$(GFX)) $(FW)
+t_tiled_resolve: t_tiled_resolve.m $(MTL_T_DEP)
+	clang $(CFLAGS) -fobjc-arc -o $@ t_tiled_resolve.m ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(filter-out ../nvn/nvn_mtl.m,$(GFX)) $(FW)
+.PHONY: check_t_tiled_resolve
+check_t_tiled_resolve: t_tiled_resolve
+	DM_NVN_ENC_THREAD=0 MTL_DEBUG_LAYER=1 ./t_tiled_resolve
+	DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_tiled_resolve
 t_copy_alias: t_copy_alias.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_copy_alias.m ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(filter-out ../nvn/nvn_mtl.m,$(GFX)) $(FW)
 .PHONY: check_t_copy_alias
@@ -419,3 +438,19 @@ t_logic: t_logic.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_logic.m $(MTL_T_SRC) $(FW)
 check_t_logic: t_logic
 	@set -e; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; python3 test_dmsh_logic.py --fixture "$$work"; MTL_DEBUG_LAYER=1 ./t_logic "$$work"
+# EVOLVED: 273 — §7 test (Linux clang)
+t_partup: t_partup.c ../vk_android/vka_partup.h
+	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_partup.c -lm
+# EVOLVED: 273 — §7 test (Linux clang)
+t_rtdead: t_rtdead.c ../vk_android/vka_rtdead.h
+	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_rtdead.c -lm
+t_arenatrim: t_arenatrim.c ../vk_android/vka_arenatrim.h
+	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_arenatrim.c -lm
+t_visneed: t_visneed.c ../vk_android/vka_visneed.h
+	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_visneed.c -lm
+t_ubbatch: t_ubbatch.c ../vk_android/vka_ubbatch.h
+	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_ubbatch.c -lm
+t_arr3d: t_arr3d.c ../vk_android/vka_arr3d.h
+	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_arr3d.c -lm
+t_memarb: t_memarb.c ../vk_android/vka_memarb.h
+	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_memarb.c -lm

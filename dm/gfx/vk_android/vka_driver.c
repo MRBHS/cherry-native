@@ -17,14 +17,34 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "vka_driverpath.h"
+#if __has_include("game_profile.h")
+#include "game_profile.h"
+#endif
+#ifndef DM_GAME_TURNIP_ENV
+#define DM_GAME_TURNIP_ENV ""
+#endif
 
 #define ADRENOTOOLS_DRIVER_CUSTOM 1   // dm/third_party/libadrenotools/include/adrenotools/priv.h
 typedef void *(*open_libvulkan_fn)(int dlopen_mode, int feature_flags, const char *tmp_lib_dir, const char *hook_lib_dir, const char *custom_driver_dir,
                                    const char *custom_driver_name, const char *file_redirect_dir, void **user_mapping_handle);
 
 static char g_tag[96];   // the custom driver in use (file-name safe), empty for the system's
+static char g_dir[1024], g_name[256];   // the folder and library adrenotools was asked for (vka_dev.c checks that it is the one mapped: vka_driverpath.h)
 
 const char *vka_driver_tag(void) { return g_tag[0] ? g_tag : NULL; }
+// The custom driver's folder and library file as loaded (NULL, NULL for the system's)
+void vka_driver_lib(const char **dir, const char **name) { *dir = g_tag[0] ? g_dir : NULL; *name = g_tag[0] ? g_name : NULL; }
+// Whether the custom driver's library is mapped in the process once the loader has loaded a driver (after vkCreateInstance): 1 yes, 0 no (adrenotools' hook fell
+// back to the system's driver: it does so when the custom library does not load, logging only to logcat), -1 not known (no custom driver, maps not readable)
+int vka_driver_mapped(void) {
+    if (!g_tag[0]) return -1;
+    char folder[256]; vkdp_last(g_dir, folder, sizeof folder);
+    FILE *f = fopen("/proc/self/maps", "re"); if (!f) return -1;
+    char ln[1024]; int m = 0;
+    while (!m && fgets(ln, sizeof ln, f)) { size_t n = strlen(ln); if (n && ln[n - 1] == '\n') ln[--n] = 0; m = vkdp_line_maps(ln, n, folder, g_name); }
+    fclose(f); return m;
+}
 
 // "libraryName" from a driver folder's meta.json: the one string value the loader needs (a small JSON file; no parser for one key)
 static int meta_library(const char *dir, char *out, size_t cap) {
@@ -51,7 +71,7 @@ static void *driver_open(void);
 void *vka_driver_open(void) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static int tried; static void *lib;
     pthread_mutex_lock(&mu);
-    if (!tried) { tried = 1; lib = driver_open(); }
+    if (!tried) { void vka_kgsl_mark(void); vka_kgsl_mark(); tried = 1; lib = driver_open(); }   // (the libraries loaded before the driver: vka_dev.c's KGSL filter)
     pthread_mutex_unlock(&mu);
     return lib;
 }
@@ -82,7 +102,21 @@ static void ubwc_hint(void) {
     setenv("FD_DEV_FEATURES", v >= 700 ? "enable_tp_ubwc_flag_hint=1" : "enable_tp_ubwc_flag_hint=0", 0);
     snprintf(g_ubwc_note, sizeof g_ubwc_note, "Turnip on an Adreno 740 (%s), system driver V@%04d: FD_DEV_FEATURES=%s (DM_VK_TU_UBWC_HINT)", m, v, getenv("FD_DEV_FEATURES"));
 }
-void vka_driver_notes(void) { if (g_ubwc_note[0]) { VLOG("%s", g_ubwc_note); g_ubwc_note[0] = 0; } }   // at device creation, once the log is open
+// The game profile's turnip_env (dm/games/README.md): Turnip's own variables for this game, NAME=value words set before the driver reads them at its first device;
+// a name the environment sets (env.txt, the game's lines) keeps the environment's value
+static char g_tenv_note[300];
+static void turnip_env(void) {
+    char w[256]; snprintf(w, sizeof w, "%s", DM_GAME_TURNIP_ENV); size_t o = 0;
+    for (char *sv, *t = strtok_r(w, " ", &sv); t; t = strtok_r(NULL, " ", &sv)) {
+        char *eq = strchr(t, '='); if (!eq) continue; *eq = 0;
+        int kept = getenv(t) != NULL; if (!kept) setenv(t, eq + 1, 0);
+        if (o < sizeof g_tenv_note) o += (size_t)snprintf(g_tenv_note + o, sizeof g_tenv_note - o, "%s%s=%s%s", o ? ", " : "Turnip, the game profile's turnip_env: ", t, getenv(t), kept ? " (the environment's, kept)" : "");
+    }
+}
+void vka_driver_notes(void) {   // at device creation, once the log is open
+    if (g_ubwc_note[0]) { VLOG("%s", g_ubwc_note); g_ubwc_note[0] = 0; }
+    if (g_tenv_note[0]) { VLOG("%s", g_tenv_note); g_tenv_note[0] = 0; }
+}
 
 static void *driver_open(void) {
     const char *drv = getenv("DM_VK_DRIVER");
@@ -107,7 +141,9 @@ static void *driver_open(void) {
         if (!dladdr((void *)vka_driver_open, &di) || !di.dli_fname || !(sl = strrchr(di.dli_fname, '/'))) { VRED("DM_VK_DRIVER: cannot tell where libnxhost.so is: the system driver is used"); return NULL; }
         snprintf(hook, sizeof hook, "%.*s/", (int)(sl - di.dli_fname), di.dli_fname);
     }
-    if (!strncmp(name, "vulkan.ad0", 10)) ubwc_hint();   // Turnip (Mesa's Adreno driver): before the driver reads FD_DEV_FEATURES at its first device
+    // Mesa's variables, before Turnip reads them at its first device: set for any custom driver, since only Mesa reads them and a Turnip build's library can have any
+    // name (PurpleVK's T30 is vulkan.purple.so, which the old check for "vulkan.ad0" missed)
+    ubwc_hint(); turnip_env();
     void *at = dlopen("libnxadreno.so", RTLD_NOW | RTLD_LOCAL);
     open_libvulkan_fn open_vk = at ? (open_libvulkan_fn)dlsym(at, "adrenotools_open_libvulkan") : NULL;
     if (!open_vk) { VRED("DM_VK_DRIVER: libnxadreno.so not loaded (%s): the system driver is used", dlerror()); return NULL; }
@@ -116,6 +152,7 @@ static void *driver_open(void) {
     const char *base = dir + strlen(dir) - 1; while (base > dir && base[-1] != '/') base--;   // the folder's name, else the library's
     char b[128]; snprintf(b, sizeof b, "%.*s", (int)(dir + strlen(dir) - 1 - base), base);
     set_tag(b[0] ? b : name);
+    snprintf(g_dir, sizeof g_dir, "%s", dir); snprintf(g_name, sizeof g_name, "%s", name);
     VLOG("custom GPU driver: %s%s (hooks in %s), pipeline cache vk_pipelines-%s" VKA_PCACHE_GEN ".bin", dir, name, hook, g_tag);
     return lib;
 }

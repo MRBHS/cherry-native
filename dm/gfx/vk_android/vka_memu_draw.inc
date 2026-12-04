@@ -18,10 +18,11 @@
 // the barriers it meets (vka_memu_bar_met) and drops the entries past one it did not take inside the pass, which a new look-ahead from there then makes again
 #include "vka_memu_order.h"
 enum { MEMU_MAX = VKA_MEMU_ORDER_MAX };
-typedef struct { int ok, rec, indexed, points; vka_shader *vs, *ts, *ms, *tcs, *mcs; vka_layout tl, ml; VkPipeline tp, mp; } memu_ent;
-static struct { int live, ntask, bars; vka_memu_order o; memu_ent e[MEMU_MAX]; uint16_t bar[MEMU_MAX]; vka_span rec; VkBuffer arena, ctl; uint32_t cap; } MB;
+typedef struct { int ok, rec, indexed, points; vka_shader *vs, *ts, *ms, *tcs, *mcs; vka_layout tl, ml; VkPipeline tp, mp; } memu_ent;   // (277 item 7: 276's reuse across passes removed)
+static struct { int live, ntask, bars; vka_memu_order o; memu_ent e[MEMU_MAX]; uint16_t bar[MEMU_MAX]; uint8_t cond[MEMU_MAX]; vka_span rec; VkBuffer arena, ctl; uint32_t cap; int fresh; } MB;
 static memu_ent *g_memu_cur;
 uint64_t vka_memu_n_cross, vka_memu_n_dropped, vka_memu_n_nbar;   // entries made past a game barrier, entries dropped at a barrier not taken in the pass, the batches' own barriers
+uint64_t vka_memu_n_cond_prep, vka_memu_n_cond_run, vka_memu_n_cond_skip;   // EVOLVED: 276 item 1 — conditional draws prepared in a batch, drawn, skipped by their condition
 // A task or mesh shader whose compute may run before draws that came before a game barrier in the pass: it writes no memory (those draws may read what it overwrites)
 // and samples no texture or image (one may be what they draw into). Reads of buffers are fine: those draws write none (a draw that writes memory makes the next game
 // barrier end the pass, vka_rp_game_barrier, and the entries past it go). 378 of OoT's 495 mesh shaders bind neither
@@ -42,7 +43,9 @@ void vka_memu_bar_met(int kept) {
     vka_memu_n_dropped += (uint64_t)vka_memu_order_cut(&MB.o, MB.bar, MB.bars);
 }
 // The record being replayed: its entry (the next of its record from the batch's cursor, taken), NULL when the batch has none left for it
-void vka_memu_cur(const uint8_t *p) { int i = vka_memu_order_take(&MB.o, p); g_memu_cur = i < 0 ? NULL : &MB.e[i]; }
+void vka_memu_cur(const uint8_t *p) { int i = vka_memu_order_take(&MB.o, p); g_memu_cur = i < 0 ? NULL : &MB.e[i]; if (i >= 0 && MB.cond[i]) vka_memu_n_cond_run++; }
+// EVOLVED: 276 item 1 — a mesh draw its render condition skipped: its entry is taken (not drawn), so a later meeting of the same record reads its own entry
+void vka_memu_skip(const uint8_t *p) { int i = vka_memu_order_take(&MB.o, p); if (i >= 0 && MB.cond[i]) vka_memu_n_cond_skip++; }
 int vka_memu_on(void) { return V.memu; }
 int vka_memu_has(const uint8_t *p) { return vka_memu_order_find(&MB.o, p) >= 0; }   // the batch still has an entry for a meeting of record p
 static memu_ent *memu_find(void) { return g_memu_cur; }   // the entry of the draw being replayed (vka_memu_cur), NULL none
@@ -90,29 +93,46 @@ static void memu_helper(int dist) {
 // dispatches before). A full barrier there made the four a batch had flush and invalidate the colour and depth caches too (Turnip: the CCU), work that has none.
 // A batch without a task draw has no distribution step (its setup places every mesh output), so its mesh dispatches follow the setup's barrier: two barriers and a
 // dispatch fewer
+// EVOLVED: 285 item 11 / 286 items 8 and 10 — "[m] memubarrier:" counts these by kind with their masks (no GPU time: the pre-barrier timestamps are gone); the 285
+// narrow barrier (DM_VK_MEMU_NARROW_BARRIER) is removed, the barrier is 284's
+enum { MEMU_SITE_STEP = 102, MEMU_SITE_LAST = 103, MEMU_SITE_SETUP = 161 };   // (284's site numbers: __LINE__ + last at the mark, and the setup's vka_barrier)
+#define vka_memu_setup_bar_at(cb) vka_barrier_at(cb, __FILE_NAME__, MEMU_SITE_SETUP)
+uint64_t vka_memu_bar_n[2];   // (285 item 11: [0] between the batch's steps, [1] the last)
 static void memu_bar(int last) {
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | (last ? VK_ACCESS_TRANSFER_WRITE_BIT : 0),
                           .dstAccessMask = last ? VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT : VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT};
     vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | (last ? VK_PIPELINE_STAGE_TRANSFER_BIT : 0),
                             last ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
-    vka_memu_n_nbar++;
-    if (vka_gp_active) vka_gp_mark(g_cb, __FILE_NAME__, __LINE__ + last);   // (DM_VK_GPUPROF: a step ends here)
+    vka_memu_n_nbar++; vka_memu_bar_n[last ? 1 : 0]++;
+    if (vka_gp_active) vka_gp_mark(g_cb, __FILE_NAME__, last ? MEMU_SITE_LAST : MEMU_SITE_STEP);   // (DM_VK_GPUPROF: a step ends here; 285: fixed site numbers, as 284's logs named them)
+}
+// Each batch hands out the arena from its start (DM_VK_MESH_EMU_RESET=1, live; default 1): the counter (control word 0) is cleared before the batch's first full barrier.
+// The arena then holds one batch's mesh output, not every batch of the submission. A batch's output is read only by its own draws, which come before the next batch:
+// a batch is made when a pass is about to open (or after the pass a split ended), so the next batch's first barrier, every stage to every stage, orders all of them
+// before its compute writes the arena again, and the clear before it is ordered after the last batch's compute by that batch's last barrier (to every stage).
+// The most asked (control word 1) is still kept over the whole submission, so the arena grows to the largest batch. 0 hands out across the submission, as before
+static void memu_restart(void) {
+    if (MB.fresh || !VKA_ENV("DM_VK_MESH_EMU_RESET", 1)) return;   // (a fresh arena's control words were cleared when it was taken)
+    vk.vkCmdFillBuffer(g_cb, MB.ctl, (VkDeviceSize)VKA_MEMU_CTL_COUNTER * 4, 4, 0);
 }
 enum { MEMU_BEGIN, MEMU_ADD, MEMU_SETUP, MEMU_TASK, MEMU_DIST, MEMU_MESH, MEMU_END };
 // Phase MEMU_ADD returns 0 when the look-ahead stops before this draw (bars: the game barriers the look-ahead crossed before it; its shaders are not hoistable), else 1
 int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int idx, int bars) {
-    if (phase == MEMU_BEGIN) { vka_memu_order_reset(&MB.o); MB.live = 0; MB.ntask = 0; MB.bars = 0; g_memu_cur = NULL; return 1; }
+    if (phase == MEMU_BEGIN) { vka_memu_order_reset(&MB.o); MB.live = 0; MB.ntask = 0; MB.bars = 0; MB.fresh = 0; g_memu_cur = NULL; return 1; }
     if (phase == MEMU_ADD) {
         if (MB.o.n == MEMU_MAX || !g_cb) return 1;
         vka_shader *ts = NULL, *ms = NULL; unsigned bad = 0;
         const prog_t *mp = d->bst[7];   // (as draw_body: the fragment stage's program when it has a mesh shader)
         { vka_shader *m = NULL; unsigned b2 = 0; if (d->bst[1] && d->bst[1] != mp && resolve(d->bst[1], 7, &m, &b2) && (m || (b2 & 1u << 7))) mp = d->bst[1]; }
         int res = resolve(mp, 6, &ts, &bad) && resolve(mp, 7, &ms, &bad) && !bad && ms;
-        if (bars > 0 && (!res || !memu_hoistable(ts) || !memu_hoistable(ms))) return 0;
+        extern int vka_memu_cond_hoist;   // EVOLVED: 276 item 1 — past a render condition: the same test as past a barrier
+        if ((bars > 0 || vka_memu_cond_hoist) && (!res || !memu_hoistable(ts) || !memu_hoistable(ms))) return 0;
         if (!MB.live) {
             MB.live = -1;
             int sa = V.sb_align > 64 ? (int)V.sb_align : 64;
-            if (!vka_scratch((VkDeviceSize)MEMU_MAX * VKA_MEMU_REC_WORDS * 4, (VkDeviceSize)sa, &MB.rec) || !vka_memu_arena(g_cb, &MB.arena, &MB.ctl, &MB.cap)) return 1;
+            if (!vka_scratch((VkDeviceSize)MEMU_MAX * VKA_MEMU_REC_WORDS * 4, (VkDeviceSize)sa, &MB.rec)) return 1;
+            int got = vka_memu_arena(g_cb, &MB.arena, &MB.ctl, &MB.cap); if (!got) return 1;
+            MB.fresh = got == 2;   // (the submission's first batch: its control words were just cleared)
             vka_disp_settle(g_cb);   // (the dispatches before write what the batch reads: indirect records, buffers)
             MB.live = 1;
         }
@@ -120,6 +140,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         int ei = vka_memu_order_add(&MB.o, p); if (ei < 0) return 1;
         memu_ent *E = &MB.e[ei]; memset(E, 0, sizeof *E); E->rec = ei;
         MB.bar[ei] = (uint16_t)(bars < 65535 ? bars : 65535); if (bars > 0) vka_memu_n_cross++;
+        MB.cond[ei] = (uint8_t)(vka_memu_cond_hoist != 0); if (MB.cond[ei]) vka_memu_n_cond_prep++;
         uint32_t *r = (uint32_t *)(MB.rec.ptr + (size_t)E->rec * VKA_MEMU_REC_WORDS * 4); memset(r, 0, VKA_MEMU_REC_WORDS * 4);
         if (!res) return 1;
         vka_memu_sh *mi = vka_memu_of(ms), *ti = ts ? vka_memu_of(ts) : NULL;
@@ -134,7 +155,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         r[VKA_MEMU_R_MAXG] = V.cs_groups < 65535 ? V.cs_groups : 65535;
         if (dw->ind) {   // {count, first}, as the GPU holds it now
             VkBuffer b; VkDeviceSize o;
-            if (!vka_gpu_addr(dw->ind, 8, &b, &o) || (o & 3)) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("indirect mesh draw record at %#llx not in placed guest RAM: skipped", (unsigned long long)dw->ind); return 1; }   // PEANUTS: resolve virtual pool buffers
+            if (!vka_addr(dw->ind, 8, &b, &o, NULL) || (o & 3)) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("indirect mesh draw record at %#llx not in placed guest RAM: skipped", (unsigned long long)dw->ind); return 1; }
             VkBufferCopy c = {o, MB.rec.off + ((VkDeviceSize)E->rec * VKA_MEMU_REC_WORDS + VKA_MEMU_R_COUNT) * 4, 8}; vk.vkCmdCopyBuffer(g_cb, b, MB.rec.buf, 1, &c);
         } else { r[VKA_MEMU_R_COUNT] = dw->count > 0 ? (uint32_t)dw->count : 0; r[VKA_MEMU_R_FIRST] = dw->first > 0 ? (uint32_t)dw->first : 0; }
         E->indexed = mi->L.indexed; E->points = mi->L.points; E->ok = 1; MB.ntask += ts != NULL;
@@ -142,7 +163,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
     }
     if (MB.live <= 0 || !MB.o.n) return 1;
     switch (phase) {
-    case MEMU_SETUP: vka_barrier(g_cb); memu_helper(0); memu_bar(0); break;
+    case MEMU_SETUP: memu_restart(); vka_memu_setup_bar_at(g_cb); memu_helper(0); memu_bar(0); break;   // (285 item 11: the full barrier at the profile site vka_memu_draw.inc:161)
     case MEMU_TASK: if (idx < MB.o.n && MB.e[idx].ok && MB.e[idx].tcs) memu_dispatch(d, 6, MB.e[idx].tcs, &MB.e[idx].tl, MB.e[idx].tp, idx, VKA_MEMU_R_TASK_X); break;
     case MEMU_DIST: if (MB.ntask) { memu_bar(0); memu_helper(1); memu_bar(0); } break;
     case MEMU_MESH: if (idx < MB.o.n && MB.e[idx].ok) memu_dispatch(d, 7, MB.e[idx].mcs, &MB.e[idx].ml, MB.e[idx].mp, idx, VKA_MEMU_R_MESH_X); break;

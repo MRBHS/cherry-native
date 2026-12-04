@@ -122,11 +122,11 @@ public final class UsersPage {
             row.addView(new View(a), lp);
         }
         LinearLayout card = PUi.add(col, PUi.listCard(a), 12);
-        card.addView(new PUi.Setting(a, "", "Who's playing?", Feel.row(v -> whoPlays())).value(whoLabel()).chevron(a).view);
+        card.addView(new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_who_s_playing), Feel.row(v -> whoPlays())).value(whoLabel()).chevron(a).view);
         UserFace.rowIcon(a, card.getChildAt(0), "user");
         int miis = MiiStore.load(a.getFilesDir()).size();
-        card.addView(new PUi.Setting(a, "", "Miis", Feel.row(v -> a.startActivity(new Intent().setClassName(a.getPackageName(), "dev.peanuts.mii.MiiActivity"))))
-                .value(miis == 0 ? "No Miis yet, shared by every user" : miis == 1 ? "1 Mii, shared by every user" : miis + " Miis, shared by every user").chevron(a).view);
+        card.addView(new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_miis), Feel.row(v -> a.startActivity(new Intent().setClassName(a.getPackageName(), "dev.peanuts.mii.MiiActivity"))))
+                .value(miis == 0 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_no_miis_yet_shared_by_every_user) : miis == 1 ? "1 Mii, shared by every user" : miis + " Miis, shared by every user").chevron(a).view);
         UserFace.rowIcon(a, card.getChildAt(1), "mii");
         if (below != null) {
             if (below.getParent() instanceof ViewGroup) ((ViewGroup) below.getParent()).removeView(below);
@@ -186,12 +186,12 @@ public final class UsersPage {
         ImageView plus = new ImageView(a);
         plus.setImageDrawable(PUi.icon(a, R.drawable.ic_add, R.color.bn_text_2));
         c.addView(plus, new LinearLayout.LayoutParams(PUi.dp(a, 26), PUi.dp(a, 26)));
-        TextView t = PUi.text(a, "Add a user", 13, R.color.bn_text_2, 600);
+        TextView t = PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_add_a_user), 13, R.color.bn_text_2, 600);
         t.setPadding(0, PUi.dp(a, 6), 0, 0);
         c.addView(t, PUi.wrap());
         c.setOnClickListener(Feel.button(v -> name("Add a user", "", n -> {
             UsersPort.User u = UsersPort.add(a, n);
-            if (u == null) { Toast.makeText(a, "There are already " + UsersPort.MAX + " users", Toast.LENGTH_SHORT).show(); return; }
+            if (u == null) { Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_there_are_already) + UsersPort.MAX + " users", Toast.LENGTH_SHORT).show(); return; }
             focused = u.uid;
             refresh();
         })));
@@ -248,20 +248,20 @@ public final class UsersPage {
         chips.setOrientation(LinearLayout.HORIZONTAL);
         chips.setPadding(0, PUi.dp(c, 8), 0, 0);
         boolean starts = u.uid.equals(UsersPort.defaultUid(a));
-        if (starts && users.size() > 1) chips.addView(PUi.chip(c, "Playing now"), chipLp(c));
+        if (starts && users.size() > 1) chips.addView(PUi.chip(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_playing_now)), chipLp(c));
         List<dev.nxnative.android.UserSaves.Saved> mine = dev.nxnative.android.UserSaves.of(a, u.uid);
         chips.addView(PUi.chip(c, savesText(mine.size())), chipLp(c));
         text.addView(chips);
         card.addView(text, PUi.weight());
         box.addView(card, PUi.fill());
-        PUi.add(box, PUi.button(c, "Change picture", PUi.Kind.PRIMARY, Feel.button(v ->
+        PUi.add(box, PUi.button(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_change_picture), PUi.Kind.PRIMARY, Feel.button(v ->
                 a.startActivity(new Intent(a, PictureActivity.class).putExtra(PictureActivity.EXTRA_UID, u.uid).putExtra(PictureActivity.EXTRA_INDEX, index)))), 12);
-        View rename = PUi.button(c, "Rename", PUi.Kind.TONAL, Feel.button(v -> name("Rename", u.name, nn -> { UsersPort.rename(a, u.uid, nn); refresh(); })));
+        View rename = PUi.button(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_rename), PUi.Kind.TONAL, Feel.button(v -> name(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_rename), u.name, nn -> { UsersPort.rename(a, u.uid, nn); refresh(); })));
         if (u.first()) PUi.add(box, rename, 8);
-        else PUi.add(box, PUi.pair(c, rename, PUi.button(c, "Remove user", PUi.Kind.DANGER, Feel.button(v -> remove(u)))), 8);
+        else PUi.add(box, PUi.pair(c, rename, PUi.button(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_remove_user), PUi.Kind.DANGER, Feel.button(v -> remove(u)))), 8);
         if (!starts && users.size() > 1)
-            PUi.add(box, PUi.button(c, "Switch to " + u.name, PUi.Kind.SOFT, Feel.button(v -> { UsersPort.setDefault(a, u.uid); refresh(); })), 8);   // the user playing now: games start as them
-        if (!mine.isEmpty()) PUi.add(box, PUi.button(c, "Show saves", PUi.Kind.TONAL, Feel.button(v -> showSaves(u, mine))), 8);   // each game's Saves tab, this user picked
+            PUi.add(box, PUi.button(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_switch_to) + u.name, PUi.Kind.SOFT, Feel.button(v -> { UsersPort.setDefault(a, u.uid); refresh(); })), 8);   // the user playing now: games start as them
+        if (!mine.isEmpty()) PUi.add(box, PUi.button(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_show_saves), PUi.Kind.TONAL, Feel.button(v -> showSaves(u, mine))), 8);   // each game's Saves tab, this user picked
         return box;
     }
 
@@ -278,7 +278,7 @@ public final class UsersPage {
                             if (!dev.nxnative.android.UserSaves.open(a, mine.get(w).titleId, u.uid))
                                 Toast.makeText(a, mine.get(w).name + " is not in the library", Toast.LENGTH_SHORT).show();
                         })
-                        .setNegativeButton("Cancel", null).create();
+                        .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cancel), null).create();
                 Feel.dialog(d);
                 d.show();
             });
@@ -329,7 +329,7 @@ public final class UsersPage {
         f.setContentDescription("Name");
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        TextView label = PUi.section(a, "Name");
+        TextView label = PUi.section(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_name));
         label.setTextColor(PUi.col(a, R.color.bn_accent));
         label.setPadding(0, 0, 0, 0);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);   // the field says it
@@ -353,9 +353,9 @@ public final class UsersPage {
         }
         AlertDialog d = PUi.sheet(a, title, box).setPositiveButton(ok, Feel.confirm((x, w) -> {
             String n = UsersPort.clean(f.getText().toString());
-            if (n.isEmpty()) { Feel.refused(a); Toast.makeText(a, "A user needs a name", Toast.LENGTH_SHORT).show(); return; }
+            if (n.isEmpty()) { Feel.refused(a); Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_a_user_needs_a_name), Toast.LENGTH_SHORT).show(); return; }
             done.accept(n);
-        })).setNegativeButton("Cancel", null).create();
+        })).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cancel), null).create();
         Feel.dialog(d);
         return d;
     }
@@ -369,9 +369,9 @@ public final class UsersPage {
 
     private void whoPlays() {
         String[] items = {"Ask when the app opens and before games from shortcuts or frontends", "Don't ask"};   // one setting for both questions (WhoPlays)
-        AlertDialog d = new AlertDialog.Builder(a).setTitle("Who's playing?")
+        AlertDialog d = new AlertDialog.Builder(a).setTitle(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_who_s_playing))
                 .setSingleChoiceItems(items, UsersPrefs.whoMode(a), (x, w) -> { UsersPrefs.whoMode(a, w); Feel.picked(x); x.dismiss(); refresh(); })
-                .setNegativeButton("Cancel", null).create();
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cancel), null).create();
         Feel.dialog(d);
         d.show();
     }

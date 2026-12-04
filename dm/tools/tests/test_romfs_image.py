@@ -23,12 +23,9 @@ class Images(unittest.TestCase):
         cls.addClassCleanup(cls.tools.cleanup)
         root = Path(cls.tools.name)
         source = root / 'validate.c'
-        # PEANUTS(upstream-candidate): keep the validator warning-clean with GCC as well as Clang.
         source.write_text('#include "romfs_image.h"\nint main(int argc, char **argv) {\n'
-                          '    if (argc != 2) return 2;\n'
-                          '    romfs_img *m = romfs_image_open(argv[1]);\n'
-                          '    if (!m) return 1;\n'
-                          '    romfs_image_close(m);\n    return 0;\n}\n')
+                          'if (argc != 2) return 2; romfs_img *m = romfs_image_open(argv[1]);\n'
+                          'if (!m) return 1; romfs_image_close(m); return 0; }\n')
         cls.validator = root / 'validate'
         subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I', str(REPO / 'dm/host'),
                         str(source), '-o', str(cls.validator)], check=True)
@@ -132,6 +129,15 @@ class Images(unittest.TestCase):
         image.pack(self.src, self.dst)
         self.assertTrue(self.valid()); self.assertEqual(self.content('A'), b'upper')
         self.assertEqual(self.content('a'), b'lower')
+
+    def test_dump_tool_listings_are_left_out(self):   # an FTP dump's .listing in every folder (Nintendo Switch Sports Resort's dump): not a game file
+        (self.src / 'Parameter/P').mkdir(parents=True)
+        (self.src / 'Parameter/P/Body00.bgyml').write_bytes(b'b')
+        for d in ('', 'Parameter', 'Parameter/P'): (self.src / d / '.listing').write_bytes(b'-r--r--r-- 1 ftp ftp')
+        (self.src / '.other').write_bytes(b'o')   # another dot file is a game file
+        image.pack(self.src, self.dst)
+        self.assertTrue(self.valid())
+        self.assertEqual(sorted(image.read_index(self.dst)), ['.other', 'Parameter', 'Parameter/P', 'Parameter/P/Body00.bgyml'])
 
     def test_size_consistent_invalid_index_is_rejected(self):
         for raw in (image.HEAD.pack(image.MAGIC, 32, 0, 0),

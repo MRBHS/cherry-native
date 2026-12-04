@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import zlib  # PEANUTS(upstream-candidate): compressed ARC fixture
 from pathlib import Path
 from unittest import mock
 
@@ -62,73 +61,6 @@ def bnsh(v, p):
         struct.pack_into('<QQII', d, desc + 8, at, at + len(ctl), len(code), len(ctl))
     struct.pack_into('<I', d, 0x1c, len(d))
     return bytes(d)
-
-
-# PEANUTS(upstream-candidate): ARC v7 layout coverage.
-class MtFramework(unittest.TestCase):
-    @staticmethod
-    def arc(path_size, members):
-        table = bytearray(ss.MTARC + struct.pack('<HH', 7, len(members)))
-        offset = len(table) + len(members) * (path_size + 16)
-        payload = bytearray()
-        for path, data, compress in members:
-            stored = zlib.compress(data) if compress else data
-            table += path.ljust(path_size, b'\0')
-            table += struct.pack('<4I', 0x12345678, len(stored), 0x40000000 | len(data), offset)
-            offset += len(stored)
-            payload += stored
-        return bytes(table + payload)
-
-    def test_arc_v7_both_layouts(self):
-        vctl, vcode = vs(1)
-        pctl, pcode = ps(2)
-        head = ss.MTSPK + bytes(28)
-        spk = head + vcode + vctl + pcode + pctl
-        members = [(b'other\\plain', b'stored member', False), (b'sc\\NX_64\\root', spk, True)]
-        for path_size in (128, 64):
-            with self.subTest(path_size=path_size):
-                arc = self.arc(path_size, members)
-                self.assertEqual(list(ss.mtarc_members(arc, 'test.arc')),
-                                 [('other/plain', b'stored member'), ('sc/NX_64/root', spk)])
-                found = []
-                ss.mtarc_shaders(arc, 'test.arc', found)
-                label = 'test.arc#sc/NX_64/root#MTSPK'
-                self.assertEqual(found, [
-                    (f'{label}@{len(head):#x}', 'vs', vctl, vcode),
-                    (f'{label}@{len(head) + len(vcode) + len(vctl):#x}', 'ps', pctl, pcode),
-                ])
-
-    def test_arc_v7_short_entry_with_zero_padding(self):   # PEANUTS(upstream-candidate): #1031, a 0x50 table whose 0x90 reading is all zero
-        payload = b'shader package'
-        offset = 0x8000
-        header = bytearray(self.arc(64, [(b'sc/root', payload, True)])[:88])
-        struct.pack_into('<I', header, 84, offset)
-        archive = header.ljust(offset, b'\0') + zlib.compress(payload)
-        self.assertEqual(list(ss.mtarc_members(archive, 'test.arc')), [('sc/root', payload)])
-
-    def test_arc_v7_rejects_invalid_tables(self):
-        arc = self.arc(64, [(b'first', b'one', False), (b'second', b'two', False)])
-        for field, value in ((8 + 76, 8), (8 + 80 + 76, 8 + 160 + 1), (8 + 80 + 76, len(arc))):
-            with self.subTest(field=field, value=value):
-                malformed = bytearray(arc)
-                struct.pack_into('<I', malformed, field, value)
-                with self.assertRaisesRegex(SystemExit, r'\[RED\] test.arc: no consistent ARC v7 entry layout'):
-                    list(ss.mtarc_members(malformed, 'test.arc'))
-
-    def test_arc_v7_wide_table_keeps_its_old_reading(self):
-        # The 0x90 reading never checked entry order or overlap, so such an archive still reads as 0x90: the strict checks
-        # only choose the 0x50 layout for an archive the 0x90 reading cannot decode.
-        def wide(payload, rows):
-            d = bytearray(ss.MTARC + struct.pack('<HH', 7, len(rows)))
-            base = len(d) + 0x90 * len(rows)
-            for path, csz, usz, at in rows:
-                d += path.ljust(0x80, b'\0') + struct.pack('<4I', 0x12345678, csz, 0x40000000 | usz, base + at)
-            return bytes(d + payload)
-        two = zlib.compress(b'two')
-        out_of_order = wide(b'one' + two, [(b'first', len(two), 3, 3), (b'second', 3, 3, 0)])
-        self.assertEqual(list(ss.mtarc_members(out_of_order, 'test.arc')), [('first', b'two'), ('second', b'one')])
-        overlapping = wide(b'abcdef', [(b'whole', 6, 6, 0), (b'tail', 3, 3, 3)])
-        self.assertEqual(list(ss.mtarc_members(overlapping, 'test.arc')), [('whole', b'abcdef'), ('tail', b'def')])
 
 
 class Targeted(unittest.TestCase):
@@ -202,7 +134,7 @@ class Targeted(unittest.TestCase):
         self.same(full, t)
         self.assertEqual(sorted(os.listdir(scan)), ['full', 'targeted', 'targeted.failed'])
         t2, said = self.split('again', True, scan)   # a rerun (the phone's after a stop) goes straight to the full scan, from its kept results
-        self.assertIn("targeted split: not taken, the targeted scan's tables were found to differ from the profile's by an earlier run on these inputs: every file is scanned", said)   # PEANUTS: the wording since the direct mode (DM_SPLIT_DIRECT: each mode names itself)
+        self.assertIn('an earlier run on these inputs found the targeted scan', said)
         self.assertIn('resuming the split: 24 file(s) already scanned', said)
         self.assertNotIn('only these are scanned', said)
         self.same(full, t2)
@@ -223,77 +155,6 @@ class Targeted(unittest.TestCase):
         t, said = self.split('targeted', True)
         self.assertIn(f"targeted split: not taken, main's build {BUILD.hex()} is not one the profile was made from", said)
         self.same(full, t)
-
-    def test_registered_build_outside_shader_versions_scans_new_files(self):   # PEANUTS: a supported executable can have unprofiled RomFS shaders
-        known, _ = self.split('known', False)
-        self.profile_from(known)
-        self.game_tsv('12' * 16)
-        with (self.prof / 'game.tsv').open('a') as f:
-            f.write(f'build\tv65536\t1.0.1\tmain={BUILD.hex()}\nshader_versions\tv0\n')
-        self.write('Update/new.bnsh', bnsh(vs(7), ps(8)))
-        full, _ = self.split('full', False)
-        actual, log = self.split('targeted', True)
-        self.same(full, actual)
-        self.assertIn('every file is scanned', log)
-
-    def test_single_update_matches_version_tagged_profile(self):   # PEANUTS: the union profile has v327680 paths, the Android update-only split does not
-        present, _ = self.split('present', False)
-        self.profile_from(present)
-        mapping = self.prof / 'shader_map.tsv'
-        mapping.write_text(mapping.read_text().replace('\t/Shader/', '\t/v327680/Shader/').replace('#BNSH@0x0', '#BNSH@0x100'))
-        self.write('Old/old.bnsh', bnsh(vs(19), ps(19)))
-        full_union, _ = self.split('union', False)
-        old_rows = [ln for ln in (full_union / 'shader_map.tsv').read_text().splitlines() if '\t/Old/' in ln]
-        self.assertEqual(len(old_rows), 2)
-        with mapping.open('a') as f:
-            f.write(old_rows[0].replace('\t/Old/', '\t/v65536/Old/') + '\n')
-            f.write(old_rows[1].rsplit('\t', 1)[0] + '\tmain#BNSH@0x0#var0@v65536\n')   # PEANUTS: a version tag at the end of an executable source
-        for table in TABLES[1:]:
-            shutil.copyfile(full_union / table, self.prof / table)
-        (self.rom / 'Old/old.bnsh').unlink()
-        (self.prof / 'game.tsv').write_text((self.prof / 'game.tsv').read_text().replace('build\tv0', 'build\tv327680')
-            + 'build\tv65536\t1.0.0\tmain=' + '12' * 16 + '\nshader_versions\tv65536 v327680\n')
-        actual, log = self.split('update-targeted', True)
-        self.assertIn("2 shader(s) of the other listed builds", log)
-        self.assertIn('targeted split: its tables match the profile for v327680', log)
-        self.same(present, actual)
-
-        pso = self.prof / 'pso_pairs.tsv'   # PEANUTS: supplemental pairs can be optional for a particular build
-        pair = f'{self.key(vs(1))}\t{self.key(ps(2))}\n'
-        with pso.open('a') as f:
-            f.write(pair)
-        optional_pso = self.prof / 'pso_pairs_optional.tsv'
-        optional_pso.write_text('v65536\t' + pair)
-        actual, log = self.split('update-with-required-pair', True)
-        self.assertIn("made a pso_pairs.tsv that differs from the profile's", log)
-        self.same(present, actual)
-        optional_pso.write_text('v327680\t' + pair)
-        actual, log = self.split('update-with-optional-pair', True)
-        self.assertIn('targeted split: its tables match the profile for v327680', log)
-        self.same(present, actual)
-
-        # PEANUTS: regular variation pairs between shared shader keys can differ too.
-        with (self.prof / 'shader_pairs.tsv').open('a') as f:
-            f.write(pair)
-        actual, log = self.split('update-with-required-variation', True)
-        self.assertIn("made a shader_pairs.tsv that differs from the profile's", log)
-        self.same(present, actual)
-        (self.prof / 'shader_pairs_optional.tsv').write_text('v327680\t' + pair)
-        actual, log = self.split('update-with-optional-variation', True)
-        self.assertIn('targeted split: its tables match the profile for v327680', log)
-        self.same(present, actual)
-
-        mapping.write_text(mapping.read_text().replace('/v65536/Old/', '/Old/'))
-        optional = self.prof / 'shader_optional.tsv'
-        optional.write_text(''.join(row.split('\t')[3] + '\t1.0.0 (v65536) only\n' for row in old_rows))
-        actual, log = self.split('update-with-optional-base', True)
-        self.assertIn('targeted split: its tables match the profile for v327680', log)
-        self.same(present, actual)
-
-        optional.write_text(optional.read_text().replace('(v65536)', '(v327680)', 1))
-        actual, log = self.split('update-with-missing-source', True)
-        self.assertIn('and the dump has no such file: every file is scanned', log)
-        self.same(present, actual)
 
     def test_a_named_file_missing_takes_the_full_scan(self):
         full, _ = self.split('full', False); self.profile_from(full)
@@ -330,28 +191,9 @@ class Targeted(unittest.TestCase):
         self.assertEqual((big, [f[1] for f in todo]), ([], ['Shader/a.bnsh']))
         with self.assertRaises(FileNotFoundError): ss.scan_jobs(files)
 
-    def test_a_cpk_source_can_end_with_an_entry_offset(self):   # PEANUTS: Diablo III names a CPK offset before the shader record
-        m = self.prof / 'shader_map.tsv'
-        m.write_text('ps_main.bin\t0\tps\t0000000000001234\t/CPKs/ClientCommon.cpk@0x1478f23#D3@0x4f54\n')
-        with mock.patch.object(ss, 'GAME', ss._game.Game(self.prof)):
-            self.assertEqual(ss.profile_files([('archive', 'CPKs/ClientCommon.cpk')], [str(self.main)]), ({'CPKs/ClientCommon.cpk'}, None))
-
-    def test_a_map_of_no_romfs_sources_reads_no_file(self):   # PEANUTS: FINAL FANTASY RESONANCE, Hogwarts Legacy: every shader from decoded UE archives (#1379, #1439)
-        m = self.prof / 'shader_map.tsv'
-        m.write_text('# kind: evidence\npackage\tindex\tstage\tdm_ctl_sha16\tsource\nps_main.bin\t0\tps\t0000000000001234\t/ue_shaders/ShaderArchive-Game.ushaderbytecode#0\n')
-        with mock.patch.object(ss, 'GAME', ss._game.Game(self.prof)):
-            self.assertEqual(ss.profile_files([('archive', 'Paks/game.pak')], [str(self.main)]), (set(), None))
-
-    def test_an_empty_map_takes_the_full_scan(self):   # PEANUTS: a provisional profile's map, header only
-        (self.prof / 'shader_map.tsv').write_text('# kind: evidence\npackage\tindex\tstage\tdm_ctl_sha16\tsource\n')
-        with mock.patch.object(ss, 'GAME', ss._game.Game(self.prof)):
-            want, why = ss.profile_files([('archive', 'Paks/game.pak')], [str(self.main)])
-        self.assertIsNone(want)
-        self.assertIn('names no shaders', why)
-
     def test_the_full_zip_probe_prints_progress(self):   # the full scan's probe of every file counts them for the phone's card ('progress: <done>/<total>')
         files = [(str(self.rom / 'Shader/a.bnsh'), f'f{i}') for i in range(1000)]
-        clock = iter(range(10 ** 6))   # PEANUTS(upstream-candidate): range already starts at zero.
+        clock = iter(range(0, 10 ** 6))
         out = io.StringIO()
         with mock.patch.object(ss.time, 'monotonic', lambda: next(clock)), contextlib.redirect_stdout(out): ss.zip_jobs(files)
         lines = out.getvalue().splitlines()

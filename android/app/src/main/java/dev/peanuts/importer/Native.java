@@ -2,7 +2,7 @@ package dev.peanuts.importer;
 
 /** The importer (dm/peanuts/import, libnximport.so): NSP/XCI/NSZ/XCZ → .nup with the user's own keys, title probing, icons, shared fonts from a firmware folder. */
 public final class Native {
-    static { System.loadLibrary("nximport"); }
+    static { System.loadLibrary("nximport_s1"); }   // 297 S1: the importer of Peanuts 0.1.11 (libnximport_s1.so, s1.gradle), with extractExefs / readRomfsFile
     private Native() {}
     public interface Progress { void on(String step, long done, long total); }
     public static native int    keys(String prodKeysPath);

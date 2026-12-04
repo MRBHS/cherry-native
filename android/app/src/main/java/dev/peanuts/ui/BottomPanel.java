@@ -262,7 +262,7 @@ public final class BottomPanel extends Presentation {
         FrameLayout bar = new FrameLayout(c);
         int pad = PUi.dp(c, wide ? 24 : 16);
         bar.setPadding(pad, 0, pad, PUi.dp(c, 12));
-        Button b = PUi.button(c, "Settings", PUi.Kind.QUIET, v -> { Haptics.play(v, Haptics.Word.TICK); BottomScreen.settings(); });
+        Button b = PUi.button(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_settings), PUi.Kind.QUIET, v -> { Haptics.play(v, Haptics.Word.TICK); BottomScreen.settings(); });
         settingsBtn = b;
         b.setCompoundDrawablePadding(PUi.dp(c, 10));
         LinearLayout row = PUi.row(c);
@@ -278,7 +278,7 @@ public final class BottomPanel extends Presentation {
         LinearLayout col = column(c);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
         col.addView(Themes.badge(c, wide ? 128 : 96));   // the app's mark in the chosen theme
-        TextView t = PUi.title(c, "Peanuts Native");
+        TextView t = PUi.title(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_peanuts_native));
         t.setGravity(Gravity.CENTER);
         PUi.add(col, t, 16, PUi.wrap());
         String id = BuildConfig.NX_PEANUTS_ID;
@@ -381,7 +381,7 @@ public final class BottomPanel extends Presentation {
         exNowBox = PUi.inner(c, R.color.bn_tint);
         int q = PUi.dp(c, 12);
         exNowBox.setPadding(q, PUi.dp(c, 10), q, PUi.dp(c, 10));
-        exNowBox.addView(PUi.text(c, "Now", 12, R.color.bn_text_2, 700));
+        exNowBox.addView(PUi.text(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_now), 12, R.color.bn_text_2, 700));
         exNow = PUi.text(c, "", 15, R.color.bn_text, 600);
         exNow.setMaxLines(4);
         exNow.setEllipsize(TextUtils.TruncateAt.END);
@@ -447,7 +447,7 @@ public final class BottomPanel extends Presentation {
         PUi.add(col, crCount, 10, PUi.wrap());
         LinearLayout next = column(c);
         LinearLayout labels = PUi.row(c);
-        labels.addView(PUi.text(c, "Next", 13, R.color.bn_text_2, 600), PUi.weight());
+        labels.addView(PUi.text(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_next), 13, R.color.bn_text_2, 600), PUi.weight());
         crNext = PUi.text(c, "", 13, R.color.bn_text_2, 600);
         crNext.setFontFeatureSettings("tnum");
         labels.addView(crNext, PUi.wrap());
@@ -543,7 +543,9 @@ public final class BottomPanel extends Presentation {
         buildStop = keyButton(c, "Y", "Stop build", v -> act(v, shownBuild == null ? null : shownBuild.stop, false));
         buildOff = keyButton(c, null, "Screens off", v -> act(v, shownBuild == null ? null : shownBuild.screensOff, false));
         PUi.add(card, PUi.pair(c, buildStop, buildOff), 14);
-        buildOpen = keyButton(c, "A", "Open Builds", v -> act(v, shownBuild == null ? null : shownBuild.open, false));
+        buildOpen = keyButton(c, "A", "Open Builds", v -> act(v, shownBuild != null && shownBuild.open != null ? shownBuild.open   // 300 item 4: never a button without an action
+                : () -> { android.content.Context cx = v.getContext(); while (cx instanceof android.content.ContextWrapper && !(cx instanceof android.app.Activity)) cx = ((android.content.ContextWrapper) cx).getBaseContext();
+                    android.app.Activity oa = cx instanceof android.app.Activity ? (android.app.Activity) cx : null; if (oa != null) BuildsPage.open(oa, null); }, false));
         PUi.add(card, buildOpen, 14);
         col.addView(card);
         return col;
@@ -769,7 +771,7 @@ public final class BottomPanel extends Presentation {
         exNowBox.setVisibility(now ? View.VISIBLE : View.GONE);
         if (now) exNow.setText(e.value);
         exChips.setVisibility(row && e.deflt != null ? View.VISIBLE : View.GONE);
-        if (e.deflt != null) exDefault.setText("App default: " + e.deflt);
+        if (e.deflt != null) exDefault.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_app_default) + e.deflt);
         bindKeys(e);
         exList.removeAllViews();
         exList.setVisibility(row ? View.GONE : View.VISIBLE);

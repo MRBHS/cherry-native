@@ -10,6 +10,7 @@ import android.view.Surface;
  */
 final class Native {
     private static String loaded;
+    static boolean s1;   // 297 S2: the S1 host is the one loaded
 
     private Native() {}
 
@@ -17,6 +18,16 @@ final class Native {
     static synchronized void load(String titleId) {
         if (titleId.equals(loaded)) return;
         if (loaded != null) throw new IllegalStateException("this process runs the host of " + loaded + ", not " + titleId);
+        // 297 S2: a Switch 1 game (0100..., Peanuts 0.1.11's catalog) runs on the S1 engine: libnxhost_s1.so / libnxlaunch_s1.so, the generic host of Peanuts, whose
+        // title data comes from its profile.bin (DM_PROFILE_PATH, GenericProfile.envLines), so Profile.missing (one compiled-in host per title) does not apply.
+        // Switch 2 titles (0400...) load as before and never load an _s1 library
+        if (!Catalog.supported(titleId)) { String w = Profile.missing(titleId, null); throw new IllegalStateException(w != null ? w : "This app version does not run " + titleId + "."); }   // 298 item 2
+        if (titleId.startsWith("01")) {
+            try { System.loadLibrary("nxhost_s1"); System.loadLibrary("nxlaunch_s1"); }
+            catch (UnsatisfiedLinkError e) { throw new IllegalStateException("The Switch 1 host cannot be loaded: " + e.getMessage()); }
+            loaded = titleId; s1 = true; Chains.use(titleId);
+            return;
+        }
         String why = Profile.missing(titleId, null);
         if (why != null) throw new IllegalStateException(why);
         try {
@@ -95,6 +106,13 @@ final class Native {
      *  (0 off, 1 generating, 2 on and not generating, -1 unavailable), out[4] images per game frame, out[5] GPU ms a game frame (-1: none). False when stale (no present for 2.5 s) or not in this host. */
     static native boolean fps(float[] out);
 
+    /** EVOLVED: 271 — the measurement item (nxhost_measure_status): "mesh compute; driver &lt;name&gt; &lt;version&gt;; hold 2 vsyncs; GPU p50/p95 18.2/22.0 ms (300 frames); thermal 1",
+     *  null when this host does not have it */
+    static native String measureStatus();
+
+    /** EVOLVED: 273 — what the game really drew: "crop 1280x720 scene 640x360 out 1280x720 rs_denied 0" (nxhost_display_status), null when this host does not have it */
+    static native String displayStatus();
+
     /** The overlay's block for the present to draw into the game's images (nxhost_overlay_set): slot 0 top left (the build tag), 1 top right (the frame rate and the other items);
      *  px a direct buffer with an ARGB_8888 bitmap's pixels (stride bytes a row), null to empty the slot. False: the present does not draw it, the launcher's views show it */
     static native boolean overlaySet(int slot, java.nio.ByteBuffer px, int w, int h, int stride);
@@ -107,6 +125,8 @@ final class Native {
 
     /** Frame generation's settings for the next frames (nxhost_framegen_set): on, images per game frame 2..4, target rate (0 = fixed), flow scale % (0 = auto). */
     static native void frameGenSet(boolean on, int multiplier, int targetRate, int flowPct);
+    /** Frame generation's shader set (nxhost_framegen_quality): true quality, false performance; the chain is made again at the next frame. */
+    static native void frameGenQuality(boolean quality);
 
     /** "<state> <reason>": state 0 off, 1 generating, 2 on and not generating, -1 unavailable, -2 not in this host. */
     static native String frameGenStatus();
@@ -135,7 +155,7 @@ final class Native {
 
     /** nxhost_vk_selftest(window, frames): blocks for about frames / 60 s. 0 = passed, -1 = not in this host. */
     static native int selftest(Surface surface, int frames);
-    /** PEANUTS: the environment the selftest's Vulkan device is made under (KEY=VALUE: the picked GPU driver), set and logged before {@link #selftest} */
+    /** The environment the selftest's Vulkan device is made under (KEY=VALUE: the picked GPU driver), set and logged before {@link #selftest} */
     static native void selftestEnv(String[] env);
 
     /** The player a gamepad drives (0..7), -1 when it has none (yet). */
@@ -157,12 +177,14 @@ final class Native {
     static native void rumbleRoute(int player, boolean on);
 
     /** Places the replay thread on the phone's fastest cores and the encoder and the game's threads off the small ones (nxlaunch.c); the number placed by this call, -1 when the phone reports no clocks */
-    static native int pinThreads(boolean separateMain);   // PEANUTS
+    static native int pinThreads();
+    /** 297 S1: the Peanuts host's placement (libnxlaunch_s1.so): the main thread apart or not */
+    static native int pinThreads(boolean separateMain);
     /** The placement of pinThreads undone: those threads get every core again (nxlaunch.c) */   // PEANUTS: thread placement undone in top-app (0.1.8)
     static native int unpinThreads();
     /** The frame limit while the game runs (games whose speed follows the measured rate: Prefs.paced); 0 = none */
     static native void fpsLimitSet(int fps);
-    /** Full game speed at low frame rates while the game runs (games whose profile has fps_decouple sead: Prefs.paced; hle_fpslock.c nxhost_fps_decouple_set) */
+    /** Full game speed at low frame rates while the game runs (games whose profile has fps_decouple: Prefs.fullSpeed; hle_fpslock.c nxhost_fps_decouple_set) */
     static native void decoupleSet(boolean on);
     /** Hold 60 fps while the game runs (games whose profile has fps_steps: Prefs.steps; hle_fpslock.c nxhost_fps_hold60_set) */
     static native void hold60Set(boolean on);
@@ -195,10 +217,17 @@ final class Native {
     static native void drsSet(int minPct, int maxPct);
     /** Whether the running game has dispatched a neural upscaler network that the Upscaler can replace (vka_draw.c nxhost_ndsr_status): 1 yes, 0 not yet, -1 this host cannot say */
     static native int ndsrStatus();
-    /** The skipped-work warning (vka_exec.c nxhost_skip_status): "<percent> <causes>" once the replay skipped a large share of the game's draws for causes of the GPU driver, "" before or when it is off; SkipNotice reads it */
+    /** The skipped-work warning (vka_exec.c nxhost_skip_status): "<percent> <causes>" once the replay skipped a large share of the game's draws for causes of the GPU driver or for shaders missing from the pack, "" before or when it is off; SkipNotice reads it */
     static native String skipStatus();
-    static native long prewarmProgress();   // PEANUTS: startup shader progress
-    static native void prewarmSkip();       // PEANUTS: Play anyway: the preparing step stops where it is
+    /** The compiling-shaders screen (vka_pso.c nxhost_pso_prepare_status): "<taken> <total> <seconds left or -1>" while the host's boot hold runs (DM_VK_PREPARE), "" otherwise or from a host without it; PrepareScreen reads it */
+    static native String prepareStatus();
+    /** Ends the boot hold: the game goes on and the rest of the pipelines are made beside it (vka_pso.c nxhost_pso_prepare_skip; nothing from a host without it) */
+    static native void prepareSkip();
+    // PEANUTS: (EVOLVED: 273, §14 — brought with the Peanuts UI)
     /** PEANUTS: the "Preparing graphics" notice (vka_exec.c nxhost_warm_status; dev.peanuts.ui.WarmNotice): pipelines still being made while draws are skipped for them, 0 = none, -1 = this host cannot say */
     static native int warmStatus();
+    // PEANUTS: (EVOLVED: 273, §14 — brought with the Peanuts UI)
+    static native long prewarmProgress();   // PEANUTS: startup shader progress
+    // PEANUTS: (EVOLVED: 273, §14 — brought with the Peanuts UI)
+    static native void prewarmSkip();       // PEANUTS: Play anyway: the preparing step stops where it is
 }

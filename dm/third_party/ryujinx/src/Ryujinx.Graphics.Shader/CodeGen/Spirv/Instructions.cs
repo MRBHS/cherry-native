@@ -607,9 +607,9 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             return OperationResult.Invalid;
         }
 
-        private static void MarkNonUniform(CodeGenContext context, SpvInstruction inst, bool always = false) // PEANUTS: always (SamplerDeclaration.IsShaderIndexed)
+        private static void MarkNonUniform(CodeGenContext context, SpvInstruction inst)
         {
-            if (always || context.HostCapabilities.SupportsShaderNonUniformIndexing) // PEANUTS: always
+            if (context.HostCapabilities.SupportsShaderNonUniformIndexing)
             {
                 if (!context.WasNonUniformAccessDeclared)
                 {
@@ -2457,7 +2457,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 SpvInstruction textureIndex = context.Get(AggregateType.S32, texOp.GetSource(srcIndex++));
 
                 image = context.AccessChain(declaration.SampledImagePointerType, image, textureIndex);
-                MarkNonUniform(context, image, declaration.IsShaderIndexed); // PEANUTS: always
+                MarkNonUniform(context, image);
             }
 
             if (texOp.IsSeparate)
@@ -2465,7 +2465,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 image = context.Load(declaration.ImageType, image);
                 if (imageIndexed)
                 {
-                    MarkNonUniform(context, image, declaration.IsShaderIndexed); // PEANUTS: always
+                    MarkNonUniform(context, image);
                 }
 
                 SamplerDeclaration samplerDeclaration = context.Samplers[texOp.GetSamplerSetAndBinding()];
@@ -2478,19 +2478,19 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                     SpvInstruction samplerIndex = context.Get(AggregateType.S32, texOp.GetSource(srcIndex++));
 
                     sampler = context.AccessChain(samplerDeclaration.SampledImagePointerType, sampler, samplerIndex);
-                    MarkNonUniform(context, sampler, samplerDeclaration.IsShaderIndexed); // PEANUTS: always
+                    MarkNonUniform(context, sampler);
                 }
 
                 sampler = context.Load(samplerDeclaration.ImageType, sampler);
                 if (samplerIndexed)
                 {
-                    MarkNonUniform(context, sampler, samplerDeclaration.IsShaderIndexed); // PEANUTS: always
+                    MarkNonUniform(context, sampler);
                 }
 
                 image = context.SampledImage(declaration.SampledImageType, image, sampler);
                 if (imageIndexed || samplerIndexed)
                 {
-                    MarkNonUniform(context, image, declaration.IsShaderIndexed || samplerDeclaration.IsShaderIndexed); // PEANUTS: always
+                    MarkNonUniform(context, image);
                 }
             }
             else
@@ -2498,7 +2498,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 image = context.Load(declaration.SampledImageType, image);
                 if (imageIndexed)
                 {
-                    MarkNonUniform(context, image, declaration.IsShaderIndexed); // PEANUTS: always
+                    MarkNonUniform(context, image);
                 }
             }
 

@@ -4,13 +4,29 @@ The SDK's movie library (`movie::Decoder`, `movie::Extractor`), which the host t
 
 ## Decoder lifecycle
 
-<!-- PEANUTS: SDK 1.3.1's movie module -->
-### SDK 1.3.1's movie::Buffer getters without const
+### Audio decoder history survives a movie seek
 
-- **Symptom:** `FATAL movie: missing SDK symbol _ZNK5movie6Buffer4DataEv` and an abort (`CRASH sig=6`) when the game's first movie starts.
-- **Cause:** SDK 1.3.1's movie module declares `movie::Buffer::Data`, `Capacity` and `Size` without `const` (`_ZN5movie6Buffer4DataEv`, subsdk4+0x2db30c), where later SDKs have `_ZNK…`: the same functions and calling convention under another mangled name. `hle_movie.c` looked up only the `const` names and stopped the game.
-- **Fix:** `msym2` takes the `const` name, else the older one.
-- **Found on:** [LEGO CITY UNDERCOVER](../../dm/games/010085500130A000/README.md#resolved) (SDK 1.3.1, H.264 movies in MP4): its opening movie plays.
+- **Symptom:** AAC samples after a seek or loop differ from a fresh decode of the same packets; the old position's overlap can contaminate the beginning of the new position.
+- **Cause:** `md_reset` cleared packet/output queues but kept AudioToolbox's AAC converter history. `AudioConverterReset` is required at a source discontinuity. Vorbis was reopened separately after releasing the decode lock, leaving a window in which a new packet could decode with old history before the reopen.
+- **Fix:** reset the AAC converter and clear its input pointer while `dmu` excludes packet decoding. If the converter cannot reset, dispose it and reopen from the configuration on the next packet. Close Vorbis in the same locked reset, rather than after it. Stop/destruction still close the codecs normally; packet times and playback buffering are unchanged.
+- **Check:** `t_movie_vpx.c` generates stereo and six-channel AAC with the system encoder. Replaying packet zero without a reset produces different PCM (negative control); after Flush, including repeated Flush, the original PCM and 1,024-sample frame count return exactly. Passed with AddressSanitizer and UBSan, alongside the Vorbis flush/window and VP8/VP9 checks. The encoder requires access to macOS's codec service.
+- **Found on:** focused regression during Mortal Kombat 11's movie audio investigation (`0100F2200C984000`). The saved game run had no audio-device underruns; the owner subsequently reported working playback. No quantitative steady-playback lip-sync or stutter benchmark was recorded.
+
+### Native texture buffers with zero capacity
+
+- **Symptom:** `[RED] movie: client buffer in native-texture mode is 0 bytes, needs 8 (a texture object)` and `movieStatus_ErrorBadValue`; opening logos or movies do not display.
+- **Cause:** the host required a byte capacity of at least eight even though native-texture output describes an opaque NVN object. The SDK's native consumer uses the buffer's pointer without checking its capacity. Mortal Kombat 11's `NX64Render_AsyncTexture::Internal_CreateRHI` (`main+0x1320df0`) explicitly calls `Buffer::SetDataAndCapacity(texture, 0)`; `InternalVideoDecode_ProcessOutput` passes a copy of that buffer to the decoder.
+- **Fix:** `md_out_tex` validates the data pointer and the NVN texture object through `nvn_host_write_texture`, without imposing a byte-buffer capacity. CPU byte-buffer output retains its capacity checks.
+- **Check:** `t_movie_avc` accepts native texture buffers of capacity zero (MK11) and eight (Dread), writes the decoded frame, and rejects null or invalid objects.
+- **Found on:** Mortal Kombat 11 (`0100F2200C984000`, v1703936, main build `4f7ab1a3eefc7eb20413936e8e37c2e9`), SDK 9, Apple M2 Mac.
+
+### Movie extractor allocations need the SDK graphics allocator
+
+- **Symptom:** `CRASH sig=11 addr=0 pc=sdk+0x40ca1c lr=subsdk0+0x32455c` after `StoryEndOfMovieCallback`, while opening another MP4.
+- **Cause:** the host took over `nv::SetGraphicsAllocator` and `nv::SetGraphicsDevtoolsAllocator` and only recorded the callbacks, which nothing in the host read. The SDK's setter is what installs the dispatch behind `NvOsAlloc`, `NvOsAllocAlign`, `NvOsRealloc` and `NvOsFree`, and the movie extractor still allocates through them: `MPEG4Extractor::parseChunk` allocates a 224-byte `SampleTable` through `android::HeapObject::operator new` → `NvOsAlloc`. With no allocator installed it used the SDK's 32 KB bootstrap heap and tried to grow it through `nn::os::AllocateMemoryBlock`, instead of the allocator the game supplied. That allocation returned null; `android::RefBase`'s constructor then stored its vtable through null.
+- **Fix:** [`dm/gfx/hle_nv.c`](../../dm/gfx/hle_nv.c) no longer takes over either setter: the game's call reaches the SDK's own, as on the console. In the sdk modules checked (3.7.0, 11.4.0, 14.3.0, and the Switch 2 SDKs 20.5.13, 20.5.29 and 21.4.3) it checks its arguments, aborts when called twice or after `nv::InitializeGraphics` (whose flag the host's take-over of that function never sets), and installs the NvOs dispatch; on Switch 2 it also calls `nn::gs::sdk::InitializeGraphicsAllocator`. Driver initialization and heap sizes are unchanged.
+- **Check:** Mega Man Legacy Collection (SDK 3.7.0) and Fast Fusion (Switch 2, SDK 20.5.13), whose `main` calls the setter, reach their frame loops through the SDK's own setter with the same log as before (Mac, 2026-11-16). Mario Golf: Super Rush, which never calls it, plays its VP9 opening movie as on main. Mortal Kombat 11's story transition was not rerun on this exact change; its contributor reported it working with the SDK setter called (2026-11-15).
+- **Found on:** Mortal Kombat 11 (`0100F2200C984000`), 1.0.26, SDK 9 (`sdk` build `d145f1048fc57e03685da0441d823ce4`).
 
 ### The SDK's hardware decoder opens nvdrv
 
@@ -33,15 +49,6 @@ The SDK's movie library (`movie::Decoder`, `movie::Extractor`), which the host t
 - **Fix:** the host now sets everything the SDK's `DecoderImpl::GetOutputBufferFormatFromDecoder` (SDK 19 `subsdk0+0x121f50`) does: also `nv12-uv-stride`, the luma (Y) stride as for any NV12 picture, `nv12-width` and `nv12-height` (`md_format` in `hle_movie.c`).
 - **Found on:** [DRAGON QUEST VII Reimagined](../../dm/games/0100A9D01C446000/README.md) (the grey picture); [Catherine: Full Body](../../dm/games/0100BF00112C0000/README.md) (SDK 8.2.1, CRI middleware; one boot: the crash).
 
-<!-- PEANUTS begin(upstream-candidate) -->
-### `nv12-colorspace`: a player's YUV to RGB matrix
-
-- **Symptom:** a movie draws black while its sound plays and the game keeps presenting frames; the log shows the H.264 decoder's pictures (`[movie] AVC output: …`) and `GetOutputBuffer` handing them out, and no red line.
-- **Cause:** the player reads `nv12-colorspace` from the output format (`FindInt32`) and indexes its matrices by the key minus 1: 1 BT.601 limited range, 2 BT.601 full, 3 BT.709 limited, 4 BT.709 full. The host never set the key, so `FindInt32` left 0 and the player took its default matrix, all zeros (Kirby Star Allies 4.0.0a, `main+0x1529d8`, its matrices at `main+0x3b99f0`).
-- **Fix:** `md_format` sets the key (`md_colorspace` in `hle_movie.c`) as the SDK does. In the SDK (Kirby Star Allies' `subsdk0`, SDK 4.4.1), NVMM's decoder picks the colour space from the H.264 VUI in `cbBeginSequence` (`+0x62f80`); `ACodec::sendFormatChange` passes it on as `hw-buf-ColorSpace`, and `movie::convertMessageToMediaData` (`+0x2d8c48`) sets the key to that value / 32 + 1, so 5 is BT.2020. The decoder takes BT.709 only when matrix_coefficients, colour_primaries and transfer_characteristics all say so (transfer 1 or 13), BT.2020 for matrix 9, and BT.601 otherwise, whatever the picture size; video_full_range_flag gives the range. The host reads the same fields from the SPS (`movie_vui.h`, `mavc_colour`; libvpx's picture for VP9), and a stream it has read nothing from is BT.601 limited. Android's MediaCodec is not asked: when a stream declares nothing it reports a default by size, BT.709 for HD, and Devil May Cry 3's HD movies drew red with 3 (#975). Their SPSs carry no VUI at all, so they now get 1; whether that player draws right with 1 or still needs 2 is open (#975). A `Configure` clears it for the new stream.
-- **Found on:** Kirby Star Allies (`01007E3006DDA000`, profile in a pull request of its own; SDK 4.4.1, the opening movie, 1080p H.264); Devil May Cry 3 Special Edition (`01007B600D5BC000`, #975: no VUI, red with 3).
-<!-- PEANUTS end -->
-
 ### SDK 4's `movie::Decoder` constructor without a priority
 
 - **Symptom:** a call through a null pointer in the host's `movie::Decoder::Configure` right after `nnMain` starts the logos.
@@ -55,6 +62,13 @@ The SDK's movie library (`movie::Decoder`, `movie::Extractor`), which the host t
 - **Cause:** SDK 3.5.1's constructor is `Decoder(DecoderType, DecoderOutputFormat)` (`_ZN5movie7DecoderC1ENS_11DecoderTypeENS_19DecoderOutputFormatE`, `subsdk1+0x2de630`: it builds `DecoderImpl(type, format)`), a third form after [SDK 4's](#sdk-4s-moviedecoder-constructor-without-a-priority): the SDK built its own decoder, as on SDK 4. That SDK has no decoder mode: its decoders work on the CPU. And its output formats are numbered one lower than later SDKs': `DecoderImpl` keeps the format at +0xdc and the type at +0xe0, `ConvertDecoderOutputFormat` (`subsdk1+0x2dd16c`) converts format 2 to ARGB and copies format 3 out as NV12 with stride = width, the UV rows right after the Y rows, and `GetOutputBufferSize` (`subsdk1+0x2dcde8`) gives w × h × 4 for 2 and w × h × 1.5 for 3; format 1 is PCM16 as later. Its `GetOutputBufferSize` also puts 0x20, an alignment, in the second output, where SDK 4 and later put the decoder mode (Metroid Dread `subsdk0+0x11f308`: `str w8,[x2]` with the mode, 1 for the CPU).
 - **Fix:** the two-argument constructor is taken over as a CPU-mode decoder (mode 1) with format 3 as NV12 and 2 as ABGR (`h_movie_Decoder3` in `hle_movie.c`), and its decoders report 0x20 as `GetOutputBufferSize`'s second output (`out_align`). The host's NV12 already has the SDK 3 layout (`md_nv12`).
 - **Found on:** [Hyrule Warriors: Definitive Edition](../../dm/games/0100AE00096EA000/README.md) (SDK 3.5.1, H.264 MP4 movies through its own player): the title's background and the opening movie play.
+
+### The base-object constructors of `movie::Decoder`
+
+- **Symptom:** `CRASH sig=11 addr=0 pc=0` with `lr=h_movie_Configure+…`, as the first movie starts.
+- **Cause:** the host took over only `movie::Decoder`'s complete-object constructors (`C1`). A game that reaches the base-object constructor (`C2`) ran the SDK's: Mario Tennis Aces' SDK 4.5.0 has a `C1` of two instructions (`mov w4,#0; b C2`). The object then held a guest `DecoderImpl`, whose vtable pointer `Configure` read as the host's decoder.
+- **Fix:** `hle_movie.c` takes over the three `C2` forms as well. The class has no virtual bases, so both constructors do the same.
+- **Found on:** Mario Tennis Aces (`0100BDE00862A000`, no profile; [issue #1131](https://github.com/seedds/nxnative/issues/1131), found and tested by its reporter).
 
 ### The complete-object destructor
 
@@ -87,6 +101,21 @@ The SDK's movie library (`movie::Decoder`, `movie::Extractor`), which the host t
 - **Cause:** DRAGON QUEST XI S's movie player sends an end-of-stream packet (length 0, time 0) for every input it gets once its extractor is done, until the game stops the movie. Each one became an end-of-stream output that the player turned into an audio sample.
 - **Fix:** also as with MediaCodec, an input marked end-of-stream is the last until `Flush` / `Stop`: no input index is handed out or announced after it (`in_eos` in `hle_movie.c`).
 - **Found on:** [Metroid Dread](../../dm/games/010093801237C000/README.md) (movie sub-list); [DRAGON QUEST XI S](../../dm/games/01006C300E9F0000/README.md).
+
+### Inputs sent after an end-of-stream packet
+
+- **Symptom:** a Unity game crashes when a movie ends: a use after free of the decoder's event list during its completion callbacks.
+- **Cause:** inputs the player acquired before the end-of-stream packet can still arrive after it, with or without the flag. Tied Together's Unity player submits all four held indices as end-of-stream: each was decoded and signalled, four completion callbacks, and the first freed the event list the others were still walking. MediaCodec takes such a buffer back but decodes nothing once its input has reached end of stream.
+- **Fix:** `SendInputBufferForDecode` after end of stream returns the client's buffer, once, without another decode or signal (`hle_movie.c`); the duplicate and full-queue checks come before any state change, and `in_eos` is set only for an accepted packet.
+- **Found on:** Tied Together (Unity).
+
+### A player torn down while its worker is inside a decode call
+
+- **Symptom:** a movie player crashes on a null pointer at the opening movie's first skip or at a menu change (Mario Strikers: Battle League, `main+0xab4e18`, address 0).
+- **Cause:** the SDK queues a video packet and returns; its codec thread decodes it and signals each result. The host decoded inside the call (3-8 ms a packet). The game's worker (`MoviePlayerWorker`) was still inside `SendInputBufferForDecode` / `ReleaseOutputBufferIndex` while the owner thread stopped the movie, destroyed the player and cleared its pointer (`main+0xab55a4`); the worker then read the cleared player.
+- **Fix:** a video decoder decodes on a thread of its own (`hle_movie.c` `md_pump_thread`, `md_pump_async`): the send and release calls queue the work and return, so the teardown lands between the worker's iterations. Its results are signalled through the deferred queue, due at once (the pump thread is not a guest thread); Stop, Flush and the destructor drop one still pending, and the destructor joins the pump thread first. Audio decoders still decode on the caller and signal at once.
+- **Found on:** Mario Strikers: Battle League.
+- **Open:** 2 runs in 12 still crashed on one Mac (none in 30 on another), both after `GetOutputBuffer`, which in texture mode still writes the whole frame on the caller (`md_out_tex`) where the SDK starts a GPU copy and returns.
 
 ### End-of-stream packets with no data, and deleted decoders
 
@@ -298,16 +327,6 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Check:** `t_codec_video` (the earlier blocks with `DM_CODEC_THREAD=0`; a new block on the decode thread: a picture after Submit returns, the refusal at `CV_HOLD` of pictures and packets together, a flush with packets queued, a finalize with packets queued); not yet run on a Mac for this change. On the phone, Ocarina of Time's four opening streams on `c2.qti.av1.decoder`: 300 pictures in every 5 s, 4.7-6.2 ms a packet, the game finding no picture 0-12 times a stream; the first two streams took 99.0 s for 5,947 pictures and 30.0 s for 1,800 (on time).
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) on a Galaxy S25 (Snapdragon 8 Elite, Turnip): its 1920x1080 AV1 opening movies.
 - **Open:** the long stream with the game's 3D scene behind it took 155.5 s for 9,254 pictures (1.3 s more than 60 fps): the player shows one picture a game frame and skips none, so frames the game itself misses there put the picture behind the sound; that is the game's own frame rate. A 10-bit stream on MediaCodec (P010) is not read: the host logs its colour format and gives no pictures. Each Stop / Flush closes the MediaCodec decoder and makes a new one at the next sequence header (`mav1_reset`) instead of `AMediaCodec_flush`; its cost has not been measured.
-
-### H.264 pictures held back: one picture a packet, and a decoder keeping the whole DPB (Android)
-
-<!-- PEANUTS begin (upstream-candidate): H.264 pictures without a packet of their own; the profile's avc_reorder -->
-- **Symptom:** (Android) a 60 fps H.264 movie judders while the game holds 60 fps and the display shows every refresh: a screen recording finds a new picture only every 2-4 refreshes (24 a second). With `DM_MOVIE_TRACE=1` (the times from logcat) the player takes 2-4 pictures at once every 33-67 ms, 7-10 pictures behind the newest packet, and none is lost (`… packets in, … frames out` equal).
-- **Cause:** two, each hiding the other. `md_pump` handed out at most one picture a packet: MediaCodec gives none for a stream's first packets and then several at once, and that backlog stayed for the rest of the stream. And the stream's SPS has no VUI `bitstream_restriction`, so `max_num_reorder_frames` is the level's whole DPB (H.264 A.3.1, E.2.1: 6 pictures for 1600x900 at level 4.2): c2.qti.avc.decoder keeps that many before its first output (100 ms from packet to picture at the median). The player sends one P and three B pictures every 67 ms, just ahead of its playback, so the pictures came due or late and it showed the newest of each burst. MediaCodec's low latency, Android's software decoder (`c2.android.avc.decoder`), more input buffers and the GPU timestamp mode changed nothing.
-- **Fix:** with no packet waiting, `md_pump` takes a picture the decoder already has for each free output slot, as the protocol's output event allows: nothing in it ties a picture to a packet (VideoToolbox's take keeps its reorder depth back, so on Apple this hands out nothing a packet's own take would not). The profile key `avc_reorder` (`0`, off, to `16`) gives MediaCodec the SPS with a `bitstream_restriction` whose `max_num_reorder_frames` is that bound (`av_android.h` `avc_sps_with_reorder`; an SPS with HRD parameters or its own restriction is left as it is). Too small a bound puts pictures out of order, so the bound is a profile value, set from the stream's measured reordering (the packets' times in decode order).
-- **Check:** `t_android_av` (synthetic SPS pairs from an independent bit writer, libx264 SPS left alone, HRD, the limits); `t_movie_avc` `ahead` (pictures past the reorder depth leave with no packet waiting, none after end of stream; needs VideoToolbox, not yet run for this change). On the phone (AYN Thor, Turnip, display at 60 Hz), screen recordings of the title menu's camera ride, new pictures a second while it moves: 24 before, 25 with the bound alone, 31 with the pump change alone, 58.6 with both (Eden on the same phone: 58.4); packet to picture p50 100 → 37 ms; none of 1,700 pictures out of order.
-- **Found on:** [Metroid Prime Remastered](../../dm/games/010012101468C000/README.md#movies): its title menu movie (1600x900, 60 fps, Main profile, level 4.2, one P then three B pictures).
-<!-- PEANUTS end -->
 
 ### A packet refused while the decoder runs ahead of the player
 

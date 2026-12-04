@@ -22,10 +22,10 @@ final class Recommend {
 
     /** The settings a row can set, in the order the log and the summary list them; "option.&lt;ENV&gt;" (a profile option row) comes after them */
     static final String RES_PRESET = "res_preset", DRIVER = "driver", UPSCALER = "upscaler", HOLD60 = "hold60", FPS_CAP = "fps_cap", DRS = "drs",
-            VEGETATION = "vegetation", SKIP_LAYERS = "skip_layers", PSO_ASYNC = "pso_async", OPTION = "option.";   // PEANUTS(upstream-candidate)
-    static final List<String> SETTINGS = Collections.unmodifiableList(Arrays.asList(RES_PRESET, DRIVER, UPSCALER, HOLD60, FPS_CAP, DRS, VEGETATION, SKIP_LAYERS, PSO_ASYNC));   // PEANUTS(upstream-candidate)
+            VEGETATION = "vegetation", SKIP_LAYERS = "skip_layers", KEEP_GPU = "keep_gpu", OPTION = "option.";   // DEF-B B2: keep_gpu (Banana's, pending since DEF-A)
+    static final List<String> SETTINGS = Collections.unmodifiableList(Arrays.asList(RES_PRESET, DRIVER, UPSCALER, HOLD60, FPS_CAP, DRS, VEGETATION, SKIP_LAYERS, KEEP_GPU));
 
-    /** The values, each list in the order of the launcher's own (GameUpscaler.MODES, DlssTune.MODE_NAMES, Prefs.DRS_NAMES, Prefs.FPS_CAPS, Prefs.PACE_CAPS): the index is the stored value */
+    /** The values, each list in the order of the launcher's own (Tx.arr(R.array.arr_upscaler_modes), Tx.arr(R.array.arr_dlss_modes), Prefs.DRS_NAMES, Prefs.FPS_CAPS, Prefs.PACE_CAPS): the index is the stored value */
     static final String[] UPSCALERS = {"nearest", "bilinear", "fsr1", "native", "sgsr1"};
     static final String[] DLSS_MODES = {"gsr2", "fsr1", "bilinear", "fsr3"};
     static final String[] DRS_VALUES = {"off", "80", "70", "60", "50", "40", "30"};
@@ -223,7 +223,7 @@ final class Recommend {
             case DRS: return Collections.singletonList("drs2");
             case VEGETATION: return Collections.singletonList("full_vegetation");
             case SKIP_LAYERS: return Collections.singletonList("vk_skip_layers");
-            case PSO_ASYNC: return Collections.singletonList("vk_pso_async");   // PEANUTS(upstream-candidate)
+            case KEEP_GPU: return Collections.singletonList("vk_adpf_span_any");
             default: return setting.startsWith(OPTION) ? Collections.singletonList("opt_" + setting.substring(OPTION.length())) : Collections.emptyList();
         }
     }
@@ -239,7 +239,7 @@ final class Recommend {
             case DRS: return "Dynamic resolution";
             case VEGETATION: return "Full vegetation";
             case SKIP_LAYERS: return "Speedhack";
-            case PSO_ASYNC: return "Background pipelines";   // PEANUTS(upstream-candidate)
+            case KEEP_GPU: return "Keep GPU clock up";
             default: return setting;
         }
     }
@@ -272,11 +272,14 @@ final class Recommend {
     /** How many recommended settings the player set to another value for this game (the card's "You changed N of these.") */
     static int changedCount(List<State> states) { int n = 0; for (State st : states) if (st.changed()) n++; return n; }
 
+    /** Whether the card shows Custom: the player picked it (kept per game) or changed a recommended setting */
+    static boolean showsCustom(boolean picked, int changed) { return picked || changed > 0; }
+
     /** The card's muted line, null when nothing was changed (no line, no button) */
     static String changedLine(int n) { return n <= 0 ? null : "You changed " + n + " of these."; }
 
     /** A row's tag: "Changed" (warning tint) where the player's value is not the recommended one, else "Recommended" (the value is the recommended one); none without a recommendation */
-    static String tag(State st) { return st == null || st.recommended == null ? null : st.changed() ? "Changed" : "Recommended"; }
+    static String tag(State st) { return st == null || st.recommended == null ? null : st.changed() ? Words.s("game_changed", "Changed") : Words.s("game_recommended", "Recommended"); }
 
     /** Where a value comes from, for the log: the player's own for this game, the recommendation, or the default (Settings or built-in) */
     static String source(boolean own, String recommended) { return own ? "yours" : recommended != null ? "recommended" : "default"; }

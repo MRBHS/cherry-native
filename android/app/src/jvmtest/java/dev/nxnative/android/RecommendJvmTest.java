@@ -24,6 +24,7 @@ public final class RecommendJvmTest {
 
     public static void main(String[] args) throws Exception {
         Map<String, String> honor = Readiness.facts(new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8));
+        check(Recommend.showsCustom(true, 0) && Recommend.showsCustom(false, 2) && !Recommend.showsCustom(false, 0), "Custom shows when picked (kept per game) or a recommended setting is changed");
         check(Recommend.known(honor) && "8".equals(honor.get("driver.id")), "the tested phone's facts: " + honor.get("driver.id"));
 
         // Parsing: rows as build.gradle writes them; malformed rows and matches on names are skipped
@@ -102,8 +103,7 @@ public final class RecommendJvmTest {
         check(Recommend.bool("on", false) && !Recommend.bool("off", true) && Recommend.bool(null, true) && !Recommend.bool("x", false), "on / off");
         check(Recommend.cap("60", true) == 0 && Recommend.cap("30", true) == 30 && Recommend.cap("15", true) == null, "a limited game's caps (60 is stored as 0)");
         check(Recommend.cap("own", false) == 0 && Recommend.cap("60", false) == 60 && Recommend.cap("45", false) == null && Recommend.cap(null, false) == null, "the other games' caps");
-        check(Recommend.capName(0, true).equals("60") && Recommend.capName(30, true).equals("30") && Recommend.capName(0, false).equals("own") && Recommend.capName(-1, false).equals("unset")
-              && Recommend.capName(-2, true).equals("own"),   // PEANUTS: Game owned, not 60
+        check(Recommend.capName(0, true).equals("60") && Recommend.capName(30, true).equals("30") && Recommend.capName(0, false).equals("own") && Recommend.capName(-1, false).equals("unset"),
               "caps in a row's words");
 
         // The order of a value: the game's own, the recommendation, the default
@@ -113,8 +113,7 @@ public final class RecommendJvmTest {
               "the changed marker: the player's own value, other than the recommended one");
         check(Recommend.prefKeys("upscaler", true).equals(List.of("dlss_mode")) && Recommend.prefKeys("upscaler", false).equals(List.of("ndsr_choice2"))
               && Recommend.prefKeys("res_preset", false).equals(Arrays.asList("res_preset", "window", "scene_res")) && Recommend.prefKeys("option.DM_X", false).equals(List.of("opt_DM_X"))
-              && Recommend.prefKeys("driver", false).equals(List.of("gpu_driver")) && Recommend.prefKeys("pso_async", false).equals(List.of("vk_pso_async")) && Recommend.prefKeys("nope", false).isEmpty(), "the keys Back to recommended clears");   // PEANUTS(upstream-candidate)
-        check("Background pipelines".equals(Recommend.label(Recommend.PSO_ASYNC)) && Recommend.values(Recommend.parse("any|pso_async=off"), null).equals(Map.of(Recommend.PSO_ASYNC, "off")), "pso_async");   // PEANUTS(upstream-candidate)
+              && Recommend.prefKeys("driver", false).equals(List.of("gpu_driver")) && Recommend.prefKeys("nope", false).isEmpty(), "the keys Back to recommended clears");
 
         // The log line and Game settings' note
         List<Recommend.State> st = Arrays.asList(new Recommend.State("driver", "GPU driver", "b-turnip", false, "b-turnip"),
@@ -138,7 +137,7 @@ public final class RecommendJvmTest {
         check(gf.get("driver.version").equals(honor.get("driver.version")) && gf.get("gpu.vendor").equals(honor.get("gpu.vendor")) && gf.get("driver.id").equals(honor.get("driver.id")),
               "the same vendor, driver ID and version the readiness check reports on the tested phone");
         List<Recommend.Row> oot = Recommend.parse(args[2]);
-        check(Recommend.values(oot, gf).equals(Map.of("res_preset", "performance", "vegetation", "off")), "Ocarina of Time's values from GLES's facts: " + Recommend.values(oot, gf));
+        check(Recommend.values(oot, gf).equals(Map.of("res_preset", "medium", "vegetation", "on", "fps_cap", "30")), "Ocarina of Time's values from GLES's facts: " + Recommend.values(oot, gf));
         check("system".equals(Recommend.driver(oot, gf)), "Ocarina of Time's driver from GLES's facts: " + Recommend.driver(oot, gf));
         Map<String, String> thorOld = new LinkedHashMap<>(gf);
         thorOld.put("driver.version", "0x802a4035");
@@ -150,7 +149,7 @@ public final class RecommendJvmTest {
             thorOld.put("driver.version", c[0]);
             check("y".equals(c[1]) == "system".equals(Recommend.driver(oot, thorOld)), "Ocarina of Time gate at " + c[0] + ": " + Recommend.driver(oot, thorOld));
         }
-        check(Recommend.values(oot, Readiness.facts("")).equals(Map.of("res_preset", "performance", "vegetation", "off")) && Recommend.driver(oot, Readiness.facts("")) == null, "no facts at all: the any row (Performance, Full vegetation off) and no driver");
+        check(Recommend.values(oot, Readiness.facts("")).equals(Map.of("res_preset", "medium", "vegetation", "on", "fps_cap", "30")) && Recommend.driver(oot, Readiness.facts("")) == null, "no facts at all: the any row (Balanced, full vegetation, 30 fps) and no driver");
         check(Recommend.glFacts("Qualcomm", "OpenGL ES 3.2 Mesa 25.1.0").equals("gpu.vendor=0x5143\ndriver.id=13\n"), "Mesa on an Adreno");
         check(Recommend.glFacts("ARM", "OpenGL ES 3.2 v1.r44p0-01eac0").equals("gpu.vendor=0x13b5\ndriver.id=9\n"), "Arm's own driver");
         check(Recommend.glFacts("Google", "x").isEmpty() && Recommend.glFacts(null, null).isEmpty() && Recommend.keep("").isEmpty(), "an unknown vendor: nothing");

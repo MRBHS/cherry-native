@@ -19,6 +19,7 @@ typedef struct {
     int points;                     // mesh: OutputPoints (else OutputTrianglesEXT)
     int point_size, cull;           // mesh: the per-vertex block has PointSize; the CullPrimitiveEXT array is there
     uint8_t vloc[32], ploc[32];     // mesh: the per-vertex and per-primitive generic locations, in arena order (ascending)
+    uint8_t loc_kind265[32];        // By location: f/u/i, zero retains legacy float layouts.
     int nvloc, nploc;
     uint32_t vw, pw;                // mesh: words per vertex, words per primitive (the expanded form's)
     int indexed;                    // mesh: drawn as indexed triangles (triangles without per-primitive values); else expanded (each corner a vertex of its own)
@@ -48,3 +49,6 @@ uint64_t vka_memu_vs_locs(const vka_memu_layout *L);
 // The user input locations a pixel shader reads (bit L for location L; an array takes one location per element) into *mask: 1, or 0 when it cannot tell (a block of
 // inputs, a 64-bit or matrix input, a location past 63, not SPIR-V)
 int vka_memu_fs_input_locs(const uint32_t *w, size_t nw, uint64_t *mask);
+
+// Typed and interpolation-aware proof against the generated vertex interface.
+int vka_memu_fs_matches265(const vka_memu_layout *L, const uint32_t *w, size_t nw);

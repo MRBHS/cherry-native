@@ -48,7 +48,7 @@ final class CoverMarks {
      */
     static TextView newPill(Context c, int markDp, boolean edged) {
         TextView t = new TextView(c);
-        t.setText("New");
+        t.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_new));
         t.setAllCaps(false);
         t.setTextColor(PUi.col(c, R.color.bn_on_banana));
         t.setTypeface(PUi.face(800));

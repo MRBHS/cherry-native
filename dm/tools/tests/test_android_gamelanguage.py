@@ -10,7 +10,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / 'android/app/src/main/java/dev/nxnative/android/GameLanguage.java'
-NACP = REPO / 'android/app/src/main/java/dev/nxnative/android/Nacp.java'   # PEANUTS: #639
 TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/GameLanguageJvmTest.java'
 T_OE = REPO / 'dm/host/tests/t_oe.c'
 HOST = REPO / 'dm/host/hle_oe.c'
@@ -21,7 +20,7 @@ class GameLanguage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix='gamelang_'))
-        subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(cls.tmp), str(SRC), str(NACP), str(TEST)], check=True)   # PEANUTS: #639
+        subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(cls.tmp), str(SRC), str(TEST)], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -41,14 +40,6 @@ class GameLanguage(unittest.TestCase):
             ['DM_LANG=pl', "Phone's language · Polish"],
             ['DM_LANG=th', "Phone's language · Thai"]])
 
-    def test_nacp_languages(self):   # a language the game's NACP lacks becomes one it has: Xenoblade Chronicles 3 (EU, flags 0x70de) has en-GB, not en-US   # PEANUTS: #639
-        self.assertEqual([g[0] for g in self.run_on('- en-US 70de', 'en-US x 70de', 'fr-CA x 70de', 'ru x 70de', '- en-US 0', '- en-US 3', 'pl x 70de', '- id-ID 70de', '- id-ID 0')],
-                         ['DM_LANG=en-GB', 'DM_LANG=en-GB', 'DM_LANG=fr', 'DM_LANG=en-GB', 'DM_LANG=en-US', 'DM_LANG=en-US', 'DM_LANG=en-GB', 'DM_LANG=en-GB', '-'])   # PEANUTS: #1430: pl from a NACP of the sixteen alone   # PEANUTS: #639 review: a phone language with no console code
-
-    def test_polish_and_thai_need_a_nacp_past_the_sixteen(self):   # PEANUTS: #1430: a phone in Polish started Super Mario 3D World + Bowser's Fury in Chinese
-        self.assertEqual([g[0] for g in self.run_on('- pl-PL 3fff', '- th-TH 3fff', 'pl x 7ffe', '- pl-PL 0', '- pl-PL 1ffff', 'th x 3ffff', '- pl-PL 30000')],
-                         ['DM_LANG=en-US', 'DM_LANG=en-US', 'DM_LANG=en-GB', 'DM_LANG=pl', 'DM_LANG=pl', 'DM_LANG=th', 'DM_LANG=pl'])
-
     def test_same_mapping_as_host(self):   # every tag t_oe.c checks maps to the same console code here
         pairs = re.findall(r'\{"([^"]+)", "([^"]+)"\}', T_OE.read_text(encoding='utf-8').split('static const char *const lang_in')[1].split('};')[0])
         self.assertGreater(len(pairs), 30)
@@ -57,12 +48,8 @@ class GameLanguage(unittest.TestCase):
 
     def test_codes_are_the_hosts(self):   # the picker offers only codes the host's settings table has (hle_sdk16.c k_lang_code, zh-CN / zh-TW as zh-Hans / zh-Hant)
         src = SRC.read_text(encoding='utf-8')
-        match = re.search(r'CODES = \{([^}]*)\}', src)
-        assert match is not None   # PEANUTS(upstream-candidate): require the source pattern before reading it.
-        codes = re.findall(r'"([^"]+)"', match.group(1))
-        match = re.search(r'k_lang_code\[\] = \{([^}]*)\}', (REPO / 'dm/host/hle_sdk16.c').read_text(encoding='utf-8'))
-        assert match is not None   # PEANUTS(upstream-candidate): require the source pattern before reading it.
-        table = re.findall(r'"([^"]+)"', match.group(1))
+        codes = re.findall(r'"([^"]+)"', re.search(r'CODES = \{([^}]*)\}', src).group(1))
+        table = re.findall(r'"([^"]+)"', re.search(r'k_lang_code\[\] = \{([^}]*)\}', (REPO / 'dm/host/hle_sdk16.c').read_text(encoding='utf-8')).group(1))
         self.assertEqual(sorted(set(codes) - set(table)), [])
         self.assertEqual(len(codes), 18)
 

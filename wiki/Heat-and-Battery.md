@@ -14,7 +14,7 @@ One log shows how it reads on a phone: on one handheld (Honor PNM-N49) a game ra
 
 ## What the app does about heat
 
-- **Prepare pauses when the phone is too hot.** Prepare (the long first-time step) pauses at thermal status severe or worse. It goes on at light or better, or at moderate once it has stayed below severe for 2 minutes. The step it was on goes on from where it stopped: the code step is held where it is, and the shader steps keep what they made. A pause below critical offers **Go on anyway** (on the build card and in the build notification). When the phone keeps getting hot (from the second pause in one build), the card and the notification put **Go on anyway** first: building on a charger heats the phone more. Once tapped, later builds on the same device no longer pause at severe; critical still pauses. <!-- PEANUTS --> The card shows the readings. On one handheld the pause stayed on a phone that was cool because the phone's thermal report was stuck; that is why the button and the readings exist ([First start and Prepare](First-Start-and-Prepare), [Troubleshooting](Troubleshooting)).
+- **Heat does not pause Prepare, only slows it.** From thermal status severe a Prepare step starts with one worker instead of several; it never stops for heat. At the highest level Android itself may close the app, and the next start goes on from the kept results. A battery under 20 % that is not charging does pause Prepare, and the card says battery ([First start and Prepare](First-Start-and-Prepare), [Troubleshooting](Troubleshooting)).
 - **Keep the screen on while preparing** (Settings > System) is for phones that stop a background job when the screen goes off. Preparation heats the phone; keep it charged ([Installation](Installation)).
 - **A suspended game uses no game CPU.** **Pause the game** and **Pause on return** freeze the game's clock, graphics, threads and audio. A game left in the background is suspended the same way, so leaving a game to another app does not keep running it. The cost: a game that has not saved loses its progress if you stop it while it is paused or in the background.
 - The Mac and iPhone host caps games at 30 fps when the phone's thermal state is serious. Whether this applies on Android is **not confirmed** in the sources used for this wiki.
@@ -27,7 +27,8 @@ Fewer frames and fewer pixels mean less work, which tends to mean less heat. The
 2. **A lower resolution** or the **Performance** preset; **Full vegetation off** (Ocarina of Time).
 3. **Do not run frame generation** if the phone is already hot: it adds GPU work.
 4. **Turn the overlay's battery and CPU items on while you test**, so you can see when it starts to throttle.
-5. **Take the phone out of a case** or let it cool between sessions; hot phones also slow the first-start pipeline build ([Getting higher FPS](Getting-Higher-FPS#before-you-start)).
+5. **Leave Keep GPU clock up off** (a game's page, Performance tab, Speed) unless a game needs it: on, the GPU stays at a higher clock in menus ([Settings: Performance](Settings-Performance#keep-gpu-clock-up)).
+6. **Take the phone out of a case** or let it cool between sessions; hot phones also slow the first-start pipeline build ([Getting higher FPS](Getting-Higher-FPS#before-you-start)).
 
 ## Observations from the logs
 

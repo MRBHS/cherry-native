@@ -29,14 +29,8 @@ int dm_rt_pool_top(unsigned *w, unsigned *h);        // loader.c: the max_render
 #define DM_RENDER_QUALITY DM_GAME_RENDER_QUALITY
 #define DM_RENDER_DEFAULT_OUT DM_GAME_RENDER_DEFAULT_OUT
 #endif
-#ifdef DM_RUNTIME_PROFILE   // PEANUTS: the generic host's rows and quality table come from the profile at run time, not a static const initialized from the macro
-const rcfg_row_t *dm_pf_rcfg_rows(void);   // loader.c
-#define k_rcfg (dm_pf_rcfg_rows())
-#define k_rq (g_profile.render_quality)
-#else
 static const rcfg_row_t k_rcfg[] = DM_RENDER_CFG_ROWS;
-static const int k_rq[4] = DM_RENDER_QUALITY;
-#endif   // Quality: performance mode, smallest level; Performance: the same
+static const int k_rq[4] = DM_RENDER_QUALITY;   // Quality: performance mode, smallest level; Performance: the same
 
 typedef struct { unsigned ow, oh; int pct, quality; } rset_t;   // a setting: output, render scale, quality (1) or performance (0)
 typedef struct { unsigned rw, rh; int clamped, max_res, perf; } rout_t;   // what it gives

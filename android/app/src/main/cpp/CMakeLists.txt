@@ -3,29 +3,21 @@
 # All are linked for 16 KB pages (Android 15+ devices may use them; NDK 28 does this by default, the flag keeps it explicit)
 cmake_minimum_required(VERSION 3.22)
 project(nxlaunch C)
-if(NOT NX_GAMES AND NOT NX_GENERIC_HOST)   # PEANUTS: or the generic host (-PnxGenericHost=true)
-  message(FATAL_ERROR "NX_GAMES is not set: -DNX_GAMES=<title ID>,… (build.gradle passes nxGames), or -DNX_GENERIC_HOST=ON (-PnxGenericHost=true)")
+if(NOT NX_GAMES)
+  message(FATAL_ERROR "NX_GAMES is not set: -DNX_GAMES=<title ID>,… (build.gradle passes nxGames)")
 endif()
 set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384")
-# PEANUTS: source paths in the libraries (__FILE__ in log lines, debug info) relative to the repository, not the build machine's folders
-get_filename_component(NX_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../.. ABSOLUTE)
-add_compile_options(-ffile-prefix-map=${NX_REPO_ROOT}/=)   # PEANUTS: see above
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../host ${CMAKE_CURRENT_BINARY_DIR}/host)
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/import ${CMAKE_CURRENT_BINARY_DIR}/nximport)   # PEANUTS: the importer (libnximport.so, dev.peanuts.importer.Native)
-# PEANUTS: -PnxGenericHost=true links one libnxlaunch.so against the one libnxhost.so instead of a pair per title
-if(NX_GENERIC_HOST)
-  add_library(nxlaunch SHARED nxlaunch.c ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/peanuts_jni.c)
-  target_include_directories(nxlaunch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/host/android ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/gfx/vk_android)
-  target_compile_options(nxlaunch PRIVATE -O2 -g -Wall -Wextra -Wno-unused-parameter)
-  target_link_options(nxlaunch PRIVATE -Wl,--no-undefined)
-  target_link_libraries(nxlaunch PRIVATE nxhost android log)
-else()
-  string(REPLACE "," ";" games "${NX_GAMES}")
-  foreach(g ${games})
-    add_library(nxlaunch_${g} SHARED nxlaunch.c ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/peanuts_jni.c)   # PEANUTS: the companion page's JNI
-    target_include_directories(nxlaunch_${g} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/host/android ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/gfx/vk_android)   # the host's launcher interface
-    target_compile_options(nxlaunch_${g} PRIVATE -O2 -g -Wall -Wextra -Wno-unused-parameter)
-    target_link_options(nxlaunch_${g} PRIVATE -Wl,--no-undefined)
-    target_link_libraries(nxlaunch_${g} PRIVATE nxhost_${g} android log)
-  endforeach()
-endif()
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/gfx/vk_android/spvopt ${CMAKE_CURRENT_BINARY_DIR}/dmspvopt)   # EVOLVED: 273 — libdmspvopt.so, the on-device compute adaptation (vka_shader.c)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/import ${CMAKE_CURRENT_BINARY_DIR}/nximport)   # EVOLVED: 272 — igawa6/peanuts-native@4ae5c269 importer (libnximport.so, dev.peanuts.importer.Native): Switch 1 NSP/XCI/NSZ/XCZ -> .nup with the user's own keys
+# Source paths in nxlaunch (__FILE__, debug info) relative to the repository, not the build machine's folders; android/host sets the same for the hosts
+get_filename_component(NX_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../.. ABSOLUTE)
+add_compile_options(-ffile-prefix-map=${NX_REPO_ROOT}/=)
+string(REPLACE "," ";" games "${NX_GAMES}")
+foreach(g ${games})
+  add_library(nxlaunch_${g} SHARED nxlaunch.c ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/peanuts_jni.c)   # EVOLVED: 274 §2 — dev.peanuts.Bridge's page methods (weak: no companion here)
+  target_include_directories(nxlaunch_${g} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/host/android ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/gfx/vk_android)   # the host's launcher interface
+  target_compile_options(nxlaunch_${g} PRIVATE -O2 -g -Wall -Wextra -Wno-unused-parameter)
+  target_link_options(nxlaunch_${g} PRIVATE -Wl,--no-undefined)
+  target_link_libraries(nxlaunch_${g} PRIVATE nxhost_${g} android log)
+endforeach()

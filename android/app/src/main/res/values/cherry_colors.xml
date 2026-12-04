@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#121214</color>
+    <!-- accent: replaces the banana yellow -->
+    <color name="cherry_accent">#E3132B</color>
+    <color name="cherry_accent_dark">#9E0B1C</color>
+    <color name="cherry_accent_soft">#FF5A6E</color>
+    <color name="cherry_on_accent">#FFFFFF</color>
+</resources>

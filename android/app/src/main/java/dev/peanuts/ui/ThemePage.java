@@ -73,7 +73,7 @@ public final class ThemePage extends Activity {
         }
         PUi.add(content, grid, 12);
         if (custom) customSettings(content);
-        TextView hint = PUi.small(this, "A tap uses the theme at once. Classic is the app's own look.");
+        TextView hint = PUi.small(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_a_tap_uses_the_theme_at_once));
         PUi.add(content, hint, 12);
         if (first != null) first.setFocusedByDefault(true);
         try {   // a controller: Settings' focus frame (PadFocus, package-private)
@@ -204,14 +204,14 @@ public final class ThemePage extends Activity {
 
     private void pick(Intent i, int request) {
         try { startActivityForResult(i, request); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, "No app on this device can pick a file.", Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_no_app_on_this_device_can_pick_2), Toast.LENGTH_LONG).show(); }
     }
 
     /** Custom's settings under the cards (only while Custom is in use) */
     private void customSettings(LinearLayout content) {
         Context c = this;
         boolean picture = CustomTheme.PICTURE.equals(CustomTheme.kind(c));
-        PUi.add(content, PUi.section(c, "Custom"), PUi.SECTION_GAP);
+        PUi.add(content, PUi.section(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_custom)), PUi.SECTION_GAP);
 
         LinearLayout card = PUi.add(content, PUi.listCard(c), 6);
         card.setPadding(PUi.dp(c, 14), PUi.dp(c, 12), PUi.dp(c, 14), PUi.dp(c, 14));
@@ -231,11 +231,11 @@ public final class ThemePage extends Activity {
                     : CustomTheme.missing(c) ? "The picture is no longer here (the app's data was cleared, or a backup came back without it). Choose it again."
                     : "No picture yet.";
             PUi.add(card, PUi.small(c, state), 8);
-            PUi.add(card, PUi.button(c, CustomTheme.picture(c) != null ? "Choose another picture" : "Choose a picture", PUi.Kind.TONAL, v -> choosePicture()), 10, PUi.wrap());
+            PUi.add(card, PUi.button(c, CustomTheme.picture(c) != null ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_choose_another_picture) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_choose_a_picture), PUi.Kind.TONAL, v -> choosePicture()), 10, PUi.wrap());
             if (CustomTheme.picture(c) != null) {
-                PUi.Setting both = new PUi.Setting(c, "", "Over both screens", null)
+                PUi.Setting both = new PUi.Setting(c, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_over_both_screens), null)
                         .toggle(c, CustomTheme.both(c), (b, on) -> CustomTheme.both(c, on));
-                both.value(CustomTheme.both(c) ? "One picture, its top above and the rest below" : "The whole picture on each screen");
+                both.value(CustomTheme.both(c) ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_one_picture_its_top_above_and_the) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_the_whole_picture_on_each_screen));
                 Icons.tile((TextView) both.view.getChildAt(0), "screens_cover");
                 PUi.add(card, both.view, 8);
             }
@@ -249,7 +249,7 @@ public final class ThemePage extends Activity {
         boolean light = CustomTheme.light(c);
         card.addView(label(c, light ? "Lighten" : "Dim"), topGap(c, 16));
         float least = CustomTheme.least(c);
-        PUi.add(card, PUi.small(c, light ? "At least as light as the quiet text needs. The slider only goes lighter."
+        PUi.add(card, PUi.small(c, light ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_at_least_as_light_as_the_quiet)
                 : "At least as dark as the quiet text needs. The slider only goes darker."), 4);
         SeekBar dim = new SeekBar(c);
         int from = Math.round(least * 100);
@@ -266,12 +266,12 @@ public final class ThemePage extends Activity {
         card.addView(label(c, "Accent"), topGap(c, 16));
         List<String> fromPicture = CustomTheme.suggested(c);
         if (!fromPicture.isEmpty()) {
-            PUi.add(card, PUi.small(c, "From your picture"), 6);
+            PUi.add(card, PUi.small(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_from_your_picture)), 6);
             int[] cols = new int[fromPicture.size()];
             String[] names = new String[cols.length];
             for (int i = 0; i < cols.length; i++) { cols[i] = accentColour(fromPicture.get(i)); names[i] = CustomTheme.style(fromPicture.get(i)) + " accent, from your picture"; }
             PUi.add(card, swatches(c, cols, names, accentColour(CustomTheme.accent(c)), i -> pickAccent(fromPicture.get(i))), 6);
-            PUi.add(card, PUi.small(c, "All"), 10);
+            PUi.add(card, PUi.small(c, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.xo_all)), 10);
         }
         String[] accentNames = new String[CustomTheme.ACCENTS.length];
         for (int i = 0; i < accentNames.length; i++) accentNames[i] = CustomTheme.style(CustomTheme.ACCENTS[i]) + " accent";

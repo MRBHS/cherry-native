@@ -3,23 +3,10 @@
 #include <stdint.h>
 
 struct ANativeWindow;
-// PEANUTS: opt-in guest Vulkan. A WSI call holds its window generation until it returns.
-void *vka_guest_import(const char *name);
-int vka_guest_enabled(void);
-struct ANativeWindow *vka_guest_acquire_window(uint64_t *epoch);
-struct ANativeWindow *vka_guest_begin_wsi(uint64_t epoch);
-void vka_guest_end_wsi(void);
-
-// PEANUTS: Startup pipeline prewarm. Progress is -1 before the phase is decided, 0 after it, or total (high 32 bits) and processed (low 32) while waiting.
-void vka_pso_prepare_launch(void);
-__attribute__((visibility("default"))) int64_t nxhost_prewarm_progress(void);
-__attribute__((visibility("default"))) void nxhost_prewarm_skip(void);   // PEANUTS: Play anyway on the Preparing shaders screen (vka_pso.c)
 
 // The surface to present to: the launcher calls it from any thread, before or after nxhost_main, again with every new surface (surfaceCreated / surfaceChanged) and with NULL when the
 // surface goes (surfaceDestroyed, before it returns). The replay holds its own reference (ANativeWindow_acquire) until the next call. Without a window, presents are counted and dropped
 __attribute__((visibility("default"))) void nxhost_set_window(struct ANativeWindow *w);
-// PEANUTS: Android Display.getPresentationDeadlineNanos queue lead; zero means unavailable. Callable before or after host start.
-__attribute__((visibility("default"))) void nxhost_presentation_deadline_set(uint64_t ns);
 // No game needed: sets the window, then clears a texture in placed guest memory to a colour through the NVN replay (records, submit, fence), reads two texels back through a
 // texture→buffer copy, and presents it for frames frames (the colour goes round the hues every 6 s). Returns 0 when every step worked; the log lines start with "[vk] selftest".
 // Also run when NXHOST_VK_SELFTEST=<frames> is set at the first nxhost_set_window, on a thread of its own
@@ -29,11 +16,15 @@ __attribute__((visibility("default"))) int nxhost_vk_selftest(struct ANativeWind
 // out[4] images per game frame, out[5] the GPU's busy time a game frame in ms, averaged over recent frames (-1: no GPU timestamps; only computed when n > 5).
 // n is out's length (at most 6 are written). 1 = fresh numbers, 0 = no present for 2.5 s (the rates are 0 then)
 __attribute__((visibility("default"))) int nxhost_fps(float *out, int n);
+__attribute__((visibility("default"))) int nxhost_measure_status(char *buf, int n);   // EVOLVED: 271 (vka_perf.c): the "pace route" fields for the overlay
 // Frame generation (Lossless Scaling's LSFG, vka_framegen.c): on / off, images per game frame (2..4), a target output rate (0 = the fixed multiplier), the optical flow's
 // resolution in % of the game's (0 = auto: 100 %), taken from the next frame. The status: 0 off, 1 generating, 2 on and not generating, -1 unavailable; buf gets the reason
 __attribute__((visibility("default"))) void nxhost_framegen_set(int on, int multiplier, int target_rate, int flow_pct);
+// The shader set: 1 quality (lsfg-vk's v3.1: more channels, about four times the GPU time and a fifth more working memory: Donkey Kong Bananza at 1080p, flow 50 %, on Turnip 8.5 against 1.9 ms, 28.7 against 24.1 MiB), 0 performance (the default). Without the quality set in the
+// DLL, performance (the status says so). Taken from the next frame (the chain is made again)
+__attribute__((visibility("default"))) void nxhost_framegen_quality(int quality);
 __attribute__((visibility("default"))) int nxhost_framegen_status(char *buf, int n);
-__attribute__((visibility("default"))) int nxhost_framegen_enabled(void);   // PEANUTS: requested state, independent of rendering warm-up
+__attribute__((visibility("default"))) void nxhost_framegen_engine(int mv);   // vka_fgprof.c: the launcher's engine choice while the game runs (1 Native FG, 0 LSFG)
 // Where the letterboxed picture sits in the window's free space, never scaled or cropped: x 0 = left, 1 = right; y 0 = top, 1 = bottom (as the user sees it); 0.5 = centred,
 // the default. Taken from the next present; values outside 0..1 are clamped
 __attribute__((visibility("default"))) void nxhost_picture_place(float x, float y);

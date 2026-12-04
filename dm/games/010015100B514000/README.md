@@ -14,7 +14,6 @@ No game-specific executable cuts. `dm/tools/sdk_patches.py`'s SDK-wide rules cut
 
 ## Versions
 
-- On Android the app builds and plays 1.2.1 only (`android_builds v327680` in `game.tsv`): the launcher reads 1.0.0 and 1.0.1 as versions it does not have, and its sheet asks before building one anyway.
 - v0 (1.0.0), 1.0.1 (v65536) and 1.2.1 (v327680). With 1.2.1 layered over v0, unchanged files become APFS clones, so the merged RomFS adds only about 114 MB to the 3.5 GB base.
 - 1.2.1 imports 28 SDK functions v0 did not, which the host answers: `nn::nfp` (amiibo, initialized at boot) finds none, `pl::IsRunningOnOunce` (is this a Switch 2) is false, `ec::ShowShopApplicationInformationForUpgrade` is a no-op, `account::PopOpenUsers` returns none and `aoc::CountAddOnContent` none. Mario only reads the count from `PopOpenUsers` and falls back to `TryOpenPreselectedUser` on 0, and counts add-on content only on a Switch 2 (`hle_sdk16.c`, `hle_account.c`, `hle_misc.c`).
 - 1.2.1 compresses the NACP's title area (a u16 size, then raw deflate inflating to 32 entries of 0x300 bytes), which `dm/tools/nacp.py` decodes.
@@ -35,15 +34,6 @@ No game-specific executable cuts. `dm/tools/sdk_patches.py`'s SDK-wide rules cut
 - How the heap was traced: probes on the gsys GPU allocator (`main+0x4290c0` in v0, `+0x4286e0` in 1.2.1) and the heap's `tryAlloc` (vtable slot +0x30); the `!xN` heap walk uses Mario's sead layout by default (`DM_PROBE_HEAP` `20,28,30,b0,c8`; [05, Probes](../../../docs/agents/05-debugging.md#probes-without-a-debugger-dm_probe)).
 
 ## Frame rate
-
-### Android real-time FPS on 1.2.1
-
-The Android profile defaults to 60 FPS and offers Game owned plus 20/30/40/45/60/90/120. Numeric targets use the measured frame duration, so a higher target does not intentionally speed up the game. Actual performance depends on the scene. Game owned requires restart and keeps the original interval-based timing. This reviewed plan requires the exact 1.2.1 main build; it is not applied to other game versions.
-
-The clock derives from [MacNativeGames' Wonder implementation](https://github.com/ly05010419/MacNativeGames/blob/f7fda5e32a532e5101fee10c2a1fb5c207d6056c/games/wonder/runtime/game_patches_wonder.c), pinned at `f7fda5e32a532e5101fee10c2a1fb5c207d6056c`, under the [MIT notice](FPS-LICENSE.txt). Both nine-word blocks at `main+0xc5a28` and `main+0xc5a8c` match the owned main exactly. The loader validates all original words before changes and relocates reads to an auxiliary data page. Each present publishes a single atomic 64-bit pair: elapsed seconds multiplied by 60, and elapsed seconds. Five-frame averaging smooths hitches; samples below 1 ms or above 250 ms reset the averaging window, and the averaged step is bounded at 1/15 second. The NVN host supplies interval 1. Original game, pack and save files are unchanged.
-
-This does not copy the older 1.0.1 static 120 FPS constants or its manual dialogue/cutscene cheat toggles. The real-time clock has a different mechanism; complete dialogue, Wonder-effect, musical-level and Bowser coverage remains open. All 18 sites match the owned binary. Focused checks pass, including both branch blocks executed in an Android ARM64 fixture at all six requested rates and a 120 target with 60 actual frames adding up to real time. A bounded Turnip run reached roughly 118–119 FPS on title/character selection, then lost foreground; course and dialogue correctness are not established.
-
 
 - **Current:** 60 fps with a dynamic present interval. The game times every frame (`main+0xcfd24`); after a frame that ran past one vertical sync it sets present interval 2 for the next frame and sets its own time step to the interval (a float at `main+0x36ceff0`), so that frame catches up 2/60 s (Mario 1.2.1 on the iPhone). A user's 2-minute iPhone session switched 123 times, mostly for one frame.
 - **Resolved:** in `display` mode those frames were shown for 16.7 ms and the game visibly jumped ahead ("sometimes the speed increases when jumping"). In `game` mode (the default since 2026-10-15) the display link keeps a frame whose period is over 25 ms on screen for its whole period (`g_link_hold_until` in `nvn_mtl.m`), and the 30 fps target waits until interval 2 has held for a full second (`nvn_game_fps` in `hle_nvn.c`), so one-frame switches no longer flip the display-link mode. `DM_TEST_PRESENT_LAG=90,30` (30 ms before every 90th present) makes Mario do this on the Mac; run it with `DM_WINDOW=1` to get the display link.
@@ -103,13 +93,6 @@ Game-specific findings; the general host changes they led to are listed under [F
 - Focus handling mode 2 (focus notifications are sent). Mario never throws C++ exceptions.
 - Ghidra: `main` (28 MB) took about 35 minutes to analyse, 138k functions.
 
-<!-- PEANUTS begin: picture shapes -->
-## Picture shapes (Android)
-
-**Untested.** Game settings › Display offers **Fill the screen** on 1.2.1 through 1 `aspect_plan` row that nobody has seen on a device (`aspect_plan_untested 1`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
-
-<!-- PEANUTS end -->
-
 ## Mac routes
 
 - `DM_KEYS="12:A,14:A,20:A,26:A,32:A"` reaches the opening course.
@@ -119,8 +102,7 @@ Game-specific findings; the general host changes they led to are listed under [F
 
 ## Found on this game
 
-- [Version-specific pixel shaders in an Android build](../../../docs/reference/shaders.md#other-versions-pixel-shaders-return-during-android-translation). <!-- PEANUTS -->
-
+- [Other versions' pixel shaders return during Android translation](../../../docs/reference/shaders.md#other-versions-pixel-shaders-return-during-android-translation): Prepare stopped at 18 % on a one-version dump.
 - **Resolved: button icons as "?" on Android** ("Press ? + ? to start"): [Button icons drawn as "?" on Android](../../../docs/reference/services.md#button-icons-drawn-as--on-android).
 - **One save file only:** its save files are per user, and a new one is made for a user the user selector offers without a save; the host had one user. [More than one user, each with a save of its own](../../../docs/reference/services.md#more-than-one-user-each-with-a-save-of-its-own) (the launcher's Settings › Users); not yet checked in the game.
 
@@ -129,6 +111,7 @@ General host changes first needed here; each applies to every game:
 
 - **Resolved: Mac launcher metadata matches native defaults**: [A Mac front end's default settings change Metal execution paths](../../../docs/reference/packing.md#a-mac-front-ends-default-settings-change-metal-execution-paths), found by metadata generation and source inspection; no gameplay measurement.
 - [A capture refused after a change to the reflection structs](../../../docs/reference/nvn-objects.md#a-capture-refused-after-a-change-to-the-reflection-structs).
+- **Open: a .nup whose zstd extent is not a zstd frame** (the Switch 2 Edition from one `.nup`, [issue #445](https://git.eden-emu.dev/moceure/BananaNative/issues/445)): [A .nup whose zstd extent is not a zstd frame](../../../docs/reference/packing.md#a-nup-whose-zstd-extent-is-not-a-zstd-frame); the error now says what the extent holds.
 - **zstd files inside a RomFS image** (`shader_split.py` `unzs`): [The zstd command given a path inside the image](../../../docs/reference/packing.md#the-zstd-command-given-a-path-inside-the-image).
 - **Function matching for opt-in cuts across updates**: [Function-matched cuts](../../../docs/reference/rewriter.md#function-matched-cuts-for-unregistered-builds). Shared rewriter support first verified on Wonder; its heap workaround and enrollment have since been removed.
 - **NVN on Metal basics** in [rendering.md](../../../docs/reference/rendering.md): [8-bit index widening](../../../docs/reference/rendering.md#8-bit-index-buffers), [texture swizzles](../../../docs/reference/rendering.md#texture-swizzle-through-swizzled-metal-views) (`nvn_fmt_to_mtl`, `img_fit`), [format-changing render-target views](../../../docs/reference/rendering.md#render-target-views-that-change-the-format) (`attach`, `present_raw_src`), [storage-shared transient targets](../../../docs/reference/rendering.md#transient-render-targets-shared-by-storage), [inline uniform updates as in-order copies](../../../docs/reference/rendering.md#inline-uniform-updates-as-ordered-gpu-copies) snapshotted at encode (`mtl_sub_update`), [CPU-written linear textures](../../../docs/reference/nvn-objects.md#linear-textures-in-cpu-visible-pools) on the pool buffer (`tex_linear`), [integer vertex inputs](../../../docs/reference/rendering.md#integer-vertex-inputs) (`int_inputs`, `vfmt_for_ct`), [intra-encoder barriers](../../../docs/reference/rendering.md#metal-4-does-not-order-operations-inside-one-encoder) (`blit_buf`, `DM_NVN_BLIT_ORDER`), [zero-filled new textures](../../../docs/reference/rendering.md#new-textures-start-as-zero) (`tex_zero_fill`), [scissored zero clears](../../../docs/reference/rendering.md#scissored-colour-clears) (`clear_rect_zero`), [vertex output padding from shader pairs](../../../docs/reference/shaders.md#pixel-shader-inputs-the-vertex-shader-does-not-write) (`vs_pad`, `shader_pairs.tsv`), [virtual pools aliased onto one physical pool](../../../docs/reference/nvn-objects.md#virtual-memory-pools-mapped-onto-one-physical-pool).

@@ -1,5 +1,7 @@
 package dev.peanuts.ui;
 
+import dev.nxnative.android.PrefsSplit;
+
 import android.app.Activity;
 import android.app.Dialog;
 import android.graphics.Color;
@@ -44,7 +46,7 @@ public final class SettingsPage {
 
     static final int WIDE_DP = 600, SIDEBAR_DP = 196, PAGE_DP = 900;   // PAGE_DP: MainActivity.build's Ui.page width (PEANUTS: 900)
 
-    private static String current = "library";   // the section that shows
+    private static String current = SettingsSections.first().key;   // the section that shows
     private static Activity owner;
     private static LinearLayout pane;            // upstream's column: the right side (wide) or the whole page (phone)
     private static boolean wide;
@@ -66,7 +68,39 @@ public final class SettingsPage {
     }
 
     /** MainActivity.buildSettings' last line (PEANUTS hook): its rows into the sections, and the section that was showing */
-    public static void lay(Activity a, LinearLayout content) {
+    public static void lay(Activity a, LinearLayout content) { lay(a, content, SettingsSections.CURRENT); }
+
+    /** DEF-B B2: the text → string resource names of every table row, in the app's language (rows are placed by resource, never by their English text) */
+    private static Map<String, java.util.Set<String>> resByText = new HashMap<>();
+    private static String resLocale;
+    static java.util.Set<String> resOf(Activity a, String text) {
+        String loc = a.getResources().getConfiguration().getLocales().get(0).toString();
+        if (!loc.equals(resLocale)) {
+            resByText = new HashMap<>(); resLocale = loc;
+            for (String r : SettingsSections.resources()) {
+                int id = a.getResources().getIdentifier(r, "string", a.getPackageName());
+                if (id != 0) resByText.computeIfAbsent(a.getString(id), k -> new java.util.HashSet<>()).add(r);
+            }
+        }
+        java.util.Set<String> s = resByText.get(text);
+        return s == null ? java.util.Collections.<String>emptySet() : s;
+    }
+
+    /** The label of a table entry in the app's language (SettingsSections.use) */
+    private static java.util.function.BiFunction<String, String, String> words(Activity a) {
+        return (res, en) -> { int id = res == null ? 0 : a.getResources().getIdentifier(res, "string", a.getPackageName()); return id == 0 ? en : a.getString(id); };
+    }
+
+    /** A row this console's page must not show: a row of another console's table, and of none of this one's (SettingsSections.check refuses it) */
+    private static boolean otherConsole(PrefsSplit.Console c, java.util.Set<String> res, String title) {
+        for (SettingsSections.Row mine : SettingsSections.rows(c)) if (res.contains(mine.res) || mine.title.equals(title)) return false;
+        for (PrefsSplit.Console o : PrefsSplit.Console.values())
+            if (o != c) for (SettingsSections.Row r : SettingsSections.rows(o)) if (res.contains(r.res) || r.title.equals(title)) return true;
+        return false;
+    }
+
+    public static void lay(Activity a, LinearLayout content, PrefsSplit.Console console) {
+        SettingsSections.use(console, words(a));
         if (owner != a) a.registerActivityLifecycleCallbacks(new Gone());   // the activity's own callbacks: they go with it
         dev.peanuts.mods.CheatsPage.left();   // Settings shows: a game's Mods & Cheats is closed
         GamePage.left();   // and a game's page opens on its tiles again
@@ -90,7 +124,10 @@ public final class SettingsPage {
                 loose.computeIfAbsent(sec, k -> new ArrayList<>()).add(it);
                 continue;
             }
-            SettingsSections.Place p = SettingsSections.place(it.title, it.heading);
+            java.util.Set<String> res = resOf(a, it.title);
+            if (otherConsole(console, res, it.title)) { android.util.Log.i("Settings", "DEF-B: the " + console + " panel leaves out a row of another console: " + it.title); continue; }
+            SettingsSections.Place p = SettingsSections.place(res, it.title);
+            SettingsSections.check(console, p.row);
             placed.computeIfAbsent(p.section.key, k -> new LinkedHashMap<>()).computeIfAbsent(p.group, k -> new ArrayList<>()).add(it);
             likeUpstream(it.view);
             places.put(it.view, new Explained(it.title, p));
@@ -102,7 +139,7 @@ public final class SettingsPage {
             pages.put(s.key, column(a, s, placed.getOrDefault(s.key, new HashMap<>()), loose.getOrDefault(s.key, new ArrayList<>())));
         entries.clear();
         if (wide) sidebar(a, content);
-        if (SettingsSections.section(current) == null) current = "library";
+        if (SettingsSections.section(current) == null) current = SettingsSections.first().key;
         hubPage = tablet ? hub(a) : null;
         if (tablet && atHub) showHub(false);
         else show(current, false);
@@ -164,6 +201,9 @@ public final class SettingsPage {
     /** The section that shows (its key: library, console, …), or "hub" while a tablet shows the tiles of the sections */
     public static String current() { return tablet && atHub ? "hub" : current; }
 
+    /** DEF-B B3: the section the next lay() shows (Home's menu: a section of one console's panel) */
+    public static void openAt(String key) { if (key != null) { current = key; atHub = false; } }
+
     /**
      * MainActivity.onBackPressed (PEANUTS hook): on a tablet, Back from a section's page goes to the tiles of the sections; true when it did. Elsewhere,
      * and from the tiles, false: Back goes on as it did (Advanced closes, Settings goes back to Home)
@@ -223,7 +263,7 @@ public final class SettingsPage {
         LinearLayout h = PUi.row(a);
         h.setMinimumHeight(PUi.dp(a, 56));
         h.addView(PUi.back(a, v -> back(a)));
-        TextView title = PUi.title(a, "Settings");
+        TextView title = PUi.title(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_settings));
         title.setAccessibilityHeading(true);
         title.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 8), 0);
         h.addView(title, PUi.weight());
@@ -364,7 +404,7 @@ public final class SettingsPage {
         if (x == null) return null;
         TextView v = value(row);
         android.widget.Switch sw = toggle(row);
-        String i = SettingsSections.icon(x.place, x.title, v != null ? v.getText() : null, sw != null ? sw.isChecked() : null);
+        String i = SettingsSections.icon(x.place, x.place.row == null ? x.title : x.place.row.res,v != null ? v.getText() : null, sw != null ? sw.isChecked() : null);
         return i != null ? i : icon(x.place.section);
     }
 
@@ -593,7 +633,7 @@ public final class SettingsPage {
         LinearLayout h = PUi.row(a);
         h.setMinimumHeight(PUi.dp(a, 48));
         h.addView(PUi.back(a, v -> back(a)));
-        TextView title = PUi.title(a, "Settings");
+        TextView title = PUi.title(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_settings));
         title.setAccessibilityHeading(true);
         title.setPadding(PUi.dp(a, 12), 0, 0, 0);
         h.addView(title, PUi.weight());
@@ -858,6 +898,7 @@ public final class SettingsPage {
         e.key = row;
         e.icon = iconNow(row);
         e.title = x.title;
+        helpLocalize(a);
         e.place = SettingsHelp.place(x.place.section);
         SettingsHelp.Help h = SettingsHelp.of(x.title);
         e.text = h != null ? h.text : "";
@@ -891,7 +932,7 @@ public final class SettingsPage {
         e.key = s.key;
         e.icon = icon(s);
         e.title = s.label;
-        if (s.key.equals("about")) e.cracked = Cracked.total(a);   // About: Peanuts cracked, big
+        // BUILD-A item 21: About shows no "Peanuts cracked" count (Cherry Native)
         e.place = "Settings";
         e.text = s.line;
         e.rows = new ArrayList<>();
@@ -942,7 +983,7 @@ public final class SettingsPage {
         LinearLayout results = new LinearLayout(a);
         results.setOrientation(LinearLayout.VERTICAL);
         PUi.add(box, results, 4);
-        android.app.AlertDialog d = PUi.sheet(a, "Search settings", box).setNegativeButton("Close", null).create();
+        android.app.AlertDialog d = PUi.sheet(a, "Search settings", box).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_close), null).create();
         q.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence x, int st, int c, int af) {}
             @Override public void onTextChanged(CharSequence x, int st, int b, int c) {}
@@ -970,7 +1011,7 @@ public final class SettingsPage {
     private static void results(Activity a, android.app.AlertDialog d, LinearLayout out, String query) {
         out.removeAllViews();
         if (SettingsSearch.words(query).length == 0) {
-            PUi.add(out, PUi.small(a, "A row's name, a word of what it does or its value. Advanced's switches are found too."), 8);
+            PUi.add(out, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_a_row_s_name_a_word)), 8);
             return;
         }
         List<View> rows = new ArrayList<>();
@@ -994,7 +1035,7 @@ public final class SettingsPage {
         }
         List<Integer> hits = SettingsSearch.find(titles, texts, query);
         if (!hits.isEmpty()) {
-            PUi.add(out, PUi.section(a, "Settings"), 12);
+            PUi.add(out, PUi.section(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_settings)), 12);
             LinearLayout card = PUi.add(out, PUi.listCard(a), 6);
             for (int i : hits) {
                 View row = rows.get(i);
@@ -1008,25 +1049,25 @@ public final class SettingsPage {
         }
         List<AdvancedPort.Hit> adv = AdvancedPort.find(a, query);
         if (!adv.isEmpty()) {
-            PUi.add(out, PUi.section(a, "Advanced"), 16);
+            PUi.add(out, PUi.section(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_advanced)), 16);
             LinearLayout card = PUi.add(out, PUi.listCard(a), 6);
             int shown = Math.min(adv.size(), 5);
             for (int i = 0; i < shown; i++) {
                 AdvancedPort.Hit h = adv.get(i);
                 PUi.Setting r = new PUi.Setting(a, "", h.title, v -> { d.dismiss(); AdvancedPort.open(a, query); })
-                        .value(h.tryIf.isEmpty() ? null : "Try this if " + h.tryIf + ".").chevron(a);
+                        .value(h.tryIf.isEmpty() ? null : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_try_this_if) + h.tryIf + ".").chevron(a);
                 likeUpstream(r.view);
                 tileIcon(r.view, "settings");
                 card.addView(r.view);
             }
             if (adv.size() > shown) {
-                PUi.Setting more = new PUi.Setting(a, "", "All " + adv.size() + " in Advanced", v -> { d.dismiss(); AdvancedPort.open(a, query); }).chevron(a);
+                PUi.Setting more = new PUi.Setting(a, "", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_all) + adv.size() + " in Advanced", v -> { d.dismiss(); AdvancedPort.open(a, query); }).chevron(a);
                 likeUpstream(more.view);
                 tileIcon(more.view, "search");
                 card.addView(more.view);
             }
         }
-        if (hits.isEmpty() && adv.isEmpty()) PUi.add(out, PUi.small(a, "Nothing matches. Try another word, or a word of what the setting does."), 8);
+        if (hits.isEmpty() && adv.isEmpty()) PUi.add(out, PUi.small(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_nothing_matches_try_another_word_or)), 8);
     }
 
     /** A row found by the search: its section shows, scrolled to the row, the focus on it (a controller) or a calm highlight (touch), and it is explained */
@@ -1093,7 +1134,7 @@ public final class SettingsPage {
         LinearLayout t = new LinearLayout(a);
         t.setOrientation(LinearLayout.VERTICAL);
         t.setPadding(PUi.dp(a, 12), 0, PUi.dp(a, 8), 0);
-        t.addView(PUi.text(a, "Settings", 22, R.color.bn_text, 800));
+        t.addView(PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_settings), 22, R.color.bn_text, 800));
         t.addView(PUi.text(a, dev.nxnative.android.BuildConfig.NX_PEANUTS_ID.isEmpty() ? "" : dev.nxnative.android.BuildConfig.NX_PEANUTS_ID, 12, R.color.bn_text_2, 400));
         h.addView(t, PUi.weight());
         ImageView close = iconButton(a, "close", R.drawable.ic_back, "Close", v -> d.cancel());
@@ -1125,5 +1166,34 @@ public final class SettingsPage {
         d.setOnDismissListener(x -> { if (drawer == d) drawer = null; });
         drawer = d;
         d.show();
+    }
+
+    // ---- 296 (Cherry): the help in the app's language ----
+    private static String helpFor;
+
+    /** SettingsHelp's texts from resources (ui296_h_ + the English text's hash), and the rows' shown titles back to the English its table is keyed by */
+    static void helpLocalize(android.content.Context c) {
+        android.content.res.Configuration cf = c.getResources().getConfiguration();
+        String loc = String.valueOf(cf.getLocales().get(0));
+        if (loc.equals(helpFor)) return;
+        helpFor = loc;
+        android.content.res.Resources r = c.getResources();
+        String pkg = c.getPackageName();
+        SettingsHelp.words = s -> { int id = r.getIdentifier("ui296_h_" + Integer.toHexString(s.hashCode()), "string", pkg); return id != 0 ? r.getString(id) : s; };
+        android.content.res.Configuration en = new android.content.res.Configuration(cf);
+        en.setLocale(java.util.Locale.ENGLISH);
+        android.content.res.Resources er = c.createConfigurationContext(en).getResources();
+        java.util.Set<String> keys = SettingsHelp.titles();
+        Map<String, String> back = new HashMap<>();
+        for (java.lang.reflect.Field fd : dev.nxnative.android.R.string.class.getFields()) {
+            try {
+                int id = fd.getInt(null);
+                String e = er.getString(id);
+                if (keys.contains(e)) back.putIfAbsent(r.getString(id), e);
+            } catch (Exception ignored) {
+                // not a plain string
+            }
+        }
+        SettingsHelp.titleEn = s -> { String e = back.get(s); return e != null ? e : s; };
     }
 }

@@ -12,7 +12,7 @@ import android.view.Choreographer;
 import android.view.View;
 
 /**
- * The main screen's background: the icon's banana (res/drawable/ic_banana.xml) tiled in a diagonal grid, faint, drifting slowly. A tap on one pops it
+ * The main screen's background: the cherry tile (res/drawable-&lt;dpi&gt;/bg_cherry_tile.png, 289) tiled in a diagonal grid, faint, drifting slowly. A tap on one pops it
  * ({@link #popAt}; the geometry is BananaGrid): it bursts into flecks and comes back 5 s later.
  * The drift wraps by whole grid periods, so it is seamless. It animates only between {@link #setRunning} true and false (the
  * activity's onResume / onPause, so never while a game runs over it) and only while the system's animations are on; otherwise
@@ -33,6 +33,9 @@ public final class BananaBackgroundView extends View implements Choreographer.Fr
     private final java.util.HashMap<Long, Long> popped = new java.util.HashMap<>();   // BananaGrid.key → uptime (ms) of its pop
     private final Paint shard = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Runnable onPop;
+    private Bitmap picture;   // the user's background (Prefs.background 2), else null
+    private int mode;         // Prefs.background: 0 bananas, 1 plain, 2 picture
+    private final Paint scrim = new Paint(), picPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
 
     public BananaBackgroundView(Context c) {
         super(c);
@@ -44,13 +47,28 @@ public final class BananaBackgroundView extends View implements Choreographer.Fr
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
+    /** The background the user chose (Prefs.background): the bananas, nothing, or their picture under a veil that keeps the text readable */
+    public void setLook(int m) {
+        mode = m;
+        picture = null;
+        if (m == 2) {
+            java.io.File f = UiLook.backgroundFile(getContext());
+            if (f.isFile()) picture = android.graphics.BitmapFactory.decodeFile(f.getPath());
+            if (picture == null) mode = 1;
+        }
+        scrim.setColor(getContext().getColor(R.color.bn_bg));
+        scrim.setAlpha(150);
+        update();
+        invalidate();
+    }
+
     /** Animates while true and the system's animations are on (Settings: remove animations / animator duration scale 0 = still). */
     public void setRunning(boolean on) {
         wanted = on;
         update();
     }
 
-    private boolean running() { return wanted && attached && ValueAnimator.areAnimatorsEnabled() && dev.peanuts.ui.Backdrop.moves(this); }   // PEANUTS: the theme's background moves or stands still, and reduced motion stops it (dev.peanuts.ui.Backdrop)
+    private boolean running() { return mode == 0 && wanted && attached && ValueAnimator.areAnimatorsEnabled(); }
 
     private void update() {
         boolean running = running();
@@ -93,7 +111,7 @@ public final class BananaBackgroundView extends View implements Choreographer.Fr
     private Bitmap banana() {
         if (banana == null) {
             int px = Math.max(1, Math.round(BananaGrid.TILE_DP * density));
-            Drawable d = getContext().getDrawable(R.drawable.ic_banana);
+            Drawable d = getContext().getDrawable(R.drawable.bg_cherry_tile);
             banana = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
             d.setBounds(0, 0, px, px);
             d.draw(new Canvas(banana));
@@ -110,11 +128,8 @@ public final class BananaBackgroundView extends View implements Choreographer.Fr
      * @return true when a banana was popped
      */
     public boolean popAt(float x, float y) {
-        if (!dev.peanuts.ui.Backdrop.taps(this, x, y)) return false;   // PEANUTS: only Classic's peanuts crack, Winter's snow puffs (dev.peanuts.ui.Backdrop)
-        double wx = phase * BananaGrid.SPEED_X_DP * density, wy = phase * BananaGrid.SPEED_Y_DP * density;
-        double[] flow = dev.peanuts.ui.BackgroundFlow.drift(this, BananaGrid.GRID_DEG, BananaGrid.SPEED_X_DP, BananaGrid.SPEED_Y_DP); if (flow != null) { wx = flow[0]; wy = flow[1]; }   // PEANUTS: the tap finds the banana where the shared background drew it
-        long k = BananaGrid.hit(x, y, getWidth(), getHeight(), wx, wy, density);
-        if (k == BananaGrid.NONE) return false;
+        long k = BananaGrid.hit(x, y, getWidth(), getHeight(), phase * BananaGrid.SPEED_X_DP * density, phase * BananaGrid.SPEED_Y_DP * density, density);
+        if (mode != 0 || k == BananaGrid.NONE) return false;
         long now = SystemClock.uptimeMillis();
         Long at = popped.get(k);
         if (at != null && now - at < RESPAWN_MS + GROW_MS) return false;
@@ -164,9 +179,19 @@ public final class BananaBackgroundView extends View implements Choreographer.Fr
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if (dev.peanuts.ui.Backdrop.draw(this, canvas)) return;   // PEANUTS: the chosen theme's background (dev.peanuts.ui.Backdrop); Classic draws on here
         int w = getWidth(), h = getHeight();
         if (w == 0 || h == 0) return;
+        if (mode == 2 && picture != null) {   // centre-crop, then the veil
+            float k = Math.max(w / (float) picture.getWidth(), h / (float) picture.getHeight());
+            canvas.save();
+            canvas.translate((w - picture.getWidth() * k) / 2f, (h - picture.getHeight() * k) / 2f);
+            canvas.scale(k, k);
+            canvas.drawBitmap(picture, 0, 0, picPaint);
+            canvas.restore();
+            canvas.drawRect(0, 0, w, h, scrim);
+            return;
+        }
+        if (mode != 0) return;
         Bitmap b = banana();
         float step = BananaGrid.STEP_DP * density, row = BananaGrid.ROW_DP * density, half = b.getWidth() / 2f;
         // Rows alternate a half step sideways and a mirrored tilt, so the pattern repeats every step across and every two rows down.

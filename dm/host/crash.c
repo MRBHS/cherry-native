@@ -7,6 +7,7 @@
 #include <sys/mman.h>
 #include <stdatomic.h>
 #include <time.h>
+#include "lse_unaligned.h"
 
 static _Atomic uint64_t g_watch_last_ns;
 static _Atomic uint64_t g_watch_count;
@@ -15,10 +16,7 @@ static _Atomic int g_watch_pregame = 1;
 static _Atomic int g_watch_stage_idx;
 static char g_watch_stage[2][256] = {"startup", "startup"};
 static unsigned g_watch_stall;
-// PEANUTS: DM_STALL_DUMP
-static unsigned g_watch_dump_s;   // DM_STALL_DUMP=<s>: dump the threads (no exit) when no frame was presented for this long
 static void (*g_dump_hook)(void);
-static int (*g_thread_line)(char *b, size_t n);   // PEANUTS: the crash thread line (hle_thread.c svc_thread_crashed, set by main.c as the thread dump is)
 static void (*g_wait_dump)(void);
 
 static uint64_t watch_now_ns(void) {
@@ -55,21 +53,6 @@ static void *watchdog_main(void *arg) {
         { static int dumps; static uint64_t last_dump, dumped_for;
           if (g_watch_stall && !atomic_load(&g_watch_pregame) && atomic_load(&g_watch_tick) > 0 && now - last >= 1000000000ull && now - last < (uint64_t)g_watch_stall * 1000000000ull
               && dumps < 3 && dumped_for != last && (!last_dump || now - last_dump >= 10000000000ull)) { dumps++; last_dump = now; dumped_for = last; crash_dump_now("progress stalled for over 1 second"); } }
-        // PEANUTS: DM_STALL_DUMP
-        // DM_STALL_DUMP=<s>: the game's presents stopped for s seconds while the app is in the foreground (sound and the overlay usually go on). Dump what every guest thread waits on and the host's
-        // graphics wait points, without ending the game; again 10 s and 40 s into the same stall, so two dumps can be compared (a thread that spins shows its SVC count and CPU rising, a thread
-        // that waits for a signal nobody sends stays the same). A new stall (a frame in between) starts over. Needs a first frame (the loading before it is not a stall).
-        if (g_watch_dump_s && atomic_load(&g_watch_count) > 0) {
-            static uint64_t armed_for; static int stage;
-            if (armed_for != last) { armed_for = last; stage = 0; }   // progress since: a new stall
-            uint64_t idle = (now - last) / 1000000000ull;
-            static const unsigned after[3] = {0, 10, 40};
-            if (stage < 3 && idle >= (uint64_t)g_watch_dump_s + after[stage]) {
-                char why[96]; snprintf(why, sizeof why, "no frame presented for %llu s (dump %d of 3)", (unsigned long long)idle, stage + 1);
-                LOG("[RED] stall: %s", why);
-                crash_dump_now(why); stage++;
-            }
-        }
         if (g_watch_stall && now - last >= (uint64_t)g_watch_stall * 1000000000ull) {
             uint64_t sec = (now - last) / 1000000000ull;
             int idx = atomic_load(&g_watch_stage_idx);
@@ -93,7 +76,7 @@ void crash_off(const char *tag, uint64_t a) {   // Also used by diag.c
     Dl_info di;
     if (m) fprintf(stderr, " %s%s%s+%#llx", tag, *tag ? "=" : "", m->name, a - (uint64_t)m->base);
     else if (dladdr((void *)a, &di) && di.dli_sname) fprintf(stderr, " %s%s%s+%#lx", tag, *tag ? "=" : "", di.dli_sname, (unsigned long)(a - (uint64_t)di.dli_saddr));
-    // PEANUTS(upstream-candidate): general host fix, not Peanuts-specific — prints lib+offset for a stripped (hidden-visibility) build, where dladdr finds no symbol name.
+    // A library with no symbol there (a stripped vendor GPU driver, also one a custom-driver loader opened in a linker namespace of its own): a crash inside a driver says which library
     else if (dladdr((void *)a, &di) && di.dli_fname && di.dli_fbase) {   // a stripped library (the host builds hidden): its file and the offset in it, for a symbolizer on the unstripped build
         const char *s = strrchr(di.dli_fname, '/');
         fprintf(stderr, " %s%s%#llx (%s+%#lx)", tag, *tag ? "=" : "", a, s ? s + 1 : di.dli_fname, (unsigned long)(a - (uint64_t)di.dli_fbase));
@@ -144,7 +127,6 @@ void dm_guest_write_prepare(void *addr, size_t len) { for (int i = 0; i < g_nwri
 static int (*g_trap_hook)(ucontext_t *uc);
 void crash_set_trap_hook(int (*fn)(ucontext_t *uc)) { g_trap_hook = fn; }
 void crash_set_dump_hook(void (*fn)(void)) { g_dump_hook = fn; }
-void crash_set_thread_line(int (*fn)(char *b, size_t n)) { g_thread_line = fn; }   // PEANUTS
 void crash_set_wait_dump(void (*fn)(void)) { g_wait_dump = fn; }
 // Dump the current state on demand (without exiting): the iOS app has no no-progress watchdog, so when the smoke test fails it sends dump through DM_LOG_PORT to trigger this -- what each guest thread is waiting on + the graphics-side wait points, the same thing the watchdog prints
 void crash_dump_now(const char *why) { fprintf(stderr, "[dm] state dump (%s): tick %u / stage %s\n", why, atomic_load(&g_watch_tick), g_watch_stage[atomic_load(&g_watch_stage_idx)]); if (g_dump_hook) g_dump_hook(); if (g_wait_dump) g_wait_dump(); }
@@ -196,8 +178,6 @@ static void crash_fault_where(int sig, const siginfo_t *si, int is_write) {
 #endif
     for (int i = 0; i < g_nfault_explain; i++) g_fault_explain[i](si->si_addr);
 }
-// PEANUTS: #976, the default when hle_sdk16.c is not linked (host tests); hle_sdk16.c's definition prints the game log's pending repeat count
-__attribute__((weak)) void diag_flush_repeats(int try_only) { (void)try_only; }
 static void on_crash(int sig, siginfo_t *si, void *uc_) {
     ucontext_t *uc = uc_;
     if (sig == SIGTRAP && g_trap_hook && g_trap_hook(uc)) return;
@@ -242,6 +222,22 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
             }
         }
     }
+    // An atomic read-modify-write at an address that is not a multiple of its size, on a core without FEAT_LSE2 (Armv8.2: Snapdragon 888): the game's code is built for a CPU that does it as
+    // one access (lse_unaligned.h; issue #343). Done again here, atomically, and the game goes on after it
+    if (sig == SIGBUS && si->si_code == BUS_ADRALN) {
+        uint32_t insn = 0;
+        if (!plat_mem_read(PLAT_UC_PC(uc), &insn, sizeof insn)) {
+            lse_regs r; for (int i = 0; i < 31; i++) r.x[i] = PLAT_UC_X(uc, i);
+            r.x[31] = 0; r.sp = PLAT_UC_SP(uc);
+            if (lse_emulate(insn, &r, (uint64_t)(uintptr_t)si->si_addr)) {
+                for (int i = 0; i < 31; i++) PLAT_UC_X(uc, i) = r.x[i];
+                PLAT_UC_PC(uc) += 4;
+                static _Atomic unsigned n_lse; unsigned n = atomic_fetch_add(&n_lse, 1);
+                if (n == 0 || n == 999 || n == 99999) fprintf(stderr, "[dm] unaligned atomic %#x at %#llx (pc %#llx) done in software: this CPU has no FEAT_LSE2; %u so far\n", insn, (unsigned long long)(uintptr_t)si->si_addr, (unsigned long long)PLAT_UC_PC(uc) - 4, n + 1);
+                return;
+            }
+        }
+    }
     if (sig == SIGSEGV || sig == SIGBUS) {
         int is_write = (int)((PLAT_UC_ESR(uc) >> 6) & 1);   // The WnR bit of ESR
         for (int i = 0; i < g_nfault_hook; i++) if (g_fault_hook[i](si->si_addr, is_write, uc)) return;
@@ -260,17 +256,12 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         _exit(128 + sig);
     }
     funlockfile(stderr);
-    diag_flush_repeats(1);   // PEANUTS: #976, the game log's pending repeat count; trylock, never blocks here
     fprintf(stderr, "[dm] CRASH sig=%d", sig);
     off("addr", (uint64_t)si->si_addr); off("pc", PLAT_UC_PC(uc)); off("lr", PLAT_UC_LR(uc));
     fprintf(stderr, " sp=%#llx\n", (unsigned long long)PLAT_UC_SP(uc));
     for (int i = 0; i < 29; i++) fprintf(stderr, "x%d=%#llx%s", i, (unsigned long long)PLAT_UC_X(uc, i), i % 6 == 5 ? "\n" : " ");
     fprintf(stderr, "\n");
     crash_fault_where(sig, si, (sig == SIGSEGV || sig == SIGBUS) ? (int)((PLAT_UC_ESR(uc) >> 6) & 1) : 0);
-    // PEANUTS: which guest thread crashed and the game code it came from (a pc in the host or a driver names none), and the main module's build ID, which the game's
-    // offsets belong to. One line, read by the log digest (dm/tools/log_digest.py, LogDigest) for the error's technical line
-    {   char tb[200]; const char *mb = dm_main_build();
-        fprintf(stderr, "[dm] crash thread: %s; main build %s\n", g_thread_line && g_thread_line(tb, sizeof tb) ? tb : "not a guest thread", *mb ? mb : "-"); }
     // What the registers point at: the first six words of each readable target (read with vm_read_overwrite, which fails instead of faulting); a word inside a module prints as a module offset, so an object's vtable names its class
     for (int i = 0; i < 29; i++) {
         uint64_t a = PLAT_UC_X(uc, i), w[6];
@@ -328,11 +319,8 @@ void crash_install(void) {
     // Found by reading the code: iOS main.m did setenv DM_WATCH=30 by default → the player's launch was killed by SIGALRM at 30 s; the no-progress watchdog defaulted to 15 s → the pause menu (ticks stopped) was killed at 15 s
     const char *watch = getenv("DM_WATCH"), *stall = getenv("DM_WATCH_STALL");
     if (watch) alarm(atoi(watch));
-    // PEANUTS: DM_STALL_DUMP
-    const char *sdump = getenv("DM_STALL_DUMP");
-    if (sdump && atoi(sdump) > 0) g_watch_dump_s = (unsigned)atoi(sdump);
-    if (watch || stall || g_watch_dump_s) {
-        g_watch_stall = watch || stall ? (stall && atoi(stall) > 0 ? (unsigned)atoi(stall) : 15) : 0;
+    if (watch || stall) {
+        g_watch_stall = stall && atoi(stall) > 0 ? (unsigned)atoi(stall) : 15;
         atomic_store(&g_watch_last_ns, watch_now_ns());
         pthread_t th; if (pthread_create(&th, NULL, watchdog_main, NULL)) die("watchdog thread");
         pthread_detach(th);

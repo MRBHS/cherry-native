@@ -71,7 +71,7 @@ public final class HudSettings {
     }
 
     @SuppressWarnings("deprecation")
-    private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(Hud.PREFS, Context.MODE_MULTI_PROCESS); }
+    private static SharedPreferences prefs(Context c) { return dev.nxnative.android.SplitPrefs.of(c); }   // DEF-B B1
 
     public static void rows(Context c, LinearLayout box) {
         SharedPreferences p = prefs(c);
@@ -84,9 +84,9 @@ public final class HudSettings {
         }
         for (View v : itemBoxes) box.removeView(v);
         // Style before Preset: a preset's items depend on the style (pillItems)
-        choice(c, box, "Style", new String[] {"Pill", "Table", "Classic"}, new String[] {"pill", "table", "classic"}, () -> Hud.style(p),
+        choice(c, box, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_style), new String[] {dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pill), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_table), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_h_9619d072)}, new String[] {"pill", "table", "classic"}, () -> Hud.style(p),
                 v -> { p.edit().putString(Hud.STYLE, v).apply(); syncTag(c, p, box); sync[0].run(); }, ID + 10);   // syncTag may flip Build tag: recount
-        choice(c, box, "Preset", new String[] {"Minimal", "Normal", "Full", "Custom"}, new String[] {"minimal", "normal", "full", "custom"}, () -> Hud.preset(p),
+        choice(c, box, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_preset), new String[] {dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.z_minimal), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_normal), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_full), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_custom)}, new String[] {"minimal", "normal", "full", "custom"}, () -> Hud.preset(p),
                 v -> { p.edit().putString(Hud.PRESET, v).apply(); apply(p, box, v, "pill".equals(Hud.style(p))); sync[0].run(); }, ID);
         // Custom: one "Items  9 of 10" row; a tap opens the item switches under it (closed on each panel build)
         TextView[] count = new TextView[1];
@@ -94,12 +94,12 @@ public final class HudSettings {
         View itemsRow = itemsRow(c, box, count, () -> { open[0] = !open[0]; sync[0].run(); });
         for (View v : itemBoxes) { box.addView(v); v.setOnClickListener(x -> sync[0].run()); }
         // Position: the corner code is its row (t / b) and its column (l / c / r), two short tracks like the picture's Top / Centre / Bottom
-        choice(c, box, "Position", new String[] {"Top", "Bottom"}, new String[] {"t", "b"}, () -> Hud.corner(p).substring(0, 1),
+        choice(c, box, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_position), new String[] {dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_top), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_bottom)}, new String[] {"t", "b"}, () -> Hud.corner(p).substring(0, 1),
                 v -> p.edit().putString(Hud.CORNER, v + Hud.corner(p).charAt(1)).apply(), ID + 20);
-        choice(c, box, null, new String[] {"Left", "Centre", "Right"}, new String[] {"l", "c", "r"}, () -> Hud.corner(p).substring(1),
+        choice(c, box, null, new String[] {dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_left), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_centre), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_right)}, new String[] {"l", "c", "r"}, () -> Hud.corner(p).substring(1),
                 v -> p.edit().putString(Hud.CORNER, Hud.corner(p).charAt(0) + v).apply(), ID + 30);
         size(c, box, p);
-        choice(c, box, "With bottom stats", new String[] {"Hide", "Show"}, new String[] {"hide", "show"}, () -> p.getBoolean(Hud.HIDE_FOR_STATS, true) ? "hide" : "show",
+        choice(c, box, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_with_bottom_stats), new String[] {dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_hide), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_show)}, new String[] {"hide", "show"}, () -> p.getBoolean(Hud.HIDE_FOR_STATS, true) ? "hide" : "show",
                 v -> p.edit().putBoolean(Hud.HIDE_FOR_STATS, v.equals("hide")).apply(), ID + 40);
         // the item switches stay in the box (their listeners write the preferences) but are shown only for Custom
         // and the throttle dot only under the table and classic, as the pill has no dot (Hud.pill)
@@ -128,9 +128,9 @@ public final class HudSettings {
         int cur = p.getInt(Hud.SCALE, 100), at = 1;
         for (int i = 0; i < SIZES.length; i++) if (SIZES[i] == cur) at = i;
         bar.setProgress(at);
-        label.setText("Size " + SIZES[at] + " %");
+        label.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_size) + SIZES[at] + " %");
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int v, boolean user) { label.setText("Size " + SIZES[v] + " %"); p.edit().putInt(Hud.SCALE, SIZES[v]).apply(); }
+            @Override public void onProgressChanged(SeekBar s, int v, boolean user) { label.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_size) + SIZES[v] + " %"); p.edit().putInt(Hud.SCALE, SIZES[v]).apply(); }
             @Override public void onStartTrackingTouch(SeekBar s) {}
             @Override public void onStopTrackingTouch(SeekBar s) {}
         });
@@ -176,7 +176,7 @@ public final class HudSettings {
         TextView name = new TextView(c), val = new TextView(c);
         for (TextView t : new TextView[] {name, val}) { t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textPx); t.setSingleLine(true); }
         name.setTextColor(textColor);
-        name.setText("Items");
+        name.setText(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_items));
         val.setTextColor(0xFFFFD54F);   // the panel's accent (SidePanel.FOCUS)
         row.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(val, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));

@@ -1,4 +1,3 @@
-# PEANUTS: nxnative ARH2 and mixed HCPS regressions, aa9e0ff71d93.
 """Monolith archive boundaries and multi-stage programs, without game data."""
 from pathlib import Path
 import struct
@@ -11,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import shader_split as split
 
 
-# PEANUTS: synthesize both Maxwell and NVN2 program layouts.
 def program(stages, extra=0, nvn2=False):
     controls, codes = [], []
     for stage in stages:
@@ -45,7 +43,6 @@ def program(stages, extra=0, nvn2=False):
 
 
 class MonolithTests(unittest.TestCase):
-    # PEANUTS: an asset can mix the two program control layouts.
     def test_asset_with_maxwell_and_nvn2_programs(self):
         maxwell, mc, mk = program(['vs', 'ps'], extra=-0x30)
         nvn2, nc, nk = program(['vs', 'ps'], nvn2=True)
@@ -101,28 +98,6 @@ class MonolithTests(unittest.TestCase):
         out = []; split.scan_blob(bytes(body), 'main', out)
         self.assertEqual([(s, ctl, code) for _, s, ctl, code in out], list(zip(['vs', 'ps'], ctls, codes)) * 2)
 
-    def test_bigant_reader_leaves_slct_blobs_and_main_alone(self):
-        # #1381: Big Ant's reader paired one more shader in Xenoblade DE's main beside its SLCT, so the table differed from the profile's
-        data, ctls, codes = program(['vs', 'ps'])
-        body = bytearray(data[80:])
-        struct.pack_into('<I', body, 4, 0x1003)
-        struct.pack_into('<I', body, 40, 192)
-        struct.pack_into('<I', body, 48, 192 + sum(map(len, ctls)) * 2)
-        calls = []
-        real = split.bigant_shaders
-        split.bigant_shaders = lambda d, label: calls.append(label) or []
-        try:
-            for label in ('main', '/chr/obj/oj030002.wimdo'):   # an SLCT read: no second reader
-                out = []; split.scan_blob(bytes(body), label, out)
-                self.assertEqual(len(out), 4)
-            loose = bytes(16) + split.CTL_MAGIC + bytes(12) + split.GFX_MAGIC   # loose control and code: no other reader finds a shader
-            split.scan_blob(loose, 'main', [])
-            self.assertEqual(calls, [])
-            split.scan_blob(loose, '/data/e4/blob', [])   # Tiebreak's RomFS blob still reaches it
-            self.assertEqual(calls, ['/data/e4/blob'])
-        finally:
-            split.bigant_shaders = real
-
     def test_effect_glslc_output_inside_xbc(self):
         _, controls, codes = program(['vs', 'ps'])
         data = bytearray(0x70) + controls[0] + codes[0]
@@ -175,7 +150,6 @@ class MonolithTests(unittest.TestCase):
         data = header + enc(strings) + enc(trie) + struct.pack('<Q4I', 32, 100, 200, 2, 0)
         self.assertEqual(split.arh_entries(data), [('a.bin', 32, 148)])
 
-    # PEANUTS: ARH2 index alignment, empty entries and bounded decoding.
     def test_arh2_reads_aligned_bounded_members(self):
         shader, controls, codes = program(['vs', 'ps'])
         packed = zlib.compress(shader)

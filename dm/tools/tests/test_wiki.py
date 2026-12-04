@@ -4,6 +4,10 @@ every setting row the launcher shows (a `new Ui.Setting(a, "<icon>", "<title>", 
 cannot ship without a line for the player. A setting that must not be documented goes in UNDOCUMENTED, with the reason."""
 import re
 import unittest
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))   # the tests folder, for javatext (unittest by file name does not add it)
+import javatext  # noqa: E402
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -13,21 +17,20 @@ SETTING = re.compile(r'new Ui\.Setting\(\s*\w+\s*,\s*"[^"]*"\s*,\s*"([^"]+)"')
 # Titles of rows that are not settings a player changes (testers' knobs, dialogs, or shared with another row). Each needs a reason.
 UNDOCUMENTED = {
     'Extra environment': 'testers only (env lines)',
+    'Sample games': 'a test-build switch that shows made-up tiles',
     'ADB control (debug)': 'a debug switch for developers and testers, off for players',
-    # PEANUTS begin: this fork's own rows. The wiki is Banana Native's (published to its Forgejo wiki); Peanuts Native describes them in peanuts/docs
-    'Build again': 'Peanuts Native: the game sheet\'s build (peanuts/docs/FAQ.md)',
-    'Delete save data': 'Peanuts Native: a row of its Saves tab',
-    'Copy to another user': 'Peanuts Native: a row of its Saves tab with two or more users (UserSaves; peanuts/docs/FAQ.md)',
-    'Resolution scale': 'Peanuts Native: DM_RES_SCALE (ResScale.java, PEANUTS.md)',
-    'Questions and answers': 'Peanuts Native: the row that opens its own FAQ (peanuts/docs/FAQ.md) where upstream\'s opens this wiki',
-    'amiibo': 'Peanuts Native: the game\'s amiibo switch in its Game options (peanuts/docs/AMIIBO.md)',
-    # PEANUTS end
 }
 BAD_CHARS = set('›⋯−✕')   # > as a single quote, midline ellipsis, minus sign, multiplication X: Forgejo flags them as ambiguous
 
 
 def pages():
     return {p.stem: p for p in WIKI.glob('*.md')}
+
+
+def setUpModule(): javatext.install()
+
+
+def tearDownModule(): javatext.uninstall()
 
 
 class WikiTest(unittest.TestCase):

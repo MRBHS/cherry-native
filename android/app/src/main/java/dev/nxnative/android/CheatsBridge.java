@@ -62,9 +62,9 @@ public final class CheatsBridge {
         Profile p = Profile.of(titleId);
         if (p == null || build16 == null) return null;
         try {
-            for (Map.Entry<Long, Map<String, String>> e : p.buildMap().entrySet()) {
+            for (Map.Entry<Long, Map<String, String>> e : p.buildRows()) {   // DEF-B M2: every row
                 String main = e.getValue().get("main");
-                if (main != null && main.length() >= 16 && main.substring(0, 16).equalsIgnoreCase(build16)) return p.display(e.getKey());
+                if (main != null && main.length() >= 16 && main.substring(0, 16).equalsIgnoreCase(build16)) return p.displayOf(e.getKey(), main);
             }
         } catch (RuntimeException ignored) { }
         return null;
@@ -115,7 +115,7 @@ public final class CheatsBridge {
         if (gameDir == null || gameDir.isEmpty()) return java.util.Collections.emptyList();
         File game = new File(gameDir);
         try {
-            return dev.peanuts.mods.ModRuntime.cheatsDirs(dev.peanuts.build.NspDirect.gameHome(game), titleId, packDir == null || packDir.isEmpty() ? null : new File(packDir));   // PEANUTS: the mods' home (beside direct/ for a direct NSP/XCI game)
+            return dev.peanuts.mods.ModRuntime.cheatsDirs(game.isDirectory() ? game : game.getParentFile(), titleId, packDir == null || packDir.isEmpty() ? null : new File(packDir));
         } catch (RuntimeException e) {
             return java.util.Collections.emptyList();
         }
@@ -181,7 +181,7 @@ public final class CheatsBridge {
         boolean own = p != null && p.cheats;   // a profile with its own cheat file
         String value = own ? (n == 0 ? "The game's own" : "The game's own and " + n + " imported") : n == 0 ? "None imported yet" : n + " imported";
         Ui.Setting row = new Ui.Setting(a, "", a.getString(R.string.cheats_files_title), v -> sheet(a, g, again)).value(value)
-                .note("Atmosphère, Eden or Ryujinx cheats for this game's build: a .txt, a .zip or a folder").chevron(a).sub();
+                .note(Tx.s(R.string.ui_atmosph_re_eden_or_ryujinx_cheats)).chevron(a).sub();
         dev.peanuts.ui.Icons.tile(row.tile, "folder");   // after sub(): the icon fits the smaller tile
         return row;
     }
@@ -214,7 +214,7 @@ public final class CheatsBridge {
             else if (k == 2) pick(a, new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
                     .putExtra(Intent.EXTRA_TITLE, Cheats.zipName(g.titleId, new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()))), REQ_EXPORT);
             else pick(a, new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_IMPORT_ZIP);
-        }).setNegativeButton("Close", null).show();
+        }).setNegativeButton(Tx.s(R.string.ui_close), null).show();
     }
 
     /** A source's line in the sheet: its name, how many cheats it has for this build, off */
@@ -237,15 +237,15 @@ public final class CheatsBridge {
                     again.run();
                 })
                 .setNeutralButton(a.getString(R.string.cheats_remove), (x, y) -> new PadFocus.Builder(a).setTitle(a.getString(R.string.cheats_remove) + " " + s.name + "?")
-                        .setMessage("Its cheats leave the in-game panel from the next start, and its files are deleted from this device. The game and its saves are not changed.")
+                        .setMessage(Tx.s(R.string.ui_its_cheats_leave_the_in_game))
                         .setPositiveButton(a.getString(R.string.cheats_remove), (u, v) -> { CheatSources.remove(folder, s.id); again.run(); })
-                        .setNegativeButton("Cancel", null).show())
-                .setNegativeButton("Cancel", null).show();
+                        .setNegativeButton(Tx.s(R.string.ui_cancel), null).show())
+                .setNegativeButton(Tx.s(R.string.ui_cancel), null).show();
     }
 
     private static void pick(Activity a, Intent i, int request) {
         try { a.startActivityForResult(i, request); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, "This device has no file picker.", Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, Tx.s(R.string.ui_this_device_has_no_file_picker), Toast.LENGTH_LONG).show(); }
     }
 
     // ---- The pickers' results ----
@@ -327,7 +327,7 @@ public final class CheatsBridge {
             a.error(a.getString(R.string.cheats_refused, "It could not be kept in the app's storage. Free some space and import it again."));
             return;
         }
-        if (added.isEmpty()) { Toast.makeText(a, "Imported already: " + String.join(", ", same) + ".", Toast.LENGTH_LONG).show(); return; }
+        if (added.isEmpty()) { Toast.makeText(a, Tx.s(R.string.ui_imported_already) + String.join(", ", same) + ".", Toast.LENGTH_LONG).show(); return; }
         Toast.makeText(a, a.getString(R.string.cheats_imported, String.join(", ", added)), Toast.LENGTH_LONG).show();
     }
 }

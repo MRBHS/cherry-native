@@ -49,7 +49,7 @@ public final class Hud {
     private static final float[] frames = new float[WINDOW];
 
     @SuppressWarnings("deprecation")
-    private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS); }
+    private static SharedPreferences prefs(Context c) { return dev.nxnative.android.SplitPrefs.of(c); }   // DEF-B B1: the launcher's settings, split
 
     private static boolean item(Context c, String key) { return prefs(c).getBoolean("overlay_" + key, true); }
 

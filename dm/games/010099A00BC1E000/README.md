@@ -1,8 +1,10 @@
 # Resident Evil 4 (`010099A00BC1E000`)
 
+The 2005 game's HD version on the Switch, not the remake ([Resident Evil 4, Switch 2](../0400569027BF4000/README.md)). **Status (current): provisional profile.** Written by Peanuts Native (igawa6/peanuts-native) from a survey of the game files; not run with this tree's build.
+
 Update v131072 over the base game, SDK 5.4.0. Capcom's own Resident Evil 4 engine (the HD version's code: its source paths name `Prj_ESUFOUR` and a `gx_NX.cpp`), rendering with **NVN** through nn::gfx, which is linked into `main`. CRI middleware plays the sound (Atom, ADX2) and the movies (Mana, H.264 through the SDK's movie library). Modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`.
 
-This profile was written from a survey of the game files, with its memory keys guessed by rule, not measured. With it the game was packed on Linux (207 shaders, all valid) and played on an AYN Thor (Adreno 740, Turnip): the title, new save data, a new game, the opening movie and the first forest scene, 60 fps, about 2.4 GB, no red line. Nothing past that scene was checked, and the Mac was never run.
+This profile was written from a survey of the game files, with its memory keys guessed by rule, not measured. With it Peanuts Native packed the game on Linux (207 shaders, all valid) and played on an AYN Thor (Adreno 740, Turnip): the title, new save data, a new game, the opening movie and the first forest scene, 60 fps, about 2.4 GB, no red line. Nothing past that scene was checked, and the Mac was never run.
 
 ## What was found
 
@@ -30,7 +32,7 @@ This profile was written from a survey of the game files, with its memory keys g
 
 ## Open
 
-- Not booted anywhere. The run-time keys (`render_cond`, `tex_flush_upload`, `tex_dirty_upload`, `core_preempt`, `present_interval`, …) keep their defaults.
+- Booted only in Peanuts Native, to the first forest scene. The run-time keys (`render_cond`, `tex_flush_upload`, `tex_dirty_upload`, `core_preempt`, `present_interval`, …) keep their defaults.
 - The `sdk` build is not one `dm/tools/sdk_patches.py` knows: its two function-matched patches (the node area cut and the address region alignment) found no function in it. Both concern virtual address memory, which this game does not have.
 - nn::gfx on SDK 5.4.0: NVN object sizes and the API version differ by SDK and were not checked for this build.
 - The `glslc*` imports resolve to nothing. If the game calls them, it needs a GLSLC module it does not ship.
@@ -38,11 +40,3 @@ This profile was written from a survey of the game files, with its memory keys g
 - The NEX and network calls: whether the game starts and plays offline with what the host answers was not checked.
 - The movie path (CRI Mana over `movie::Decoder`) was not run.
 - No readiness rows (`readiness.tsv`): the game is not marked as supported on Android.
-- The profile has no row in the games table of [dm/games/README.md](../README.md) yet.
-
-<!-- PEANUTS begin: picture shapes -->
-## Picture shapes (Android)
-
-**Untested.** Game settings › Display offers **Fill the screen** on ? through 6 `aspect_plan` rows that nobody has seen on a device (`aspect_plan_untested 1`, and the Fill choice says so). They are every place this build's main has the width,height pairs in data, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
-
-<!-- PEANUTS end -->

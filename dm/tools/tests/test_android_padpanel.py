@@ -16,22 +16,31 @@ TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/PadPanelJvmTest
 class Wiring(unittest.TestCase):
     def test_activity(self):
         t = (JAVA / 'GameActivity.java').read_text()
-        self.assertIn('InGamePanel.key(this, combo,', t)   # every pad key goes through the combination first  # PEANUTS: through InGamePanel.key (Home held)
-        self.assertIn('combo.key(', (JAVA / 'InGamePanel.java').read_text())   # PEANUTS
+        self.assertIn('combo.key(', t)                  # every pad key goes through the combination first
         self.assertIn('panel.padMotion(e)', t)          # sticks and the hat move through the open panel, never the game
         self.assertIn('releaseGameInput', t)            # the game's held buttons are released when the panel opens
         self.assertIn('PadPanel.confirmBack(', t)       # confirm / back from the game's mapping
 
     def test_panel(self):
         t = (JAVA / 'SidePanel.java').read_text()
-        for s in ('boolean padKey(KeyEvent e)', 'boolean padMotion(MotionEvent e)', 'requestFocusFromTouch', 'TAB_NAMES'):
+        for s in ('boolean padKey(KeyEvent e)', 'boolean padMotion(MotionEvent e)', 'requestFocusFromTouch', 'OnGlobalFocusChangeListener', 'TAB_NAMES'):
             self.assertIn(s, t)
-        # PEANUTS: the focus frame's listener goes through dev.peanuts.ingame.Look.focusListener (kept from window to window)
-        self.assertIn('Look.focusListener(this, this::focusMoved)', t)   # PEANUTS
-        self.assertIn('OnGlobalFocusChangeListener', (JAVA.parents[1] / 'peanuts/ingame/Look.java').read_text())   # PEANUTS
+
+    def test_menu(self):
+        # Back and the controller's combination open the in-game menu (Eden's drawer): a side menu whose section shows beside it in the same drawer, no tab bar;
+        # Back goes one level up (a section to the menu, the menu to the game); the menu offers Resume while the game is paused
+        a = (JAVA / 'GameActivity.java').read_text()
+        self.assertIn('panel.back()', a)
+        self.assertIn('boolean paused()', a)
+        t = (JAVA / 'SidePanel.java').read_text()
+        for s in ('void openMenu()', 'void back() { if (open) showMenu(); else if (menuOpen) close(); else openMenu(); }', 'showPage(k)',
+                  'isOpen() { return open || menuOpen; }', 'R.string.game_resume_the_game', 'boolean stacked()'):
+            self.assertIn(s, t)
+        for gone in ('tabBar(', 'tabs.addView'):
+            self.assertNotIn(gone, t)
 
     def test_settings(self):
-        self.assertIn('PadPanel.OPEN_NAMES', (JAVA / 'MainActivity.java').read_text())
+        self.assertIn('R.array.arr_pad_open', open(JAVA / 'MainActivity.java', encoding='utf-8').read(), 'the launcher shows the translated names of PadPanel.OPEN_NAMES')
         self.assertIn('panel_pad', (JAVA / 'Prefs.java').read_text())
 
 

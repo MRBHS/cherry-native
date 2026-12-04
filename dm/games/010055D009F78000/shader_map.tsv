@@ -1,5 +1,5 @@
 # kind: evidence  Fire Emblem: Three Houses shaders (BNSH / BAHS / GLSLC in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
-# column 5 records where each key first appears; this game has no PC version to pair with
+# column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 vs_data.bin	0	vertex	2ad0dabd9e5267a2	/DATA1.bin#2391#GLSLC@0x1636214
 vs_data.bin	1	vertex	db725c85ca060403	/DATA1.bin#2391#GLSLC@0x163762c

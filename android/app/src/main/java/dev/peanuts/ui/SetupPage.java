@@ -74,7 +74,8 @@ final class SetupPage {
 
     /** Whether Home shows the setup: no game folder yet, or the setup not ended, while the app lists no games yet (SetupSteps.needed) */
     static boolean needed(Activity a) {
-        boolean done = PeanutsPrefs.setupDone(a);
+        boolean done = PeanutsPrefs.setupDone(a) || dev.nxnative.android.SplitPrefs.of(a).getBoolean("setup_done_v2", false);   // 296: the DEF-B assistant's flag: set up already
+        if (!done && SetupSteps.of(PeanutsPrefs.setupStep(a)) != null) return true;   // 296: a setup under way stays until it ends (a Switch 2 game added on its step lists a game)
         if (SetupSteps.needed(PeanutsPrefs.gameDirs(a).size(), done, listedGames(a))) return true;
         if (!done) PeanutsPrefs.setupDone(a, true);   // an install from before the setup that has games: set up, so what waits for the setup (the update page, the start questions) comes too
         return false;
@@ -97,6 +98,10 @@ final class SetupPage {
         st.addonFolders = PeanutsPrefs.addonDirs(a).size();
         st.keysLater = PeanutsPrefs.setupMark(a, "keys_later");
         st.firmwareLater = PeanutsPrefs.setupMark(a, "firmware_later");
+        st.switch2 = listedGames(a) > 0;   // 296: the launcher's own list holds the Switch 2 games (folder or .nup)
+        st.switch2Later = PeanutsPrefs.setupMark(a, "switch2_later");
+        st.accessLater = PeanutsPrefs.setupMark(a, "access_later");
+        st.gamesLater = PeanutsPrefs.setupMark(a, "games_later");
         st.furthest = SetupSteps.further(SetupSteps.of(PeanutsPrefs.setupStep(a)), SetupSteps.of(PeanutsPrefs.setupFurthest(a)));   // an older app's setup kept only its step
         return st;
     }
@@ -402,6 +407,7 @@ final class SetupPage {
         PUi.add(page, body, 16, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         switch (s) {
             case WELCOME: welcome(a, body, buttons); break;
+            case SWITCH2: switch2(a, body, st, buttons); break;
             case ACCESS: access(a, body, st, buttons); break;
             case KEYS: keys(a, body, st, buttons); break;
             case FIRMWARE: firmware(a, body, st, buttons, wide); break;
@@ -423,7 +429,7 @@ final class SetupPage {
         PUi.add(page, row, 14, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (s == Step.DONE && wide) page.addView(new View(a), 0, new LinearLayout.LayoutParams(1, 0, 1));   // the end's words in the middle, as the welcome's
         if (s == Step.WELCOME) {
-            TextView foot = PUi.text(a, "Keys, firmware and folders stay on this device.", 12, R.color.bn_text_2, 400);
+            TextView foot = PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_keys_firmware_and_folders_stay_on_this), 12, R.color.bn_text_2, 400);
             if (!wide) foot.setGravity(Gravity.CENTER);
             PUi.add(page, foot, 12, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             if (wide) page.addView(new View(a), new LinearLayout.LayoutParams(1, 0, 1));
@@ -432,7 +438,8 @@ final class SetupPage {
 
     private static String question(Activity a, Step s) {
         switch (s) {
-            case WELCOME: return "Peanuts Native";
+            case WELCOME: return "Cherry Native";
+            case SWITCH2: return "Add your Switch 2 games";
             case ACCESS: return "Allow file access";
             case KEYS: return "Add your keys";
             case FIRMWARE: return "Add your firmware";
@@ -447,7 +454,8 @@ final class SetupPage {
 
     private static String line(Activity a, Step s, SetupSteps.State st) {
         switch (s) {
-            case WELCOME: return "Your own Switch games, built for this device. Four short steps: file access, your keys, your firmware, your games.";
+            case WELCOME: return "Your own Switch games, built for this device. Five short steps: your Switch 2 games, then file access, keys, firmware and Switch 1 games. Any of them can wait for later.";
+            case SWITCH2: return "A dump folder (base/, updates/) or a .nup file of your own Switch 2 game. No keys are needed.";
             case ACCESS: return "The app reads your games and your firmware where you keep them, on this device or an SD card. Android asks for this once.";
             case KEYS: return "The prod.keys of your own console. The app opens NSP and XCI files with them; they never leave this device.";
             case FIRMWARE: return "Games take their fonts from it, Miis their parts. The same version as your keys.";
@@ -459,32 +467,33 @@ final class SetupPage {
     }
 
     private static void welcome(Activity a, LinearLayout body, List<View> buttons) {
-        buttons.add(primary = main(a, "Set up", null, v -> go(a, SetupSteps.next(Step.WELCOME))));
+        buttons.add(primary = main(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_set_up), null, v -> go(a, SetupSteps.next(Step.WELCOME))));
     }
 
     /** File access: Android's page for the app; back from it with the access, the step is done (the peanut's first crack) and Continue leads on */
     private static void access(Activity a, LinearLayout body, SetupSteps.State st, List<View> buttons) {
         if (st.access) {
-            body.addView(chip(a, "check", "File access allowed", null, Chip.DONE, null), PUi.wrap());
+            body.addView(chip(a, "check", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_file_access_allowed), null, Chip.DONE, null), PUi.wrap());
             buttons.add(primary = next(a, Step.ACCESS));
             return;
         }
-        body.addView(PUi.text(a, "Android opens its page for this app: turn the switch on, then come back here.", 13, R.color.bn_text_2, 400));
-        buttons.add(primary = main(a, "Allow access", "lock", v -> LibrarySettings.openAccessSettings(a)));
+        body.addView(PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_android_opens_its_page_for_this_app), 13, R.color.bn_text_2, 400));
+        buttons.add(quiet(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later), v -> later(a, "access_later", Step.ACCESS)));   // 296: every Switch 1 step can wait
+        buttons.add(primary = main(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_allow_access), "lock", v -> LibrarySettings.openAccessSettings(a)));
     }
 
     private static void keys(Activity a, LinearLayout body, SetupSteps.State st, List<View> buttons) {
         if (keysRejected) {
-            body.addView(chip(a, "warning", "Not a prod.keys. Nothing was changed.", null, Chip.WARN, null), PUi.wrap());
-            buttons.add(quiet(a, "Later", v -> later(a, "keys_later", Step.KEYS)));
-            buttons.add(primary = main(a, "Choose another file", "key", v -> LibrarySettings.pickFile(a, LibrarySettings.REQ_KEYS, "Pick your prod.keys")));
+            body.addView(chip(a, "warning", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_not_a_prod_keys_nothing_was_changed), null, Chip.WARN, null), PUi.wrap());
+            buttons.add(quiet(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later), v -> later(a, "keys_later", Step.KEYS)));
+            buttons.add(primary = main(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_choose_another_file), "key", v -> LibrarySettings.pickFile(a, LibrarySettings.REQ_KEYS, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pick_your_prod_keys))));
         } else if (st.keys) {
             body.addView(chip(a, "check", "prod.keys added", null, Chip.DONE, null), PUi.wrap());
-            buttons.add(quiet(a, "Choose another", v -> LibrarySettings.pickFile(a, LibrarySettings.REQ_KEYS, "Pick your prod.keys")));
+            buttons.add(quiet(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_choose_another), v -> LibrarySettings.pickFile(a, LibrarySettings.REQ_KEYS, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pick_your_prod_keys))));
             buttons.add(primary = next(a, Step.KEYS));
         } else {
-            buttons.add(quiet(a, "Later", v -> later(a, "keys_later", Step.KEYS)));
-            buttons.add(primary = main(a, "Choose prod.keys", "key", v -> LibrarySettings.pickFile(a, LibrarySettings.REQ_KEYS, "Pick your prod.keys")));
+            buttons.add(quiet(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later), v -> later(a, "keys_later", Step.KEYS)));
+            buttons.add(primary = main(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_choose_prod_keys), "key", v -> LibrarySettings.pickFile(a, LibrarySettings.REQ_KEYS, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pick_your_prod_keys))));
         }
     }
 
@@ -508,32 +517,32 @@ final class SetupPage {
             card.addView(head);
             PUi.add(card, Strip.of(a, PUi.col(a, R.color.bn_card_stroke), true), 12, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             body.addView(card);
-            buttons.add(primary = quiet(a, "Later", v -> later(a, "firmware_later", Step.FIRMWARE)));
+            buttons.add(primary = quiet(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later), v -> later(a, "firmware_later", Step.FIRMWARE)));
             return;
         }
         if (st.firmware) {
-            body.addView(chip(a, "check", "Firmware added", null, Chip.DONE, null), PUi.wrap());
-            buttons.add(quiet(a, "Choose another", v -> LibrarySettings.pickFirmwareSource(a)));
+            body.addView(chip(a, "check", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_firmware_added), null, Chip.DONE, null), PUi.wrap());
+            buttons.add(quiet(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_choose_another), v -> LibrarySettings.pickFirmwareSource(a)));
             buttons.add(primary = next(a, Step.FIRMWARE));
             return;
         }
         if (state != null && state.startsWith("Firmware not added: add your prod.keys")) {
-            body.addView(chip(a, "warning", "Add your keys first: the firmware is read with them", null, Chip.WARN, null), PUi.wrap());
-            buttons.add(quiet(a, "Later", v -> later(a, "firmware_later", Step.FIRMWARE)));
-            buttons.add(primary = main(a, "Go to keys", "key", v -> go(a, Step.KEYS)));
+            body.addView(chip(a, "warning", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_add_your_keys_first_the_firmware_is), null, Chip.WARN, null), PUi.wrap());
+            buttons.add(quiet(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later), v -> later(a, "firmware_later", Step.FIRMWARE)));
+            buttons.add(primary = main(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_go_to_keys), "key", v -> go(a, Step.KEYS)));
             return;
         }
         if (state != null && state.startsWith("Waiting for file access")) {
-            View access = chip(a, "lock", "Allow file access: the firmware is read then", null, Chip.WARN, v -> LibrarySettings.openAccessSettings(a));
+            View access = chip(a, "lock", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_allow_file_access_the_firmware_is_read), null, Chip.WARN, v -> LibrarySettings.openAccessSettings(a));
             body.addView(access, PUi.wrap());
             firstChoice = access;
         } else if (state != null && state.startsWith("Firmware not added")) {
-            body.addView(chip(a, "warning", "Not read. Pick your own console's firmware, the same version as your keys", null, Chip.WARN, null), PUi.wrap());
+            body.addView(chip(a, "warning", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_not_read_pick_your_own_console_s), null, Chip.WARN, null), PUi.wrap());
         }
         LinearLayout tiles = new LinearLayout(a);
         tiles.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        View folder = choice(a, "folder", "A folder", "Its NCA files, unpacked", v -> LibrarySettings.pickFolder(a, LibrarySettings.REQ_FIRMWARE, "Pick your firmware folder"));
-        View zip = choice(a, "pack-in", "A .zip file", "As it comes", v -> LibrarySettings.pickFile(a, LibrarySettings.REQ_FIRMWARE_ZIP, "Pick your firmware zip", "application/zip"));
+        View folder = choice(a, "folder", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_a_folder), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_its_nca_files_unpacked), v -> LibrarySettings.pickFolder(a, LibrarySettings.REQ_FIRMWARE, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pick_your_firmware_folder)));
+        View zip = choice(a, "pack-in", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_a_zip_file), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_as_it_comes), v -> LibrarySettings.pickFile(a, LibrarySettings.REQ_FIRMWARE_ZIP, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pick_your_firmware_zip), "application/zip"));
         LinearLayout.LayoutParams f = wide ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1) : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         LinearLayout.LayoutParams z = wide ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1) : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         if (wide) z.setMarginStart(PUi.dp(a, 12)); else z.topMargin = PUi.dp(a, 10);
@@ -541,13 +550,13 @@ final class SetupPage {
         tiles.addView(zip, z);
         PUi.add(body, tiles, body.getChildCount() > 0 ? 12 : 0, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (firstChoice == null) firstChoice = folder;
-        buttons.add(primary = quiet(a, "Later", v -> later(a, "firmware_later", Step.FIRMWARE)));
+        buttons.add(primary = quiet(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later), v -> later(a, "firmware_later", Step.FIRMWARE)));
     }
 
     private static void games(Activity a, LinearLayout body, SetupSteps.State st, List<View> buttons) {
         Flow chips = new Flow(a);
         if (!Environment.isExternalStorageManager()) {
-            View access = chip(a, "lock", "Allow file access first", null, Chip.WARN, v -> LibrarySettings.openAccessSettings(a));
+            View access = chip(a, "lock", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_allow_file_access_first), null, Chip.WARN, v -> LibrarySettings.openAccessSettings(a));
             chips.addView(access);
             firstChoice = access;
         }
@@ -560,7 +569,7 @@ final class SetupPage {
                 chips.addView(c);
             }
         }
-        View add = chip(a, "add", "Add a folder", null, Chip.ADD, v -> LibraryFolders.pick(a, FolderKinds.GAMES, false));
+        View add = chip(a, "add", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_add_a_folder), null, Chip.ADD, v -> LibraryFolders.pick(a, FolderKinds.GAMES, false));
         add.setTag("add:games");
         chips.addView(add);
         if (firstChoice == null) firstChoice = add;
@@ -568,29 +577,52 @@ final class SetupPage {
             File root = Environment.getExternalStorageDirectory(), download = new File(root, Environment.DIRECTORY_DOWNLOADS), games = new File(root, "Games");
             List<String> dirs = FolderKinds.GAMES.list(a);
             if (download.isDirectory() && FolderList.holding(dirs, download.getPath()) == null)
-                chips.addView(chip(a, "folder", "Use Download", null, Chip.ADD, v -> LibraryFolders.picked(a, FolderKinds.GAMES, download.getPath(), false)));
+                chips.addView(chip(a, "folder", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_use_download), null, Chip.ADD, v -> LibraryFolders.picked(a, FolderKinds.GAMES, download.getPath(), false)));
             if (FolderList.holding(dirs, games.getPath()) == null)
-                chips.addView(chip(a, "add", games.isDirectory() ? "Use the Games folder" : "Make a Games folder", null, Chip.ADD, v -> {
+                chips.addView(chip(a, "add", games.isDirectory() ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_use_the_games_folder) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_make_a_games_folder), null, Chip.ADD, v -> {
                     if (games.isDirectory() || games.mkdirs()) LibraryFolders.picked(a, FolderKinds.GAMES, games.getPath(), false);
-                    else LibrarySettings.error(a, "The Games folder could not be made. Add a folder instead.");
+                    else LibrarySettings.error(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_the_games_folder_could_not_be_made));
                 }));
         }
         body.addView(chips, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        View addons = link(a, "update", st.addonFolders == 0 ? "Updates and DLC in a folder of their own? Add it too" : "Add another update and DLC folder",
+        View addons = link(a, "update", st.addonFolders == 0 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_updates_and_dlc_in_a_folder_of) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_add_another_update_and_dlc_folder),
                 v -> LibraryFolders.pick(a, FolderKinds.ADDONS, false));
         addons.setTag("add:addons");
         PUi.add(body, addons, 12, PUi.wrap());
         Button next = (Button) next(a, Step.GAMES);
-        if (!SetupSteps.canGoOn(Step.GAMES, st)) { next.setEnabled(false); next.setAlpha(0.5f); }
-        else primary = next;
+        if (!SetupSteps.canGoOn(Step.GAMES, st)) {   // 296: no folder yet: Later instead of a Continue that waits
+            buttons.add(primary = quiet(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later), v -> later(a, "games_later", Step.GAMES)));
+            return;
+        }
+        primary = next;
         buttons.add(next);
+    }
+
+    /** 296: the Switch 2 step: Home's own Add game (a dump folder or a .nup), no keys; Later goes on to Switch 1 */
+    private static void switch2(Activity a, LinearLayout body, SetupSteps.State st, List<View> buttons) {
+        Runnable add = () -> {
+            try { a.getClass().getMethod("addGame").invoke(a); }   // MainActivity.addGame: the same choice as Home's "+"
+            catch (ReflectiveOperationException | RuntimeException e) { android.util.Log.w("peanuts", "setup: add a Switch 2 game: " + e); }
+        };
+        if (st.switch2) {
+            int n = listedGames(a);
+            body.addView(chip(a, "check", count(n, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_switch_2_game)) + " added", null, Chip.DONE, null), PUi.wrap());
+            buttons.add(quiet(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_add_another), v -> add.run()));
+            buttons.add(primary = next(a, Step.SWITCH2));
+            return;
+        }
+        buttons.add(quiet(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later), v -> later(a, "switch2_later", Step.SWITCH2)));
+        buttons.add(primary = main(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_add_a_switch_2_game), "add", v -> add.run()));
     }
 
     /** The end: what is set up, and what was left (Settings › Console has it later); no button, it goes on by itself once the kernels have fallen */
     private static void done(Activity a, LinearLayout body, SetupSteps.State st, List<View> buttons) {
         Flow chips = new Flow(a);
-        if (!st.keys) chips.addView(chip(a, "key", "Keys later: needed before your first build", null, Chip.WARN, null));
-        if (!st.firmware) chips.addView(chip(a, "driver", "Firmware later: needed before your first build", null, Chip.WARN, null));
+        if (!st.switch2) chips.addView(chip(a, "console", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_switch_2_games_later_the_on_home), null, Chip.WARN, null));
+        if (!st.access) chips.addView(chip(a, "lock", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_file_access_later_needed_to_read_switch), null, Chip.WARN, null));
+        if (!st.keys) chips.addView(chip(a, "key", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_keys_later_needed_before_your_first_build), null, Chip.WARN, null));
+        if (st.gameFolders == 0) chips.addView(chip(a, "folder", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_switch_1_games_later_settings_1_library), null, Chip.WARN, null));
+        if (!st.firmware) chips.addView(chip(a, "driver", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_firmware_later_needed_before_your_first_build), null, Chip.WARN, null));
         if (chips.getChildCount() > 0) body.addView(chips, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
@@ -613,7 +645,7 @@ final class SetupPage {
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setGravity(Gravity.CENTER_HORIZONTAL);
         mid.addView(new CrackingPeanut(a), new LinearLayout.LayoutParams(PUi.dp(a, 180), PUi.dp(a, 180)));
-        TextView t = PUi.text(a, "Setting up Peanuts Native", 20, R.color.bn_text, 700);
+        TextView t = PUi.text(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_setting_up_peanuts_native), 20, R.color.bn_text, 700);
         t.setPadding(0, PUi.dp(a, 12), 0, 0);
         mid.addView(t, PUi.wrap());
         cover.addView(mid, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -673,12 +705,18 @@ final class SetupPage {
         switch (s) {
             case WELCOME:
                 e.title = "Welcome"; e.place = "Set up";
-                e.text = "Four steps, about a minute. Everything can be changed later in Settings.";
-                e.rows.add(new CharSequence[] {"File access", "Step 1"});
-                e.rows.add(new CharSequence[] {"Keys", "Step 2"});
-                e.rows.add(new CharSequence[] {"Firmware", "Step 3"});
-                e.rows.add(new CharSequence[] {"Your games", "Step 4"});
+                e.text = "Five steps, about a minute. Everything can be changed later in Settings.";
+                e.rows.add(new CharSequence[] {"Switch 2 games", "Step 1"});
+                e.rows.add(new CharSequence[] {"File access", "Step 2"});
+                e.rows.add(new CharSequence[] {"Keys", "Step 3"});
+                e.rows.add(new CharSequence[] {"Firmware", "Step 4"});
+                e.rows.add(new CharSequence[] {"Switch 1 games", "Step 5"});
                 e.keys.add(new String[] {"A", "Set up"});
+                break;
+            case SWITCH2:
+                e.title = "Switch 2 games"; e.place = place(s);
+                e.text = "A Switch 2 game runs from a dump folder of your own console or a .nup made from it. It needs no keys and no firmware.";
+                e.rows.add(new CharSequence[] {"Now", st.switch2 ? count(listedGames(a), "game") : "None added yet"});
                 break;
             case ACCESS:
                 e.title = "File access"; e.place = place(s);
@@ -832,7 +870,7 @@ final class SetupPage {
     }
 
     private static View next(Activity a, Step s) {
-        Button b = PUi.button(a, "Continue", PUi.Kind.PRIMARY, Haptics.on(Haptics.Word.TICK, v -> {
+        Button b = PUi.button(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_continue), PUi.Kind.PRIMARY, Haptics.on(Haptics.Word.TICK, v -> {
             if (!SetupSteps.canGoOn(s, state(a))) { Haptics.play(v, Haptics.Word.REJECT); return; }
             go(a, SetupSteps.next(s));
         }));

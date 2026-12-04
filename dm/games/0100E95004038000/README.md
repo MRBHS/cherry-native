@@ -21,26 +21,6 @@ System → Save and a restart into Argentum were exercised during bring-up;
 the save was created with the isolated winding diagnostic and reloaded with
 the production path. The final fixed host also loads it and walks in Argentum.
 
-
-<!-- PEANUTS: #645, tapionallanaire -->
-## Android (AYN Thor, Turnip v27.0.0-R1, 2026-11-25)
-
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
-
-The profile works on Android as it is: no host or profile change was needed. Built
-with the app's own import from base, the 2.1.0 update (`v983040`) and seven DLC
-(Torna included), New Game (Normal) → opening → King Crustip: Rex draws his weapon,
-fights (HP 280 → 238) and wins, and the event after the fight plays. No rendering
-glitches. 30 fps: SurfaceFlinger present times over two minutes of the fight average
-30.09 fps with no frame over 42.4 ms (58 of 3,721 stayed five refreshes of the 117.84 Hz
-panel instead of four, the game's own 33.2 ms timer against the panel). The first run
-also had a 136 ms frame at the victory effects (pipelines made on the frame path, kept
-for later runs).
-
-- **Prepare:** 2,834 of the 15,572 shaders (the DLC-only keys above, such as
-  `aoc1.ard › map › ma40a.wismda`) were not found in the supplied DLC, so Prepare stopped and
-  went on with "Try anyway" (12,738 base/update shaders). The base game is unaffected;
-  DLC content on Android is unvalidated, as on the Mac.
 ## Profile and memory
 
 The NPDM declares no system resource. Startup sets a `0xC9400000`-byte heap
@@ -288,3 +268,4 @@ that diagnostic launch did not yet have a shader map configured.
 - [Logic operations through a library of its own](../../../docs/reference/rendering.md#logic-operations-through-a-library-of-its-own): the light probe lists; see [Rendering](#rendering).
 - [Ordering barriers before a draw that writes](../../../docs/reference/rendering.md#ordering-barriers-before-a-draw-that-writes): the skinning draws; see [Rendering](#rendering).
 - [Present thread rescues a silent display link](../../../docs/reference/frame-rate.md#present-thread-rescues-a-silent-display-link): the motion review's windowed timing comparison is confounded by repeated stalls; see [Controller motion review](#controller-motion-review).
+- [Monolith's native frame interval](../../../docs/reference/frame-rate.md#monoliths-native-frame-interval) (the same engine implementation; no cap set here until the game is tested at one).

@@ -10,6 +10,7 @@ import android.content.IntentFilter;
 import android.content.pm.PackageInstaller;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -61,7 +62,7 @@ import javax.net.ssl.HttpsURLConnection;
  * <p>
  * Test apps never check, unless their files folder (Android/data/&lt;app&gt;/files/update.txt, adb) holds KEY=VALUE lines: repo=&lt;owner/name&gt; (a GitHub
  * repository), forgejo=&lt;owner/name&gt; (a repository on git.eden-emu.dev), url=&lt;https URL of a releases list in the APIs' JSON; its assets may be on its
- * own host or GitHub's&gt;, version=&lt;X.Y.Z or X.Y.Z.W the app takes as its own&gt; (a test app's versionName is no release version); the sources named are asked, in
+ * own host or GitHub's&gt;, version=&lt;X.Y.Z the app takes as its own&gt; (a test app's versionName is no release version); the sources named are asked, in
  * that order. Settings › Updates › Check for updates checks at once.
  */
 final class Updater {
@@ -73,10 +74,43 @@ final class Updater {
     private static final Handler UI = new Handler(Looper.getMainLooper());
 
     private static boolean checkedThisStart;   // one check per app start (process)
+    /** The last check's results (the start's or Check for updates'), for Settings' rows and Home's dot: the player's channel's update, and what
+     *  another channel offers beyond it (UpdateCheck.elsewhere); null when none or no check yet. In memory only: every start checks again */
+    static volatile UpdateCheck.Update waiting, beyond;
+    /** The last check's newest release per channel (STABLE, HOTFIX, PREVIEW in CHANNELS' order; null: none newer), and whether a check ran at all */
+    static volatile UpdateCheck.Update[] next = new UpdateCheck.Update[3];
+    static volatile boolean checked;
+    static final String[] CHANNELS = {UpdateCheck.STABLE, UpdateCheck.HOTFIX, UpdateCheck.PREVIEW};
+    /** Called on the main thread after a check stores its results (MainActivity: the dot and the Settings rows) */
+    static Runnable changed;
+
+    private static void store(List<List<UpdateCheck.Release>> l, int[] cur, boolean pv, String ch, UpdateCheck.Update own) {
+        waiting = own;
+        UpdateCheck.Update[] n = new UpdateCheck.Update[CHANNELS.length];
+        for (int i = 0; i < n.length; i++) n[i] = UpdateCheck.pickAll(l, cur, pv, CHANNELS[i]);
+        next = n; checked = true;
+        beyond = UpdateCheck.elsewhere(l, cur, pv, ch, own);
+        UI.post(() -> { if (changed != null) changed.run(); });
+    }
+
+    /** The Check for updates row's value: the version, then the waiting update (critical ones say Important fix) */
+    static String versionText(Context c) {
+        String s = Tx.s(R.string.settings_banana_native_version, version(c)) + (available(c) ? "" : Tx.s(R.string.home_release_app_only));
+        UpdateCheck.Update p = waiting;
+        if (p == null) return s;
+        return s + "\n" + Tx.s(R.string.settings_update_ready, p.label()) + ("critical".equals(UpdateCheck.kind(p.release)) ? " · " + Tx.s(R.string.settings_update_important) : "");
+    }
+
+    /** Whether Home's Settings button shows the dot (UpdateCheck.dot) */
+    static boolean dot(Context c) { return UpdateCheck.dot(waiting, Prefs.updateSeen(c)); }
+
+    /** Settings opened: the waiting update counts as seen (a critical one keeps its dot) */
+    static void seen(Context c) { UpdateCheck.Update p = waiting; if (p != null) Prefs.updateSeen(c, p.tag()); }
     private static File pending;   // a verified download waiting for "install unknown apps" (resume)
+    private static File waitingAccess;   // a verified download waiting for All files access, so the saves can be backed up first (resume asks again)
 
     /** The download waiting for its install, or null (Settings › Storage leaves it alone) */
-    static File pending() { return pending; }
+    static File pending() { return pending != null ? pending : waitingAccess; }
     private static boolean receiverOn;
     private static WeakReference<Activity> front = new WeakReference<>(null);
 
@@ -88,7 +122,7 @@ final class Updater {
     /** The test app's override (update.txt): key → value; empty in the release app and without the file */
     private static java.util.Map<String, String> override(Context c) {
         java.util.Map<String, String> m = new java.util.HashMap<>();
-        if (BuildConfig.NX_LIVE || BuildConfig.NX_RELEASE) return m;   // PEANUTS: the Peanuts release reads no update.txt either: a file nobody checks would name where its updates come from
+        if (BuildConfig.NX_LIVE) return m;
         File f = new File(c.getExternalFilesDir(null), "update.txt");
         try {
             if (!f.isFile()) return m;
@@ -115,7 +149,6 @@ final class Updater {
         if (o.isEmpty() && !BuildConfig.NX_PEANUTS_ID.isEmpty() && BuildConfig.APPLICATION_ID.equals("dev.nxnative.android.peanuts")) { l.add(UpdateCheck.github(PEANUTS_REPO)); return l; }   // PEANUTS: official APKs update the standard package; side-by-side builds need update.txt
         if (o.containsKey("repo")) l.add(UpdateCheck.github(o.get("repo")));
         if (o.containsKey("forgejo")) l.add(UpdateCheck.forgejo(o.get("forgejo")));
-        if (o.containsKey("dir")) l.add(UpdateCheck.github("test/test"));   // PEANUTS: a release in a folder (dev.peanuts.update.TestRelease)
         if (o.containsKey("url")) {
             String u = o.get("url"), host = Uri.parse(u).getHost();
             List<String> hosts = new ArrayList<>(UpdateCheck.github(UpdateCheck.REPO).assetHosts);
@@ -152,18 +185,17 @@ final class Updater {
         c.setConnectTimeout(connectMs);
         c.setReadTimeout(readMs);
         c.setInstanceFollowRedirects(true);   // GitHub's release assets redirect to its object storage (https to https: HttpURLConnection never follows a change of protocol)
-        if (fresh) dev.peanuts.update.Updates.listAnswer(c);   // PEANUTS: a list's refusal in the player's words (the limit with its time)
         int code = c.getResponseCode();
-        if (code == 403 || code == 429) { c.disconnect(); throw new Failure(label + " rate limit, try again later"); }
+        if (code == 403 || code == 429) { c.disconnect(); throw new Failure(label + Tx.s(R.string.settings_rate_limit_try_again_later)); }
         if (code != 200) { c.disconnect(); throw new Failure(label + " answered HTTP " + code); }
         return c;
     }
 
     private static String why(Throwable e, String label) {
-        if (e instanceof UnknownHostException || e instanceof ConnectException) return "No network (cannot reach " + label + ")";
-        if (e instanceof SocketTimeoutException) return "No network (" + label + " did not answer in time)";
+        if (e instanceof UnknownHostException || e instanceof ConnectException) return Tx.s(R.string.settings_no_network_cannot_reach) + label + ")";
+        if (e instanceof SocketTimeoutException) return "No network (" + label + Tx.s(R.string.settings_did_not_answer_in_time);
         if (e instanceof Failure) return e.getMessage();
-        if (e instanceof IllegalArgumentException) return label + "'s answer could not be read: " + e.getMessage();
+        if (e instanceof IllegalArgumentException) return label + Tx.s(R.string.settings_s_answer_could_not_be) + e.getMessage();
         return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
     }
 
@@ -179,8 +211,8 @@ final class Updater {
         HttpsURLConnection c = open(UpdateCheck.busted(s.api, Long.toString(System.currentTimeMillis())), s.accept, s.name, API_CONNECT_MS, API_READ_MS, true);
         String body;
         try (InputStream in = c.getInputStream()) {
-            byte[] b = Streams.readUpTo(in, MAX_LIST + 1);   // PEANUTS: Android 12 (Streams: in.readNBytes from API 33)
-            if (b.length > MAX_LIST) throw new Failure(s.name + "'s answer is too large");
+            byte[] b = Streams.readUpTo(in, MAX_LIST + 1);
+            if (b.length > MAX_LIST) throw new Failure(s.name + Tx.s(R.string.settings_s_answer_is_too_large));
             body = new String(b, StandardCharsets.UTF_8);
         } finally { c.disconnect(); }
         return UpdateCheck.parse(body, s);
@@ -217,7 +249,7 @@ final class Updater {
             for (int k = 0; k < n; k++) {
                 List<UpdateCheck.Release> l = got.get(k);
                 if (l == null) {
-                    String e = err[k] != null ? err[k] : "No network (" + src.get(k).name + " did not answer in time)";
+                    String e = err[k] != null ? err[k] : "No network (" + src.get(k).name + Tx.s(R.string.settings_did_not_answer_in_time);
                     Log.w(TAG, "release source " + src.get(k).name + " failed: " + e);
                     fails.append(fails.length() > 0 ? "; " : "").append(e);
                 }
@@ -226,7 +258,7 @@ final class Updater {
         }
         boolean any = false;
         for (List<UpdateCheck.Release> l : out) any |= l != null;
-        if (!any) throw new Failure(n == 0 ? "no release source" : fails.toString());
+        if (!any) throw new Failure(n == 0 ? Tx.s(R.string.settings_no_release_source) : fails.toString());
         return out;
     }
 
@@ -234,7 +266,6 @@ final class Updater {
 
     /** Home's start (MainActivity.onCreate, once per process): old downloads go, then the check; a newer release opens the release page */
     static void onStart(Activity a) {
-        if (dev.peanuts.ui.UpdatePage.onStart(a, peanuts(a), checks(a))) return;   // PEANUTS: the app's update is dev.peanuts.update's (peanuts/docs/UPDATES.md)
         if (checkedThisStart) return;
         checkedThisStart = true;
         Context app = a.getApplicationContext();
@@ -244,7 +275,12 @@ final class Updater {
             int[] cur = UpdateCheck.appVersion(version(app));
             if (cur == null) { Log.i(TAG, "check skipped: version " + version(app) + " is not X.Y.Z"); return; }
             UpdateCheck.Update u;
-            try { u = UpdateCheck.pickAll(releases(app), cur); }
+            try {
+                List<List<UpdateCheck.Release>> l = releases(app);
+                boolean pv = UpdateCheck.previewApp(version(app)); String ch = Prefs.updateChannel(app);
+                u = UpdateCheck.pickAll(l, cur, pv, ch);   // the start's offer follows Settings > Updates > Update channel
+                store(l, cur, pv, ch, u);
+            }
             catch (Throwable e) {   // silent: a log line only
                 Log.w(TAG, "update check failed: " + why(e, "the release sources"));
                 return;
@@ -256,42 +292,127 @@ final class Updater {
         }, "nx-update-check").start();
     }
 
-    /** Settings › Updates › Check for updates: the release page when a newer release exists, else "You're up to date" */
+    /**
+     * Settings › Updates › Check for updates: the release page when a newer release of the player's channel exists, else "You're up to date"; on Stable, when
+     * only a newer hotfix exists, the message names it and the Hotfix channel (the channel is the choice: Check for updates does not step around it)
+     */
     static void checkNow(Activity a) {
         if (!available(a)) {
-            msg(a, "Updates", "Only the release app checks for updates. A test app checks when update.txt in its files folder names repo= or url=.");   // PEANUTS: Peanuts' own words on its screens (0.1.8)
+            msg(a, "Updates", Tx.s(R.string.settings_only_the_release_app_dev));
             return;
         }
         int[] cur = UpdateCheck.appVersion(version(a));
-        if (cur == null) { msg(a, "Updates", "This build's version (" + version(a) + ") is not a release version: nothing to compare."); return; }
-        if (dev.peanuts.ui.UpdatePage.checkNow(a, peanuts(a))) return;   // PEANUTS
-        AlertDialog wait = new PadFocus.Builder(a).setMessage("Checking for updates…").setCancelable(false).create();
+        if (cur == null) { msg(a, "Updates", Tx.s(R.string.settings_this_build_s_version) + version(a) + Tx.s(R.string.settings_is_not_a_release_version)); return; }
+        AlertDialog wait = new PadFocus.Builder(a).setMessage(Tx.s(R.string.settings_checking_for_updates)).setCancelable(false).create();
         wait.show();
         Context app = a.getApplicationContext();
+        String ch = Prefs.updateChannel(a);
+        boolean pv = UpdateCheck.previewApp(version(a));
         new Thread(() -> {
-            UpdateCheck.Update u = null; String err = null;
-            try { u = UpdateCheck.pickAll(releases(app), cur); }
-            catch (Throwable e) { err = why(e, "the release sources"); Log.w(TAG, "update check failed: " + err); }
-            final UpdateCheck.Update got = u; final String fail = err;
+            UpdateCheck.Update u = null, any = null; String err = null;
+            try {
+                List<List<UpdateCheck.Release>> l = releases(app);
+                u = UpdateCheck.pickAll(l, cur, pv, ch);
+                any = UpdateCheck.STABLE.equals(ch) ? UpdateCheck.pickAll(l, cur, pv, UpdateCheck.HOTFIX) : u;   // on Stable, a newer hotfix, only to name it
+                store(l, cur, pv, ch, u);
+            }
+            catch (Throwable e) { err = why(e, Tx.s(R.string.settings_the_release_sources)); Log.w(TAG, "update check failed: " + err); }
+            final UpdateCheck.Update got = u, hotfix = any; final String fail = err;
             UI.post(() -> {
                 if (gone(a)) return;
                 wait.dismiss();
-                if (fail != null) Toast.makeText(a, "Update check failed: " + fail, Toast.LENGTH_LONG).show();
-                else if (got == null) Toast.makeText(a, "You're up to date (v" + UpdateCheck.text(cur) + ")", Toast.LENGTH_LONG).show();
+                if (fail != null) Toast.makeText(a, Tx.s(R.string.settings_update_check_failed, fail), Toast.LENGTH_LONG).show();
+                else if (got == null && hotfix != null) Toast.makeText(a, Tx.s(R.string.settings_up_to_date_on_stable, UpdateCheck.text(cur), hotfix.label()), Toast.LENGTH_LONG).show();
+                else if (got == null) Toast.makeText(a, Tx.s(R.string.settings_up_to_date, UpdateCheck.text(cur)), Toast.LENGTH_LONG).show();
                 else popup(a, got);
             });
         }, "nx-update-check").start();
     }
 
-    private static void msg(Activity a, String title, String msg) { new PadFocus.Builder(a).setTitle(title).setMessage(msg).setPositiveButton("OK", null).show(); }
+    /** The channel row's value: the channel, then what another channel offers beyond it (only named: the choice stays the player's) */
+    static String channelValue(String channel) {
+        String s = channelText(channel);
+        UpdateCheck.Update o = beyond;
+        if (o == null || UpdateCheck.PREVIEW.equals(channel)) return s;
+        String to = UpdateCheck.channelFor(o.release);
+        String name = UpdateCheck.PREVIEW.equals(to) ? Tx.s(R.string.settings_channel_preview) : Tx.s(R.string.settings_channel_hotfix);
+        return s + "\n" + Tx.s(R.string.settings_update_elsewhere, o.label(), name);
+    }
+
+    /** The channel's name and what it offers, for its row */
+    private static String channelText(String channel) {
+        if (UpdateCheck.PREVIEW.equals(channel)) return Tx.s(R.string.settings_channel_preview) + " · " + Tx.s(R.string.settings_channel_preview_help);
+        return UpdateCheck.skipsHotfix(channel) ? Tx.s(R.string.settings_channel_stable) + " · " + Tx.s(R.string.settings_channel_stable_help)
+                : Tx.s(R.string.settings_channel_hotfix) + " · " + Tx.s(R.string.settings_channel_hotfix_help);
+    }
+
+    /** Settings › Updates › Update channel: Stable, Hotfix or Preview (UpdateCheck.STABLE, HOTFIX, PREVIEW; Prefs.updateChannel), picked from a list; the next check follows it */
+    /** A choice in the channel dialog: its name (bold), what it offers, and the version it would bring now (from the last check) */
+    private static CharSequence channelItem(int i) {
+        String id = CHANNELS[i];
+        String name = Tx.s(UpdateCheck.PREVIEW.equals(id) ? R.string.settings_channel_preview : UpdateCheck.HOTFIX.equals(id) ? R.string.settings_channel_hotfix : R.string.settings_channel_stable);
+        String help = Tx.s(UpdateCheck.PREVIEW.equals(id) ? R.string.settings_channel_preview_help : UpdateCheck.HOTFIX.equals(id) ? R.string.settings_channel_hotfix_help : R.string.settings_channel_stable_help);
+        UpdateCheck.Update n = next[i];
+        String now = !checked ? "" : "\n" + (n == null ? Tx.s(R.string.settings_channel_none) : Tx.s(R.string.settings_channel_next, n.label()));
+        SpannableStringBuilder b = new SpannableStringBuilder(name);
+        b.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, name.length(), 0);
+        b.append("\n").append(help).append(now);
+        return b;
+    }
+
+    /** Switch to a channel; when it brings a newer version than the app, its release page opens at once, so the player reads what it is before Update */
+    private static void switchTo(Activity a, Ui.Setting row, int i) {
+        Prefs.updateChannel(a, CHANNELS[i]);
+        beyond = null;   // what lies beyond depends on the channel: known again at the next check
+        row.value(channelValue(CHANNELS[i]));
+        UpdateCheck.Update n = next[i];
+        waiting = n;
+        if (changed != null) changed.run();
+        if (n != null) popup(a, n);
+    }
+
+    /** Settings › Updates: one line about the running build when it is a preview or a hotfix (BuildKind); "" for a weekly release or a test build */
+    static String runningBuild(String channel) {
+        String kind = Prefs.buildKind(), v = BuildConfig.VERSION_NAME, base = BuildKind.base(v);
+        if ("preview".equals(kind)) {
+            String s = Tx.s(R.string.settings_build_preview, v, base);
+            if (!UpdateCheck.PREVIEW.equals(channel))
+                s += "\n" + Tx.s(R.string.settings_build_preview_channel, UpdateCheck.STABLE.equals(channel) ? Tx.s(R.string.settings_channel_stable) : Tx.s(R.string.settings_channel_hotfix), base);
+            return s;
+        }
+        return BuildKind.isHotfix(kind) ? Tx.s(R.string.settings_build_hotfix, v) : "";
+    }
+
+    static Ui.Setting channelSetting(Activity a) {
+        Ui.Setting row = new Ui.Setting(a, "🩹", Tx.s(R.string.settings_update_channel), null).chevron(a);
+        CharSequence[] items = new CharSequence[CHANNELS.length];
+        row.view.setOnClickListener(v -> {
+            for (int i = 0; i < items.length; i++) items[i] = channelItem(i);
+            int was = java.util.Arrays.asList(CHANNELS).indexOf(Prefs.updateChannel(a));
+            new PadFocus.Builder(a).setTitle(Tx.s(R.string.settings_update_channel))
+                .setSingleChoiceItems(items, was, (d, w) -> {
+                    d.dismiss();
+                    if (w == was) return;
+                    if (UpdateCheck.PREVIEW.equals(CHANNELS[w]))   // previews may break games: say so before the switch
+                        new PadFocus.Builder(a).setTitle(Tx.s(R.string.settings_channel_preview)).setMessage(Tx.s(R.string.settings_channel_preview_confirm))
+                            .setPositiveButton(Tx.s(R.string.settings_channel_preview_switch), (d2, w2) -> switchTo(a, row, w))
+                            .setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+                    else switchTo(a, row, w);
+                })
+                .setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+        });
+        row.value(channelValue(Prefs.updateChannel(a)));
+        return row;
+    }
+
+    private static void msg(Activity a, String title, String msg) { new PadFocus.Builder(a).setTitle(title).setMessage(msg).setPositiveButton(android.R.string.ok, null).show(); }
 
     /** The release page (ReleasePage): version, the release notes with their pictures, size; Later, Update */
     static void popup(Activity a, UpdateCheck.Update u) {
-        if (dev.peanuts.ui.UpdatePage.sample(a, offer(u), peanuts(a))) return;   // PEANUTS: the sample page's only way here (MainActivity.fromIntent)
         try { ReleasePage.show(a, u, version(a), () -> download(a, u)); }
         catch (Throwable e) {   // PEANUTS: the page is shown at every start when a release is newer, so nothing in it may close the app (0.1.1 and 0.1.2 did, on Android 13: a NoSuchMethodError in the notes)
             Log.e(TAG, "the update page did not open for " + u.tag(), e);
-            try { Toast.makeText(a, "Version " + UpdateCheck.text(u.version) + " is available, but its page could not be shown. Get it from the project's releases page.", Toast.LENGTH_LONG).show(); }
+            try { Toast.makeText(a, Tx.s(R.string.ui_version) + UpdateCheck.text(u.version) + " is available, but its page could not be shown. Get it from the project's releases page.", Toast.LENGTH_LONG).show(); }
             catch (Throwable ignored) { }
         }
     }
@@ -347,62 +468,6 @@ final class Updater {
         return b;
     }
 
-    // PEANUTS begin: what dev.peanuts.update.Updates asks of this class: the newest release of the sources (the check above, its failure as it is) and the pictures of its notes
-    private static boolean checks(Context c) { return available(c) && UpdateCheck.appVersion(version(c)) != null; }
-
-    private static dev.peanuts.update.Offer offer(UpdateCheck.Update u) {
-        UpdateCheck.Source s = u.release.source;
-        return new dev.peanuts.update.Offer(u.tag(), UpdateCheck.text(u.version), u.release.body, u.apk.name, u.apk.url, u.apk.size, u.sha256, s.name, s.page, u.release.prerelease, url -> UpdateCheck.allowedAsset(url, s));
-    }
-
-    private static dev.peanuts.update.Updates.Source peanuts(Context c) {
-        Context app = c.getApplicationContext();
-        return new dev.peanuts.update.Updates.Source() {
-            private UpdateCheck.Source from;
-            private boolean ownBeta;
-
-            @Override public boolean beta() { return ownBeta; }
-
-            @Override public dev.peanuts.update.Offer newest() throws IOException {
-                List<List<UpdateCheck.Release>> got = new ArrayList<>();
-                IOException bad = null; RuntimeException wrong = null;
-                for (UpdateCheck.Source s : sources(app)) {
-                    try { String test = dev.peanuts.update.TestRelease.list(override(app)); got.add(test != null ? UpdateCheck.parse(test, s) : releases(s)); } catch (IOException e) { bad = e; } catch (RuntimeException e) { wrong = e; }
-                }
-                if (got.isEmpty() && bad != null) throw bad;
-                if (got.isEmpty() && wrong != null) throw wrong;
-                int[] cur = UpdateCheck.appVersion(version(app));
-                ownBeta = UpdateCheck.ownBeta(got, cur);
-                UpdateCheck.Update u = UpdateCheck.pickAll(got, cur, dev.peanuts.PeanutsPrefs.betaUpdates(app));
-                if (u != null) from = u.release.source;
-                return u == null ? null : offer(u);
-            }
-
-            @Override public String notes() throws IOException {
-                int[] own = UpdateCheck.appVersion(dev.nxnative.android.BuildConfig.VERSION_NAME);
-                if (own == null) return null;
-                for (UpdateCheck.Source s : sources(app)) {
-                    String test = dev.peanuts.update.TestRelease.list(override(app));
-                    for (UpdateCheck.Release r : test != null ? UpdateCheck.parse(test, s) : releases(s)) {
-                        int[] v = UpdateCheck.tagVersion(r.tag);
-                        if (v == null || r.draft || UpdateCheck.compare(v, own) != 0) continue;
-                        from = s;
-                        return r.body;
-                    }
-                }
-                return null;
-            }
-
-            @Override public void picture(Context x, String url, int maxEdge, java.util.function.Consumer<android.graphics.Bitmap> got) {
-                List<UpdateCheck.Source> l = sources(app);
-                UpdateCheck.Source s = from != null ? from : l.isEmpty() ? null : l.get(0);
-                if (s == null) got.accept(null);
-                else ReleaseImages.load(x, url, s, maxEdge, p -> got.accept(p == null ? null : p.bitmap));
-            }
-        };
-    }
-    // PEANUTS end
-
     // ---- Download and install ----
 
     private static File dir(Context c) { return new File(c.getCacheDir(), "updates"); }
@@ -411,25 +476,25 @@ final class Updater {
     static void cleanup(Context c) {
         File[] l = dir(c).listFiles();
         if (l == null) return;
-        for (File f : l) if (!f.equals(pending) && !f.delete()) Log.w(TAG, "could not delete " + f);
+        for (File f : l) if (!f.equals(pending) && !f.equals(waitingAccess) && !f.delete()) Log.w(TAG, "could not delete " + f);
     }
 
     private static void download(Activity a, UpdateCheck.Update u) {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        TextView st = Ui.body(a, "Starting…");
+        TextView st = Ui.body(a, Tx.s(R.string.settings_starting));
         box.addView(st);
         ProgressBar bar = Ui.progress(a);
         bar.setMax(1000);
         Ui.add(box, bar, 12);
         final boolean[] cancel = {false};
-        AlertDialog d = Ui.sheet(a, "Downloading " + u.tag(), box).setCancelable(false).setNegativeButton("Cancel", (x, w) -> cancel[0] = true).show();
+        AlertDialog d = Ui.sheet(a, Tx.s(R.string.settings_downloading_tag, u.tag()), box).setCancelable(false).setNegativeButton(Tx.s(R.string.common_cancel), (x, w) -> cancel[0] = true).show();
         Context app = a.getApplicationContext();
         new Thread(() -> {
             File f = null; String err = null;
             try { f = fetch(app, u, cancel, (n, total) -> UI.post(() -> {
                     bar.setProgress(total > 0 ? (int) (n * 1000 / total) : 0);
-                    st.setText(UpdateCheck.mb(n) + " of " + UpdateCheck.mb(total));
+                    st.setText(Tx.s(R.string.settings_mb_of_mb, UpdateCheck.mb(n), UpdateCheck.mb(total)));
                 })); }
             catch (Throwable e) { err = why(e, u.release.source.name); Log.w(TAG, "download of " + u.apk.url + " failed: " + err); }
             final File got = f; final String fail = err;
@@ -437,8 +502,8 @@ final class Updater {
                 if (d.isShowing()) d.dismiss();
                 if (cancel[0]) return;
                 if (gone(a)) return;
-                if (fail != null) { msg(a, "Update not installed", fail); return; }
-                install(a, got);
+                if (fail != null) { msg(a, Tx.s(R.string.settings_update_not_installed), fail); return; }
+                backupThenInstall(a, got);
             });
         }, "nx-update-download").start();
     }
@@ -448,7 +513,7 @@ final class Updater {
     /** Downloads the APK into the cache and checks it: the size the API gives, and the SHA-256 of its digest when it has one. Only a checked file is returned */
     static File fetch(Context c, UpdateCheck.Update u, boolean[] cancel, Progress p) throws IOException {
         long size = u.apk.size;
-        if (size > MAX_APK) throw new Failure("the APK is larger than 1 GB");
+        if (size > MAX_APK) throw new Failure(Tx.s(R.string.settings_the_apk_is_larger_than));
         File d = dir(c);
         if (!d.isDirectory() && !d.mkdirs()) throw new Failure("cannot make " + d);
         String name = "banana-native-" + u.tag().replaceAll("[^A-Za-z0-9._-]", "_");
@@ -457,13 +522,13 @@ final class Updater {
         MessageDigest md;
         try { md = MessageDigest.getInstance("SHA-256"); } catch (NoSuchAlgorithmException e) { throw new Failure("no SHA-256"); }
         long n = 0;
-        if (!UpdateCheck.allowedAsset(u.apk.url, u.release.source)) throw new Failure("the download link is not on " + u.release.source.name + ": " + u.apk.url);   // UpdateCheck.apk checked it already
+        if (!UpdateCheck.allowedAsset(u.apk.url, u.release.source)) throw new Failure(Tx.s(R.string.settings_the_download_link_is_not) + u.release.source.name + ": " + u.apk.url);   // UpdateCheck.apk checked it already
         HttpsURLConnection conn = open(u.apk.url, "application/octet-stream", u.release.source.name, DL_CONNECT_MS, DL_READ_MS, false);   // the asset's own browser_download_url, as it is: the source counts the download; no cache-busting (the link is new per release, the file is checked below)
         try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(part)) {
             byte[] b = new byte[1 << 16]; int k; long shown = 0;
             while ((k = in.read(b)) > 0) {
                 if (cancel[0]) throw new Failure("cancelled");
-                if ((n += k) > MAX_APK || (size > 0 && n > size)) throw new Failure("the download is larger than the release says");
+                if ((n += k) > MAX_APK || (size > 0 && n > size)) throw new Failure(Tx.s(R.string.settings_the_download_is_larger_than));
                 out.write(b, 0, k);
                 md.update(b, 0, k);
                 if (n - shown >= (256 << 10)) { shown = n; p.at(n, size); }
@@ -471,25 +536,33 @@ final class Updater {
         } catch (IOException e) { part.delete(); throw e; }
         finally { conn.disconnect(); }
         p.at(n, size);
-        if (size > 0 && n != size) { part.delete(); throw new Failure("the download is incomplete (" + n + " of " + size + " bytes)"); }
+        if (size > 0 && n != size) { part.delete(); throw new Failure(Tx.s(R.string.settings_the_download_is_incomplete) + n + " of " + size + " bytes)"); }
         if (u.sha256 != null) {
             StringBuilder h = new StringBuilder();
             for (byte x : md.digest()) h.append(String.format(Locale.ROOT, "%02x", x));
             if (!h.toString().equals(u.sha256)) { part.delete(); throw new Failure("the download's SHA-256 does not match the release (" + h + ")"); }
             Log.i(TAG, u.apk.name + ": " + n + " bytes, SHA-256 matches");
         } else Log.i(TAG, u.apk.name + ": " + n + " bytes (the release gives no SHA-256)");
-        if (!part.renameTo(apk)) { part.delete(); throw new Failure("cannot rename the download"); }
+        if (!part.renameTo(apk)) { part.delete(); throw new Failure(Tx.s(R.string.settings_cannot_rename_the_download)); }
         return apk;
+    }
+
+    /**
+     * A checked download: the saves are backed up first (UpdateBackupUi; Settings › Updates › Back up saves before updating), so a player who later uninstalls to go
+     * back to an older version keeps them outside app storage; then install
+     */
+    private static void backupThenInstall(Activity a, File apk) {
+        UpdateBackupUi.beforeInstall(a, () -> install(a, apk), () -> waitingAccess = apk, () -> { if (!apk.delete()) Log.w(TAG, "could not delete " + apk); });
     }
 
     /** Installs a checked download; when installs from this app are not allowed yet, the system's screen for it first (resume continues) */
     private static void install(Activity a, File apk) {
         if (!a.getPackageManager().canRequestPackageInstalls()) {
             pending = apk;
-            new PadFocus.Builder(a).setTitle("Allow installs")
-                    .setMessage("To install the update, allow Peanuts Native to install apps (\"Install unknown apps\"), then come back.")   // PEANUTS: rebrand
-                    .setPositiveButton("Open settings", (d, w) -> a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName()))))
-                    .setNegativeButton("Cancel", (d, w) -> { pending = null; apk.delete(); })
+            new PadFocus.Builder(a).setTitle(Tx.s(R.string.settings_allow_installs))
+                    .setMessage(Tx.s(R.string.settings_to_install_the_update_allow))
+                    .setPositiveButton(Tx.s(R.string.common_open_settings), (d, w) -> a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName()))))
+                    .setNegativeButton(Tx.s(R.string.common_cancel), (d, w) -> { pending = null; apk.delete(); })
                     .setCancelable(false).show();
             return;
         }
@@ -501,11 +574,17 @@ final class Updater {
     /** MainActivity.onResume: back from "Install unknown apps" with a download waiting */
     static void resume(Activity a) {
         front = new WeakReference<>(a);
+        File w = waitingAccess;
+        if (w != null) {   // back from All files access (the save backup's question): asked again, with the access as it is now
+            waitingAccess = null;
+            if (w.isFile()) backupThenInstall(a, w);
+            return;
+        }
         File f = pending;
         if (f == null) return;
         if (!f.isFile()) { pending = null; return; }
         if (a.getPackageManager().canRequestPackageInstalls()) install(a, f);
-        else { pending = null; f.delete(); Toast.makeText(a, "Installs from this app are not allowed: the update was not installed", Toast.LENGTH_LONG).show(); }
+        else { pending = null; f.delete(); Toast.makeText(a, Tx.s(R.string.settings_installs_from_this_app_are), Toast.LENGTH_LONG).show(); }
     }
 
     private static void commit(Activity a, File apk) throws IOException {
@@ -530,31 +609,19 @@ final class Updater {
         Log.i(TAG, "install session " + id + " committed");
     }
 
-    // PEANUTS begin: Android 12 defence in depth (the receiver already requires the app's signature permission there): the Intent the installer hands back is
-    // its confirmation screen, CONFIRM_INSTALL, never one that opens this app's own screens or carries URI grants of this app. Not used from API 33 (the flow as before)
-    static boolean confirmIntent(Context c, Intent confirm) {
-        if (!"android.content.pm.action.CONFIRM_INSTALL".equals(confirm.getAction())) return false;
-        String own = c.getPackageName();
-        if (own.equals(confirm.getPackage()) || (confirm.getComponent() != null && own.equals(confirm.getComponent().getPackageName()))) return false;
-        return (confirm.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)) == 0;
-    }
-    // PEANUTS end
-
     /** The installer's answers: its confirmation screen (the player taps Update there), or why it failed */
     private static synchronized void receiver(Context app) {
         if (receiverOn) return;
         receiverOn = true;
-        BroadcastReceiver rx = new BroadcastReceiver() {   // PEANUTS: Android 12 (registered below)
+        BroadcastReceiver rx = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
                 int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                 Activity a = front.get();
                 if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                    @SuppressWarnings("deprecation")   // PEANUTS: Android 12: the typed overload is API 33, Android 12 has only the untyped one
-                    Intent confirm = android.os.Build.VERSION.SDK_INT >= 33 ? i.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class) : (Intent) i.getParcelableExtra(Intent.EXTRA_INTENT);
+                    @SuppressWarnings("deprecation")   // the typed overload is API 33; Android 12 has only the untyped one
+                    Intent confirm = Build.VERSION.SDK_INT >= 33 ? i.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class) : (Intent) i.getParcelableExtra(Intent.EXTRA_INTENT);
                     if (confirm == null) return;
-                    if (android.os.Build.VERSION.SDK_INT < 33 && !confirmIntent(c, confirm)) { Log.w(TAG, "installer answer ignored: not the install confirmation"); return; }   // PEANUTS
                     if (a != null && !gone(a)) a.startActivity(confirm);
                     else c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 } else if (st == PackageInstaller.STATUS_SUCCESS) {
@@ -562,12 +629,12 @@ final class Updater {
                 } else {
                     Log.w(TAG, "install failed: status " + st + (msg != null ? ": " + msg : ""));
                     if (st != PackageInstaller.STATUS_FAILURE_ABORTED && a != null && !gone(a))
-                        msg(a, "Update not installed", msg != null ? msg : "The installer answered status " + st + ".");
+                        msg(a, Tx.s(R.string.settings_update_not_installed), msg != null ? msg : Tx.s(R.string.settings_the_installer_answered_status) + st + ".");
                 }
             }
         };
-        // PEANUTS: from API 33 not exported (the call as before); on Android 12 the app's signature permission (InternalBroadcast): the installer answers through
-        // this app's own PendingIntent (explicit to this package), which is sent as this app and so holds it
-        dev.peanuts.InternalBroadcast.register(app, rx, new IntentFilter(app.getPackageName() + ACTION));
+        IntentFilter f = new IntentFilter(app.getPackageName() + ACTION);
+        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(rx, f, Context.RECEIVER_NOT_EXPORTED);
+        else app.registerReceiver(rx, f);   // before Android 13 a receiver is never exported unless its filter says so by a permission: this one is only sent to by this app's own PendingIntent
     }
 }

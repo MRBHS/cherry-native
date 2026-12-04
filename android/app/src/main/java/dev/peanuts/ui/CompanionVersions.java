@@ -64,7 +64,7 @@ public final class CompanionVersions {
         box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
         render();
-        dialog = PUi.sheet(act, "Versions", box).setNegativeButton("Close", null).create();
+        dialog = PUi.sheet(act, "Versions", box).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_close), null).create();
         dialog.setOnDismissListener(d -> { if (onClose != null) onClose.run(); });
         dialog.show();
         load();
@@ -119,7 +119,7 @@ public final class CompanionVersions {
             main.post(() -> {
                 gameName = fname; root = fr; packageName = fpkg2; knownBuildId = fbuild; versions = fv; localVersions = flv; activeVersion = factive; activeVerified = fverified; loadError = ferr;
                 loading = false;
-                if (dialog != null) dialog.setTitle(PUi.joined("Versions", gameName));
+                if (dialog != null) dialog.setTitle(PUi.joined(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_versions), gameName));
                 render();
             });
         }, "peanuts-companion-versions").start();
@@ -160,13 +160,13 @@ public final class CompanionVersions {
             PUi.add(box, bar, 8);
             return;
         }
-        if (loadError != null && versions.isEmpty()) { PUi.add(box, PUi.body(act, "The catalog could not be loaded. Check the connection, then open it again."), 0); return; }
-        if (root == null) { PUi.add(box, PUi.body(act, "Build the game first. Its companion is installed next to the build."), 0); return; }
-        if (versions.isEmpty()) { PUi.add(box, PUi.body(act, "No dual-screen companion for this game yet."), 0); return; }
+        if (loadError != null && versions.isEmpty()) { PUi.add(box, PUi.body(act, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_catalog_could_not_be_loaded)), 0); return; }
+        if (root == null) { PUi.add(box, PUi.body(act, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_build_the_game_first_its_companion)), 0); return; }
+        if (versions.isEmpty()) { PUi.add(box, PUi.body(act, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_no_dual_screen_companion_for_this)), 0); return; }
         PUi.add(box, PUi.small(act, busy ? busyText : PUi.joined(versions.size() + (versions.size() == 1 ? " version" : " versions"), "newest first")), 0);
         if (activeVersion != null) {
             LinearLayout actions = PUi.row(act);
-            android.widget.Button removeBtn = PUi.button(act, "Remove companion", PUi.Kind.QUIET, v -> removeCompanion());
+            android.widget.Button removeBtn = PUi.button(act, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_remove_companion), PUi.Kind.QUIET, v -> removeCompanion());
             removeBtn.setEnabled(!busy);
             actions.addView(removeBtn, PUi.wrap());
             PUi.add(box, actions, 8);
@@ -192,7 +192,7 @@ public final class CompanionVersions {
             b.setEnabled(!busy && installable);
             s.view.addView(b);
             if (isLocal) {
-                android.widget.Button forget = PUi.button(act, "Forget", PUi.Kind.QUIET, v -> forget(item));
+                android.widget.Button forget = PUi.button(act, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_forget), PUi.Kind.QUIET, v -> forget(item));
                 forget.setEnabled(!busy);
                 s.view.addView(forget);
             }
@@ -223,7 +223,7 @@ public final class CompanionVersions {
         page.setOrientation(LinearLayout.VERTICAL);
         LinearLayout notes = PUi.add(page, PUi.card(act), 0);   // what is new first; the details stay small below it
         String body = CompanionNotes.body(item.notes);
-        if (body.isEmpty()) notes.addView(PUi.small(act, "This release has no notes."));
+        if (body.isEmpty()) notes.addView(PUi.small(act, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_this_release_has_no_notes)));
         else {
             notes.setPadding(PUi.dp(act, 8), PUi.dp(act, 8), PUi.dp(act, 8), PUi.dp(act, 8));   // the text's own focus ring sits inside
             notes.addView(GitHubTextStyle.view(act, body));
@@ -237,7 +237,7 @@ public final class CompanionVersions {
         fact(facts, "Size", size(item.size));
         fact(facts, "Checksum", isActive ? (activeVerified ? "Verified" : "Not verified, an older version of this app installed it")
                 : installable ? "Checked before it installs" : "None published, so it cannot be installed");
-        AlertDialog.Builder b = PUi.sheet(act, "Version " + item.version, page).setNegativeButton("Close", null);
+        AlertDialog.Builder b = PUi.sheet(act, "Version " + item.version, page).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_close), null);
         if (!isActive && installable && !busy) b.setPositiveButton(label(item), (d, w) -> install(item, isLocal));
         b.show();
     }
@@ -278,8 +278,8 @@ public final class CompanionVersions {
                 busy = false;
                 refreshLocalState();
                 Haptics.play(act.getWindow().getDecorView(), ferr != null ? Haptics.Word.REJECT : Haptics.Word.CLICK);   // the install or switch ended: refused, or done
-                if (ferr != null) Toast.makeText(act, "Failed: " + ferr, Toast.LENGTH_LONG).show();
-                else if (fwarning != null) new AlertDialog.Builder(act).setTitle(item.version + " is active").setMessage(fwarning).setPositiveButton("OK", null).show();
+                if (ferr != null) Toast.makeText(act, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_failed) + ferr, Toast.LENGTH_LONG).show();
+                else if (fwarning != null) new AlertDialog.Builder(act).setTitle(item.version + " is active").setMessage(fwarning).setPositiveButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_ok), null).show();
                 else Toast.makeText(act, item.version + " is active. It loads at the game's next start.", Toast.LENGTH_LONG).show();
                 render();
             });
@@ -296,7 +296,7 @@ public final class CompanionVersions {
                 final String ferr = err;
                 main.post(() -> {
                     busy = false;
-                    if (ferr != null) Toast.makeText(act, "Could not forget it: " + ferr, Toast.LENGTH_LONG).show();
+                    if (ferr != null) Toast.makeText(act, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_could_not_forget_it) + ferr, Toast.LENGTH_LONG).show();
                     refreshLocalState();
                     render();
                 });
@@ -314,7 +314,7 @@ public final class CompanionVersions {
                 final String ferr = err;
                 main.post(() -> {
                     busy = false;
-                    if (ferr != null) Toast.makeText(act, "Failed: " + ferr, Toast.LENGTH_LONG).show();
+                    if (ferr != null) Toast.makeText(act, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_failed) + ferr, Toast.LENGTH_LONG).show();
                     refreshLocalState();
                     render();
                 });

@@ -90,7 +90,7 @@ public final class UpdatePage extends Activity {
         try { build(); }
         catch (RuntimeException | LinkageError e) {   // the page comes at a start: nothing in it may close the app
             Log.e(TAG, "the update page did not open", e);
-            android.widget.Toast.makeText(this, "The update page could not be shown. The newest version is on the project's releases page.", android.widget.Toast.LENGTH_LONG).show();
+            android.widget.Toast.makeText(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_update_page_could_not_be_shown), android.widget.Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -153,7 +153,7 @@ public final class UpdatePage extends Activity {
         View back = PUi.back(this, v -> finish());
         if (notesOnly) back.setFocusedByDefault(true);   // else a controller starts on the first text and the page has scrolled to it
         LinearLayout header = PUi.header(this, back, notesOnly ? "Changelog" : "Update", notesOnly ? "Peanuts Native " + BuildConfig.VERSION_NAME : null, null);
-        TextView whats = PUi.section(this, "What's new");
+        TextView whats = PUi.section(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_what_s_new));
         notes = PUi.card(this);
         int p = PUi.dp(this, 10);
         notes.setPadding(p, p, p, p);
@@ -242,8 +242,8 @@ public final class UpdatePage extends Activity {
     private View beta() {
         LinearLayout c = PUi.inner(this, R.color.bn_warn_tint);
         c.setPadding(PUi.dp(this, 14), PUi.dp(this, 12), PUi.dp(this, 14), PUi.dp(this, 12));
-        c.addView(PUi.text(this, "Beta", 15, R.color.bn_text, 700));
-        PUi.add(c, PUi.small(this, "A pre-release: it becomes a full release after about a day without problems, and until then it may still have a fault. "
+        c.addView(PUi.text(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_beta), 15, R.color.bn_text, 700));
+        PUi.add(c, PUi.small(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_a_pre_release_it_becomes_a_full)
                 + "You get it because Beta updates is on in Settings, App."), 4);
         c.setFocusable(false);
         return c;
@@ -267,7 +267,7 @@ public final class UpdatePage extends Activity {
         if (!sig.equals(shown)) { shown = sig; state(o, p); }
         numbers();
         if (headTitle != null && !wide) {
-            headTitle.setText(o == null ? "Peanuts Native " + BuildConfig.VERSION_NAME : "Version " + version(o));
+            headTitle.setText(o == null ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_peanuts_native) + BuildConfig.VERSION_NAME : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_version) + version(o));
             headLine.setText(o == null ? "" : facts(o));
             headLine.setVisibility(o == null ? View.GONE : View.VISIBLE);
         }
@@ -297,31 +297,31 @@ public final class UpdatePage extends Activity {
                 break;
             case NONE:
                 words("You have the newest version", newest());
-                buttons(main("Check again", () -> { if (source != null) Updates.check(this, source); }));
+                buttons(main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.def_a_check_again), () -> { if (source != null) Updates.check(this, source); }));
                 break;
             case FOUND:
                 if (wide) words("Version " + version(o), facts(o));   // else the card over the notes says it
-                buttons(main("Update", () -> Updates.download(this, false)), other("Later", this::finish), other("Skip " + o.version, () -> { Updates.skip(this); finish(); }));
+                buttons(main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_update), () -> Updates.download(this, false)), other(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later), this::finish), other(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_skip) + o.version, () -> { Updates.skip(this); finish(); }));
                 break;
             case RUNNING:
                 words("Downloading " + o.version, null);
                 progress();
-                PUi.add(state, PUi.small(this, "You can leave this page. The download goes on while the app is open."), 10);
+                PUi.add(state, PUi.small(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_you_can_leave_this_page_the_download)), 10);
                 buttons(other("Pause", Updates::pause));
                 primaryWord = "Pause";
                 break;
             case PAUSED:
                 words("Paused", "What is downloaded is kept, also when you close the app.");
                 progress();
-                buttons(main("Go on", () -> Updates.download(this, false)), other("Delete download", () -> Updates.discard(this)));
+                buttons(main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_go_on), () -> Updates.download(this, false)), other(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_delete_download), () -> Updates.discard(this)));
                 break;
             case READY:
                 words("Downloaded and checked", "Android asks once. Then the app closes, and the next start is " + o.version + ".");
-                buttons(main("Install", () -> Updates.install(this)), other("Later", this::finish));
+                buttons(main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_install), () -> Updates.install(this)), other(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_later), this::finish));
                 break;
             case INSTALLING:
                 words(Updates.asks() ? "Android asks you now" : "Handing it to Android", Updates.asks() ? "Confirm the installation there. Nothing is installed without your yes." : "The download is checked once more.");
-                if (Updates.asks()) buttons(main("Ask again", () -> Updates.install(this)));
+                if (Updates.asks()) buttons(main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_ask_again), () -> Updates.install(this)));
                 else { ProgressBar w = Strip.card(this); w.setIndeterminate(true); PUi.add(state, w, 14); }
                 break;
             default:
@@ -341,13 +341,13 @@ public final class UpdatePage extends Activity {
         String word = check ? "Check again" : install ? "Install" : Updates.done() > 0 ? "Go on" : "Try again";
         View page = o != null && o.page != null ? other("Open release page", () -> Updates.openPage(this)) : null;
         switch (p.why.next) {
-            case ANYWAY: buttons(main("Download now", () -> Updates.download(this, true)), other("Not now", this::finish)); break;
-            case STORAGE: buttons(main("Open storage", () -> Updates.openStorage(this)), other(word, again)); break;
-            case AGAIN: buttons(main("Download again", () -> Updates.download(this, false)), page); break;
-            case PAGE: buttons(page != null ? main("Open release page", () -> Updates.openPage(this)) : main(word, again), p.why == Problem.Why.BLOCKED ? other("Install", again) : null); break;
+            case ANYWAY: buttons(main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_download_now), () -> Updates.download(this, true)), other(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.game_not_now), this::finish)); break;
+            case STORAGE: buttons(main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_open_storage), () -> Updates.openStorage(this)), other(word, again)); break;
+            case AGAIN: buttons(main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_download_again), () -> Updates.download(this, false)), page); break;
+            case PAGE: buttons(page != null ? main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_open_release_page), () -> Updates.openPage(this)) : main(word, again), p.why == Problem.Why.BLOCKED ? other(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_install), again) : null); break;
             default:
-                if (p.why == Problem.Why.NOT_ALLOWED) buttons(main("Open Android settings", () -> Updates.openPermission(this)));
-                else if (p.why == Problem.Why.BUILD_RUNS) buttons(main("Install", again), other("Open Builds", this::builds));
+                if (p.why == Problem.Why.NOT_ALLOWED) buttons(main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_open_android_settings), () -> Updates.openPermission(this)));
+                else if (p.why == Problem.Why.BUILD_RUNS) buttons(main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_install), again), other(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_open_builds), this::builds));
                 else buttons(main(word, again), p.why == Problem.Why.ABORTED || p.why == Problem.Why.GAME_RUNS ? null : page);
                 break;
         }
@@ -388,7 +388,7 @@ public final class UpdatePage extends Activity {
         if (percent != null) percent.setText(n * 100 / all + "%");
         amount.setText((wide ? "" : n * 100 / all + "%, ") + Math.round(n / 1048576.0) + " of " + Problem.mb(all));
         long s = Updates.left();
-        left.setText(s < 0 ? "" : s < 50 ? "Less than a minute left" : s < 90 ? "About a minute left" : "About " + (s + 30) / 60 + " minutes left");
+        left.setText(s < 0 ? "" : s < 50 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_less_than_a_minute_left) : s < 90 ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_about_a_minute_left) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_about) + (s + 30) / 60 + " minutes left");
         left.setVisibility(s < 0 ? View.GONE : View.VISIBLE);
         explain(Updates.offer(), Updates.problem());
     }
@@ -467,15 +467,15 @@ public final class UpdatePage extends Activity {
             if (bad == null) { notes(md, BuildConfig.VERSION_NAME); return; }
             notes.removeAllViews();
             PUi.add(notes, PUi.heading(this, bad.why.title), 0);
-            PUi.add(notes, PUi.body(this, bad.why == Problem.Why.CHECK_OFFLINE ? "The changelog comes from GitHub and is kept after that. Connect, then try again." : bad.text), 4);
-            PUi.add(notes, main("Try again", this::changelog), 14, PUi.wrap());
+            PUi.add(notes, PUi.body(this, bad.why == Problem.Why.CHECK_OFFLINE ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_the_changelog_comes_from_github_and_is) : bad.text), 4);
+            PUi.add(notes, main(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_try_again), this::changelog), 14, PUi.wrap());
         });
     }
 
     private void notes(String md, String of) {
         notes.removeAllViews();
         if (md == null || md.trim().isEmpty()) {
-            notes.addView(PUi.small(this, notesOnly || of.isEmpty() || Updates.offer() == null ? "The notes of this version are on its release page." : "This release has no notes."));
+            notes.addView(PUi.small(this, notesOnly || of.isEmpty() || Updates.offer() == null ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_the_notes_of_this_version_are_on) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.settings_this_release_has_no_notes)));
             return;
         }
         ProgressBar wait = Strip.card(this);
@@ -491,7 +491,7 @@ public final class UpdatePage extends Activity {
                 catch (RuntimeException e) {   // the notes are extra: whatever is in them, the page and its buttons stay
                     Log.e(TAG, "the notes did not show", e);
                     into.removeAllViews();
-                    into.addView(PUi.small(this, "The notes could not be shown. They are on the release page."));
+                    into.addView(PUi.small(this, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_the_notes_could_not_be_shown_they)));
                 }
             });
         }, "release-notes").start();

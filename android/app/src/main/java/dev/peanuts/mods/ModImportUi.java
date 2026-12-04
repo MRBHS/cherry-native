@@ -44,14 +44,14 @@ public final class ModImportUi {
     }
 
     public static void pickFolder(Activity a, int request) {
-        Toast.makeText(a, "Pick the mod's folder", Toast.LENGTH_LONG).show();
+        Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_pick_the_mod_s_folder), Toast.LENGTH_LONG).show();
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));
         a.startActivityForResult(i, request);
     }
 
     public static void pickZip(Activity a, int request) {
-        Toast.makeText(a, "Pick the mod's zip file", Toast.LENGTH_LONG).show();
+        Toast.makeText(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_pick_the_mod_s_zip_file), Toast.LENGTH_LONG).show();
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE);
         i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));
         a.startActivityForResult(i, request);
@@ -281,6 +281,6 @@ public final class ModImportUi {
     private static android.app.AlertDialog sheet(Activity a, String title, android.view.View content) {
         int p = Math.round(20 * a.getResources().getDisplayMetrics().density);
         content.setPadding(p, p / 4, p, p / 2);
-        return new android.app.AlertDialog.Builder(a).setTitle(title).setView(content).setNegativeButton("Cancel", null).create();
+        return new android.app.AlertDialog.Builder(a).setTitle(title).setView(content).setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_cancel), null).create();
     }
 }

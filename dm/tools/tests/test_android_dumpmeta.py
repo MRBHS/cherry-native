@@ -12,6 +12,7 @@ import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
+WORDS = REPO / 'android/app/src/main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
 SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/DumpMetaJvmTest.java'
 sys.path.insert(0, str(REPO / 'dm/tools'))
@@ -21,6 +22,7 @@ STUB = '''package dev.nxnative.android;
 public final class BuildConfig {
     public static final String NX_PROFILES = "040015100B514001\\tSuper Mario Bros. Wonder - Nintendo Switch 2 Edition\\t0\\tabcdef012345\\t327680 main=aa";
     public static final String NX_DMSH_VK_CHAIN = "c0ffee000001", NX_DMSH_VK_ABI = "abc123abc123", NX_DMSH_VK_ABI_COMPAT = "";
+    public static final String NX_DMSH_VK_ABI_SAME = "";
 }
 '''
 
@@ -74,7 +76,7 @@ class DumpMetaJvm(unittest.TestCase):
         (cls.tmp / 'stub').mkdir()
         (cls.tmp / 'stub/BuildConfig.java').write_text(STUB)
         srcs = [SRC / f'{n}.java' for n in ('Nacp', 'BuildCheck', 'DumpLayout', 'RomfsCheck', 'Nup', 'Nsp', 'Zstd', 'Pack', 'Profile', 'ShaderLibs')]
-        r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(cls.tmp / 'classes'), *map(str, srcs), str(TEST), str(cls.tmp / 'stub/BuildConfig.java')],
+        r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(cls.tmp / 'classes'), str(WORDS), *map(str, srcs), str(TEST), str(cls.tmp / 'stub/BuildConfig.java')],
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stdout + r.stderr
 
@@ -123,15 +125,15 @@ class DumpMetaJvm(unittest.TestCase):
         d = self.tmp / 'w-edition'; program(d / 'base/program/0', 0x010015100B514000); program(d / 'updates/327680/program/0', 0x010015100B514000)
         program(d / 'updates/327680/program/1', 0x040015100B514001)
         self.assertEqual(self.java('playable', d), '040015100B514001')
-        self.assertEqual(self.java('find', d), 'This app version does not include this game, 010015100B514000. Install an app version that includes it.')  # PEANUTS: build text in the player's words (0.1.8)
+        self.assertEqual(self.java('find', d), 'This app version does not include this game (010015100B514000). Install a build that includes it.')
 
     def test_switch1_only_dump(self):
         """A dump of the Switch game alone: its card stays the game's, and the sentence says the dump lacks the Edition this app runs"""
         d = self.tmp / 'w-switch1'; program(d / 'base/program/0', 0x010015100B514000); program(d / 'updates/327680/program/0', 0x010015100B514000)
         self.assertEqual(self.java('playable', d), '010015100B514000')
         why = self.java('missing', '010015100B514000')
-        self.assertTrue(why.startswith('These game files hold only the Switch game.'), why)  # PEANUTS: build text in the player's words (0.1.8)
-        self.assertIn('This app version runs Super Mario Bros. Wonder - Nintendo Switch 2 Edition, which they do not hold.', why)
+        self.assertTrue(why.startswith('This dump has only the Switch game (010015100B514000).'), why)
+        self.assertIn('Super Mario Bros. Wonder - Nintendo Switch 2 Edition (040015100B514001), program 1', why)
         self.assertEqual(self.java('find', d), why)   # Prepare says the same
         self.assertTrue(self.java('missing', '0100000000010000').startswith('This app version does not include this game'))   # another game: as before
         self.assertEqual(self.java('missing', '040015100B514001'), 'null')

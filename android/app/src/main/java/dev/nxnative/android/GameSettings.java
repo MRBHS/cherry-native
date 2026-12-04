@@ -8,6 +8,8 @@ import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.Toast;
 import android.widget.TextView;
 
 import java.io.File;
@@ -48,35 +50,213 @@ final class GameSettings {
 
     static void openOn(MainActivity a, Game g, String t) { tab = t; GamePagePort.at(t); a.gameSettings(g); }   // PEANUTS: at a tab: a user's save in Settings › Users opens its game's Saves tab (UserSaves.open); the page in areas opens at Saves
 
-    private static final java.util.Map<String, Boolean> UPDATE = new java.util.concurrent.ConcurrentHashMap<>();   // pack folder: the last answer of the check below
-    private static final dev.peanuts.ui.OffMain UPDATE_CHECK = new dev.peanuts.ui.OffMain(
-            java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "peanuts-shader-update")), new android.os.Handler(android.os.Looper.getMainLooper())::post);
-
     /**
      * An optional shader update (Pack.shaderUpdateAvailable): this app version makes its games' shaders in a newer way; the game plays with the ones it has until the player
-     * updates them. Shown on every tab of the game's page, under the tabs, with the button and no time promised (a game's whole shader set is made again on the phone).
-     * Whether to offer it reads the header of every older library of the pack (ShaderLibs.playable): on an SD card a build was writing to, that held the main thread
-     * past Android's 5 s (an ANR on 0.1.10). The page shows the answer last read for the pack and asks again off the main thread (OffMain); an answer that changed
-     * builds the page once more, while it still shows the game
+     * updates them. Shown on every tab of the game's page, under the tabs. When the older library is one the shader layer covers (Pack.shaderUpdateOptional) it is a small
+     * row the player can dismiss (kept per game and shader library version, Prefs.shaderUpdateDismissed): the game plays now and what the library lacks is built while it
+     * runs. Otherwise (an older ABI's library, other shader tables, a game the layer does not serve, the layer switched off) the card as before, with no way to hide it
      */
-    private static void shaderUpdateCard(MainActivity a, LinearLayout content, Game g) {
-        if (Profile.of(g.titleId) == null) return;
-        String key = g.packDir, id = g.titleId;
-        File game = new File(g.gameDir), pack = new File(g.packDir);
-        Boolean shown = UPDATE.get(key);
-        // shortcut: a check of another game still running starts none for this one (OffMain); its card comes with the page's next build, upgrade to a queue if that shows
-        UPDATE_CHECK.run(() -> game.exists() && Pack.shaderUpdateAvailable(pack, id), () -> !a.isFinishing(), now -> {
-            Boolean was = UPDATE.put(key, now);
-            if (now != (was != null && was)) a.gameSettingsAgainFor(id);
-        }, e -> android.util.Log.w("GameSettings", "shader update check: " + e));   // no card: the game plays as it is
-        if (shown == null || !shown) return;
+    private static void shaderUpdateCard(MainActivity a, LinearLayout content, Game g, Runnable again) {
+        // (a .nup picked in place has a stand-in path with nothing at it: PickedNup; a game file that is gone shows as such on its card)
+        if (Profile.of(g.titleId) == null || !PickedNup.is(a, g.gameDir) && !new File(g.gameDir).exists()) return;
+        if (Ondevice.sampling(new File(g.packDir))) { shaderCheckCard(a, content, g, again); return; }   // the quick check runs or waits: its card (progress, Skip) is the page's shader state
+        if (Pack.shadersOnDemand(new File(g.packDir), g.titleId, Prefs.layerEnv(a, g.titleId))) { shadersOnDemandRow(a, content, g, again); return; }
+        if (shadersNeeded(new File(g.packDir), g.titleId)) { shadersNeededRow(a, content, g, again); return; }
+        // an older library the layer fills: nothing is "old" to the player, the game plays and builds what it lacks; the same row as a game with no library (Build all, the switch)
+        if (Pack.shaderLayerFills(new File(g.packDir), g.titleId, Prefs.layerEnv(a, g.titleId))) { shadersOnDemandRow(a, content, g, again); return; }
+        if (!Pack.isDump(new File(g.gameDir))) { olderShadersRow(a, content, g, again); return; }   // the update is made on the phone from a dump only
+        if (!Pack.shaderUpdateAvailable(new File(g.packDir), g.titleId)) return;
+        if (Pack.isDump(new File(g.gameDir)) && Ondevice.sampleSkipHolds(new File(g.packDir)) && Pack.sampledKeepCandidate(new File(g.packDir), g.titleId, Prefs.layerEnv(a, g.titleId)) != null) shaderCheckSkippedRow(a, content, g, again);
+        boolean optional = Pack.shaderUpdateOptional(new File(g.packDir), g.titleId, Prefs.layerEnv(a, g.titleId));
+        // one small row for every older library the game plays on (same ABI and inputs, or another ABI or tables the host still plays): never a big card that stays on top.
+        // Not now hides it until the shader library version changes (the card says "Ready · update"; the game page › Storage › Prepare again updates them)
+        if (Prefs.shaderUpdateDismissed(a, g.titleId, dev.nxnative.android.Chains.VK(g.titleId))) return;
         LinearLayout card = Ui.add(content, Ui.card(a), 12);
         card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
-        card.addView(Ui.text(a, "Shader update available", 15, R.color.bn_text, 700));
-        TextView t = Ui.add(card, Ui.small(a, "Optional: the game plays as it does now. This version of " + a.getString(R.string.app_name) + " makes shaders with an updated translator. "   // PEANUTS: the app's own name (upstream: "Banana Native")
-                + "Updating makes this game's shaders again on the phone, which can take a long time for a big game: keep the phone charging."), 6);
-        t.setTextSize(13);
-        Ui.add(card, Ui.action(a, 0, "Update shaders", Ui.Kind.PRIMARY, v -> a.updateShaders(g)), 10);
+        boolean fills = Pack.shaderLayerFills(new File(g.packDir), g.titleId, Prefs.layerEnv(a, g.titleId));   // the layer builds what the older library lacks: a small row, Play never held
+        card.addView(Ui.text(a, fills ? PrepareText.OLDER_LAYER_TITLE() : Tx.s(R.string.game_shaders_can_be_updated), 14, R.color.bn_text, 700));
+        TextView t = Ui.add(card, Ui.small(a, fills ? PrepareText.olderLayerText(optional, true)
+                : Tx.s(R.string.game_older_shaders_update_text)), 4);
+        t.setTextSize(12);
+        // the buttons sit one under the other: side by side "Update shaders" was cut to "Update sh"
+        LinearLayout b = Ui.add(card, new LinearLayout(a), 8);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.addView(Ui.action(a, 0, Tx.s(R.string.game_update_shaders), Ui.Kind.TONAL, v -> Ui.explain(a, Tx.s(R.string.game_update_shaders_2),
+                Tx.s(R.string.game_this_makes_the_whole_shader), null)
+                .setPositiveButton(Tx.s(R.string.game_update_shaders), (d, w) -> a.updateShaders(g)).setNegativeButton(Tx.s(R.string.common_cancel), null).show()),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(a, 6);
+        b.addView(Ui.action(a, 0, Tx.s(R.string.game_not_now), Ui.Kind.QUIET, v -> { Prefs.dismissShaderUpdate(a, g.titleId, dev.nxnative.android.Chains.VK(g.titleId)); again.run(); }), lp);
+    }
+
+    /**
+     * The quick shader check of this game (Ondevice.sampledKeep) runs or waits in the line: a card under the tabs with its state line (the same words as the tile's ring),
+     * a bar, and Skip. The game is playable meanwhile. The card follows the check every 2 s while the page shows and builds the page again when the check ends or moves
+     */
+    private static void shaderCheckCard(MainActivity a, LinearLayout content, Game g, Runnable again) {
+        File pack = new File(g.packDir);
+        LinearLayout card = Ui.add(content, Ui.card(a), 12);
+        card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
+        card.addView(Ui.text(a, Tx.s(R.string.game_check_title), 14, R.color.bn_text, 700));
+        Ondevice.SampleView first = Ondevice.sampleView(pack);
+        TextView line = Ui.add(card, Ui.small(a, first == null ? "" : first.text), 4);
+        line.setTextSize(12);
+        TextView detail = Ui.add(card, Ui.small(a, first == null ? "" : first.detail), 2);
+        detail.setTextSize(12);
+        detail.setVisibility(detail.getText().length() == 0 ? View.GONE : View.VISIBLE);
+        ProgressBar bar = Ui.progress(a);
+        bar.setMax(1000);
+        Ui.add(card, bar, 8, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(a, 8)));
+        Ui.add(card, Ui.small(a, Tx.s(R.string.game_check_text)), 8).setTextSize(12);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(a, 8);
+        card.addView(Ui.action(a, 0, Tx.s(R.string.game_check_skip), Ui.Kind.QUIET, v -> { Ondevice.sampleSkip(a, pack); again.run(); }), lp);
+        final String sig = Ondevice.sampleSignature();
+        final boolean[] on = {true};
+        Runnable tick = new Runnable() {
+            @Override public void run() {
+                if (!on[0] || !card.isAttachedToWindow()) return;
+                if (!Ondevice.sampleSignature().equals(sig) || !Ondevice.sampling(pack)) { again.run(); return; }   // it ended, was skipped or moved in the line
+                Ondevice.SampleView v = Ondevice.sampleView(pack);
+                if (v != null) {
+                    line.setText(v.text);
+                    detail.setText(v.detail);
+                    detail.setVisibility(v.detail.isEmpty() ? View.GONE : View.VISIBLE);
+                    bar.setIndeterminate(v.running && v.bar == 0);
+                    bar.setProgress(v.bar);
+                }
+                card.postDelayed(this, 2000);
+            }
+        };
+        card.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { on[0] = true; card.postDelayed(tick, 2000); }
+            @Override public void onViewDetachedFromWindow(View v) { on[0] = false; card.removeCallbacks(tick); }
+        });
+        if (first != null) { bar.setIndeterminate(first.running && first.bar == 0); bar.setProgress(first.bar); }
+    }
+
+    /** A skipped check (Ondevice.sampleSkipHolds): one small row says so and offers Check again; the 7 days' memory is the check's own (SampleQueue.skipped) */
+    private static void shaderCheckSkippedRow(MainActivity a, LinearLayout content, Game g, Runnable again) {
+        LinearLayout one = Ui.add(content, Ui.listCard(a), 8);
+        one.addView(new Ui.Setting(a, "🔎", Tx.s(R.string.game_check_skipped_title), v -> { Ondevice.sampleAgain(a, new File(g.gameDir), new File(g.packDir), g.titleId); again.run(); })
+                .value(Tx.s(R.string.game_check_skipped_text)).chevron(a).view);
+    }
+
+    /**
+     * The game starts with no shader library to play on and builds its shaders while it runs (Pack.shadersOnDemand): a small dismissible row, like the optional update's,
+     * "Shaders: built while playing (N built)" (N: the layer's built.tsv ok rows, LayerPending.built), with the switch Shaders while playing, Build all (Prepare
+     * shaders for the whole set, with its time; only for a game the app can prepare, a dump or .nup with its code) and Import a library (a dmsh_vk.lib built on a
+     * computer, PackUi.importLibraryPick). Not now folds it into one line until the shader library version changes (Prefs.shaderUpdateDismissed): the state stays in view,
+     * and a tap opens it again. Play is never held back
+     */
+    private static void shadersOnDemandRow(MainActivity a, LinearLayout content, Game g, Runnable again) {
+        File layer = new File(new File(g.packDir, "shaders"), LayerDir.NAME);
+        int built = LayerPending.built(layer, dev.nxnative.android.Chains.VK(g.titleId));
+        boolean dump = Pack.isDump(new File(g.gameDir));
+        // the layer past its quota at the last run (LayerWatch's note, checked against the free space now): no more shaders are built until there is room; never folded away
+        long[] full = LayerGuard.full(layer, dev.nxnative.android.Chains.VK(g.titleId), -1);
+        // The layer builds what a game lacks while it plays, so this is one small row (not a card on top of the page): its value says how many are built, a tap opens the
+        // switch, Build all and Import a library
+        LinearLayout one = Ui.add(content, Ui.listCard(a), 8);
+        Ui.Setting row = new Ui.Setting(a, "🔨", Tx.s(R.string.game_shaders), v -> shadersDialog(a, g, dump, again)).chevron(a);
+        row.value(full != null ? LayerStatus.storageText(full[0], full[1], false, dump) : Tx.n(R.plurals.game_n_built_while_you_play, (int) Math.min(built, Integer.MAX_VALUE), built));
+        one.addView(row.view);
+    }
+
+    /** The shader row's choices: the Shaders while playing switch, Build all (a dump or .nup the phone can prepare) and Import a library */
+    private static void shadersDialog(MainActivity a, Game g, boolean dump, Runnable again) {
+        boolean on = Prefs.layerBuild(a, g.titleId);
+        Profile prof = Profile.of(g.titleId);
+        java.util.List<String> items = new java.util.ArrayList<>();
+        items.add(on ? Tx.s(R.string.game_shaders_while_playing_on_turn) : Tx.s(R.string.game_shaders_while_playing_off_turn));
+        if (dump) items.add(PrepareText.buildAllLabel(ShaderLibs.minutes(prof != null ? prof.shaderTotal : 0)));
+        items.add(Tx.s(R.string.game_import_a_library));
+        new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_shaders)).setMessage(on ? Tx.s(R.string.game_shaders_the_game_lacks_are) : Tx.s(R.string.game_off_a_game_without_a))
+                .setItems(items.toArray(new String[0]), (d, w) -> {
+                    if (w == 0) { Prefs.layerBuild(a, g.titleId, !on); again.run(); }
+                    else if (dump && w == 1) a.prepareShaders(g);
+                    else PackUi.importLibraryPick(a, g, again);
+                }).setNegativeButton(Tx.s(R.string.common_close), null).show();
+    }
+
+    /**
+     * A game the phone cannot prepare (not a dump or .nup with its code) that plays on an older shader library (ShaderLibs.playable, or one from before the ABI field): the
+     * update cannot be made here, so the row says where it comes from (a computer) and offers Import a library; dismissible as the optional update's row
+     */
+    private static void olderShadersRow(MainActivity a, LinearLayout content, Game g, Runnable again) {
+        File pd = new File(g.packDir);
+        if (Pack.libraryProblem(pd, g.titleId) == null || Pack.playableLibrary(pd, g.titleId) == null && Pack.legacyLibrary(pd, g.titleId) == null) return;
+        if (Prefs.shaderUpdateDismissed(a, g.titleId, dev.nxnative.android.Chains.VK(g.titleId))) return;
+        LinearLayout card = Ui.add(content, Ui.card(a), 12);
+        card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
+        boolean fills = Pack.shaderLayerFills(pd, g.titleId, Prefs.layerEnv(a, g.titleId));
+        card.addView(Ui.text(a, fills ? PrepareText.OLDER_LAYER_TITLE() : Tx.s(R.string.game_shaders_of_an_older_version), 14, R.color.bn_text, 700));
+        TextView t = Ui.add(card, Ui.small(a, fills ? PrepareText.olderLayerText(Pack.shaderUpdateOptional(pd, g.titleId, Prefs.layerEnv(a, g.titleId)), false) : PrepareText.OLDER_NO_DUMP()), 4);
+        t.setTextSize(12);
+        LinearLayout b = Ui.add(card, Ui.row(a), 8);
+        b.addView(Ui.action(a, 0, Tx.s(R.string.game_import_a_library), Ui.Kind.TONAL, v -> PackUi.importLibraryPick(a, g, again)), Ui.weight());
+        LinearLayout.LayoutParams lp = Ui.weight();
+        lp.setMarginStart(Ui.dp(a, 8));
+        b.addView(Ui.action(a, 0, Tx.s(R.string.game_not_now), Ui.Kind.QUIET, v -> { Prefs.dismissShaderUpdate(a, g.titleId, dev.nxnative.android.Chains.VK(g.titleId)); again.run(); }), lp);
+    }
+
+    /**
+     * Whether the game's pack is complete but lacks this APK's shader library and has none the host plays (no older one of a playable ABI, none from before the ABI
+     * field), and the shader layer does not build them as it plays: Play then waits for shaders (MainActivity's "Shaders needed")
+     */
+    private static boolean shadersNeeded(File pd, String titleId) {
+        try {
+            if (Pack.read(pd).unfinishedModule() != null) return false;   // the card says the pack needs preparing: that comes first
+        } catch (java.io.IOException e) {
+            return false;
+        }
+        return Pack.libraryProblem(pd, titleId) != null && (Pack.libraryOf(pd) != null || Pack.playableLibrary(pd, titleId) == null && Pack.legacyLibrary(pd, titleId) == null);
+    }
+
+    /**
+     * "Shaders needed" on the game's page (not dismissible: Play waits for it): why (ShaderState.neededText, the same words as the card's Why?), the switch Shaders while
+     * playing when it is what keeps the game from playing now, Prepare shaders for a game the app can prepare, and Import a library
+     */
+    private static void shadersNeededRow(MainActivity a, LinearLayout content, Game g, Runnable again) {
+        File pd = new File(g.packDir);
+        boolean dump = Pack.isDump(new File(g.gameDir));
+        ShaderState.Off off = layerOff(a, pd, g.titleId);
+        LinearLayout card = Ui.add(content, Ui.card(a), 12);
+        card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
+        card.addView(Ui.text(a, Tx.s(R.string.game_shaders_needed), 14, R.color.bn_text, 700));
+        TextView t = Ui.add(card, Ui.small(a, neededText(pd, g.titleId, off, dump)), 4);
+        t.setTextSize(12);
+        if (off == ShaderState.Off.SWITCH && Pack.libraryOf(pd) == null) {
+            LinearLayout sw = Ui.add(card, Ui.listCard(a), 8);
+            sw.addView(layerSwitch(a, g, again).view);
+        }
+        LinearLayout b = Ui.add(card, Ui.row(a), 8);
+        if (dump) b.addView(Ui.action(a, 0, Tx.s(R.string.common_prepare_shaders), Ui.Kind.TONAL, v -> a.prepareShaders(g)), Ui.weight());
+        LinearLayout.LayoutParams lp = Ui.weight();
+        if (b.getChildCount() > 0) lp.setMarginStart(Ui.dp(a, 8));
+        b.addView(Ui.action(a, 0, Tx.s(R.string.game_import_a_library), dump ? Ui.Kind.QUIET : Ui.Kind.TONAL, v -> PackUi.importLibraryPick(a, g, again)), lp);
+    }
+
+    /** Game settings › Shaders while playing (Prefs.layerBuild), for a Switch 2 title (the layer serves NVN2 programs only): the page is built again, Play's state changes with it */
+    private static Ui.Setting layerSwitch(MainActivity a, Game g, Runnable again) {
+        return new Ui.Setting(a, "🔨", Tx.s(R.string.game_shaders_while_playing), null).toggle(a, Prefs.layerBuild(a, g.titleId), (x, on) -> { Prefs.layerBuild(a, g.titleId, on); again.run(); })
+                .says(Tx.s(R.string.game_shaders_the_game_lacks_are_2), Tx.s(R.string.game_off_a_game_without_a_2));
+    }
+
+    /**
+     * Why the shader layer does not let this game play with no library (ShaderState.layerOff): its title, the player's switch (Prefs.layerBuild), a line of its own
+     * (Prefs.gameEnv), or no folder to build in (ShaderLibs.layerWritable)
+     */
+    static ShaderState.Off layerOff(android.content.Context c, File dir, String titleId) {
+        return ShaderState.layerOff(titleId, Prefs.layerBuild(c, titleId), Prefs.gameEnv(c, titleId), ShaderLibs.layerWritable(dir, ShaderLibs.tempOf(titleId)));
+    }
+
+    /** The "Shaders needed" text of a pack with no library the game plays (ShaderState.neededText; the card's Why? and the page's row): dump: Prepare can start from the game's file */
+    static String neededText(File dir, String titleId, ShaderState.Off off, boolean dump) {
+        Profile p = Profile.of(titleId);
+        int total = p == null ? 0 : p.shaderTotal;
+        return ShaderState.neededText(off, Pack.libraryOf(dir) != null, dump, Pack.deltaShaders(dir, titleId), total, ShaderLibs.minutesText(total));
     }
 
     /** A controller's L1 / R1: the next (+1) or previous (-1) tab of the game's page, round; false when there is nothing to switch to */
@@ -106,33 +286,37 @@ final class GameSettings {
     }
 
     /** Builds the page into content (Ui.page's column); again builds it once more after a choice (keeping the place), close returns to Home */
-    static void build(MainActivity a, LinearLayout content, Game g, Runnable again, Runnable close) {
-        if (GamePagePort.build(a, content, g, again, close)) return;   // PEANUTS: the page in areas: the game at the left, its areas at the right (dev.peanuts.ui.GamePage)
-        if (dev.peanuts.mods.CheatsPage.build(a, content, g.titleId, g.name, g.gameDir, g.packDir, again, close)) return;   // PEANUTS: Mods & Cheats open: its page here (Back returns)
+    static void build(MainActivity a, LinearLayout outer, Game g, Runnable again, Runnable close) {
+        if (GamePagePort.build(a, outer, g, again, close)) return;   // 298 item 3: the Peanuts page in areas for every game, both consoles (dev.peanuts.ui.GamePage; its rows are built below, off the page)
         String id = g.titleId;
-        if (!id.equals(customFor)) { customFor = id; custom = false; }
-        boolean wide = a.getResources().getConfiguration().screenWidthDp >= 600 && !GamePagePort.harvesting();   // PEANUTS: its rows taken for the page in areas: the column with every section
+        if (!id.equals(customFor)) { customFor = id; custom = Prefs.customPicked(a, id); }
+        boolean wide = a.getResources().getConfiguration().screenWidthDp >= 600 && !GamePagePort.harvesting();   // 298: rows taken for the page in areas: the column with every section
         String missing = Profile.missing(id, g.name);
-        content.addView(header(a, g, missing == null, wide, close));
         String[] keys = missing == null ? new String[] {PERFORMANCE, GAME, SAVES, STORAGE} : new String[] {SAVES, STORAGE};
-        String[] labels = missing == null ? new String[] {"Performance", "Game", "Saves", "Storage"} : new String[] {"Saves", "Storage"};
+        String[] labels = missing == null ? new String[] {Tx.s(R.string.game_performance), Tx.s(R.string.game_game), Tx.s(R.string.game_saves), Tx.s(R.string.game_storage)} : new String[] {Tx.s(R.string.game_saves), Tx.s(R.string.game_storage)};
         int t = Math.max(0, Arrays.asList(keys).indexOf(tab));
         tab = keys[t];
-        Ui.add(content, Ui.tabs(a, labels, t, k -> { tab = keys[k]; a.gameSettingsTop(); }), 4);
+        final LinearLayout content;
+        if (wide) content = split(a, outer, g, missing == null, keys, labels, t, close);   // the game and its tabs at the left, the tab's page at the right
+        else {
+            topBar(a, outer, g, missing == null, close);
+            Ui.add(outer, Ui.tabs(a, labels, t, k -> { tab = keys[k]; a.gameSettingsTop(); }), 4);
+            content = outer;
+        }
         if (missing != null) Ui.add(content, Ui.small(a, missing), 12);
         if (Edition.offered(g)) {   // a set with a Switch 2 Edition (program 1) whose profile this APK has: which one Play starts (Edition); one save for both
             LinearLayout ed = Ui.add(content, Ui.listCard(a), 12);
             boolean on = Edition.on(a, id);
-            Ui.Setting s = new Ui.Setting(a, "🎮", "Switch 2 Edition", null)
-                    .value(on ? "Play starts the Switch 2 Edition (its own pack). Same save as the Switch game." : "Play starts the Switch game. Turn on for the Switch 2 Edition; the save is shared.")
+            Ui.Setting s = new Ui.Setting(a, "🎮", Tx.s(R.string.game_switch_2_edition), null)
+                    .value(on ? Tx.s(R.string.game_play_starts_the_switch_2) : Tx.s(R.string.game_play_starts_the_switch_game))
                     .toggle(a, on, (b, x) -> { Edition.set(a, id, x); again.run(); });
             ed.addView(s.view);
         }
-        shaderUpdateCard(a, content, g);
+        shaderUpdateCard(a, content, g, again);
         if (!tab.equals(PERFORMANCE) && !tab.equals(GAME)) { a.gameTab(content, g, tab.equals(SAVES)); return; }
         boolean perf = tab.equals(PERFORMANCE);
         if (perf) Ui.add(content, Ui.statusChip(a, chipText(a, id)), 12, Ui.wrap());
-        TextView hint = Ui.add(content, Ui.small(a, "For this game only. Default follows Settings."), 6);
+        TextView hint = Ui.add(content, Ui.small(a, Tx.s(R.string.game_for_this_game_only_default)), 6);
         hint.setPadding(Ui.dp(a, 4), 0, Ui.dp(a, 4), 0);
 
         // Recommended settings for this phone (game.tsv recommend rows: Recommend, Prefs.recommended): Recommended / Custom over the recommended values in a line, and on each
@@ -145,107 +329,174 @@ final class GameSettings {
             // the card shows on Performance; on Game it is built off the page, so the rows it tags (Full vegetation) keep their Recommended / Changed tags
             LinearLayout card = Ui.add(perf ? content : new LinearLayout(a), Ui.card(a), 12);
             card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
-            card.addView(Ui.text(a, "Recommended for this phone", 15, R.color.bn_text, 700));
+            card.addView(Ui.text(a, Tx.s(R.string.game_recommended_for_this_phone), 15, R.color.bn_text, 700));
             Ui.Segmented[] seg = new Ui.Segmented[1];
-            seg[0] = Ui.add(card, new Ui.Segmented(a, new String[] {"Recommended", "Custom"}, 0, k -> {
-                if (k == 1) { custom = true; refresh[0].run(); return; }   // Custom keeps the player's values: nothing to change
-                if (Recommend.changedCount(Prefs.recStates(a, id)) == 0) { custom = false; refresh[0].run(); return; }
-                new PadFocus.Builder(a).setTitle("Use recommended · " + g.name)
-                        .setMessage("The settings you changed for this game that have a recommendation for this phone take it again. Your other settings stay.")
-                        .setPositiveButton("Use recommended", (x, w) -> { Prefs.backToRecommended(a, id); custom = false; again.run(); })
-                        .setNegativeButton("Cancel", (x, w) -> seg[0].select(1)).setOnCancelListener(x -> seg[0].select(1)).show();
+            seg[0] = Ui.add(card, new Ui.Segmented(a, new String[] {Tx.s(R.string.game_recommended), Tx.s(R.string.game_custom)}, 0, k -> {
+                if (k == 1) { custom = true; Prefs.customPicked(a, id, true); refresh[0].run(); return; }   // Custom keeps the player's values: nothing to change
+                if (Recommend.changedCount(Prefs.recStates(a, id)) == 0) { custom = false; Prefs.customPicked(a, id, false); refresh[0].run(); return; }
+                new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.game_use_recommended), g.name))
+                        .setMessage(Tx.s(R.string.game_the_settings_you_changed_for))
+                        .setPositiveButton(Tx.s(R.string.game_use_recommended), (x, w) -> { Prefs.backToRecommended(a, id);
+                            if (GameDisplay.kind(id) == GameDisplay.KIND_S2) GameDisplay.apply(Prefs.of(a), id, GameDisplay.FIDELITY_30);   // EVOLVED: 274 §4
+                            custom = false; again.run(); })
+                        .setNegativeButton(Tx.s(R.string.common_cancel), (x, w) -> seg[0].select(1)).setOnCancelListener(x -> seg[0].select(1)).show();
             }), 10);
+            // EVOLVED: 274 §4 — Switch 2: the Fidelity 30 profile is the recommendation (Recommended applies it); Switch 1: the Peanuts profile's own line
+            if (GameDisplay.kind(id) == GameDisplay.KIND_S2) Ui.add(card, Ui.body(a, ExperimentalOpts.OOT.equals(id)   // EVOLVED: 279 item 2 — one line per preset
+                    ? Words.s("gs_rec_perf60", "Performance 60: 60 fps, mesh off, Handheld 0.67x (853x480) FSR1, distance 100, foliage 25%, reduced plants, two frames in flight.\n")
+                      + Words.s("gs_rec_fid30", "Fidelity 30: 30 fps, mesh on, Dock 0.67x (1280x720) FSR1, Precise occlusion, distance 120.") + " " + GameDisplay.FID30_WARN + "\n"
+                      + Words.s("gs_rec_low30", "Low End 30: Handheld 0.5x FSR1, mesh off, automatic distance 80, Low End memory.") + " " + GameDisplay.LOW30_LINE
+                      + (driverNot891(a, id) ? Words.s("gs_rec_driver", "\nRecommended: Qualcomm driver 891.14") : "")   // EVOLVED: 280 item 12
+                    : Words.s("gs_rec_default", "Recommended: Fidelity 30 (Handheld, 1.0x, SGSR1, mesh Auto, 30 fps)")), 8);
             TextView values = Ui.add(card, Ui.body(a, recLine), 8);
             values.setTextSize(14);
             TextView changed = Ui.add(card, Ui.small(a, ""), 2);
             refresh[0] = () -> {
                 List<Recommend.State> now = Prefs.recStates(a, id);
                 for (Recommend.State st : now) { Ui.Setting r = recRows.get(st.setting); if (r != null) decorate(a, id, r, st); }
-                int n = Recommend.changedCount(now);
+                int n = 0; for (Recommend.State st : now) if (st.changed() && recRows.containsKey(st.setting)) n++;   // EVOLVED: 274 §4 — only rows that exist now
                 String l = Recommend.line(now, (s, v) -> Prefs.recCardName(a, id, s, v)), c = Recommend.changedLine(n);
-                if (n > 0) custom = false;   // the changed count decides from here on
-                seg[0].select(n > 0 || custom ? 1 : 0);
+                if (n > 0 && !custom) { custom = true; Prefs.customPicked(a, id, true); }   // a changed recommended setting is a Custom choice too, kept
+                seg[0].select(Recommend.showsCustom(custom, n) ? 1 : 0);   // Custom stays until the player picks Recommended (kept per game: Prefs.customPicked)
                 if (l != null) values.setText(l);
-                changed.setText(c != null ? c + " Recommended puts them back." : custom ? "Your own values stay: change any setting below." : "");
+                changed.setText(c != null ? c + " " + Tx.s(R.string.game_recommended_puts_them_back) : custom ? Tx.s(R.string.game_your_own_values_stay_change) : "");
                 changed.setVisibility(changed.length() == 0 ? View.GONE : View.VISIBLE);
             };
         }
 
-        Section picture = new Section(a, "picture", "🖼️", "Picture"), speed = new Section(a, "speed", "⏱️", "Speed"),
-                options = new Section(a, "options", "🌿", "Game options"), controls = new Section(a, "controls", "🕹️", "Controls"),
-                advanced = new Section(a, "advanced", "🧪", "Advanced");
-        picture.info = "The in-game panel changes the upscaler and the window while the game runs; the rest applies at the next start.";
-        speed.info = "The in-game panel changes the frame rate cap, Hold 60 fps and Full game speed while the game runs.";
+        Section picture = new Section(a, "picture", "🖼️", Tx.s(R.string.game_picture)), speed = new Section(a, "speed", "⏱️", Tx.s(R.string.game_speed)),
+                options = new Section(a, "options", "🌿", Tx.s(R.string.game_game_options)), controls = new Section(a, "controls", "🕹️", Tx.s(R.string.common_controls)),
+                advanced = new Section(a, "advanced", "🧪", Tx.s(R.string.settings_advanced));
+        // EVOLVED: 273 — Otimizações experimentais (ExperimentalOpts): one row per ported switch, Ocarina of Time only; they apply at the next start
+        Section experimental = new Section(a, "experimental", "⚗️", Words.s("gs_experimental", "Experimental optimizations"));
+        experimental.info = Words.s("gs_experimental_info", "Off by default. They apply at the next start; each row is a host switch (DM_VK_*).");
+        if (ExperimentalOpts.on(id)) ExperimentalOpts.rows(a, id, experimental::add, again);
+        picture.info = Tx.s(R.string.game_the_in_game_panel_changes_2);
+        speed.info = Tx.s(R.string.game_the_in_game_panel_changes);
         Profile prof = Profile.of(id);
-        if (prof == null || prof.options.stream().noneMatch(o -> o.live)) options.info = "These apply at the next start.";
-        advanced.info = "For testing and troubleshooting.";
+        if (prof == null || prof.options.stream().noneMatch(o -> o.live)) options.info = Tx.s(R.string.game_these_apply_at_the_next);
+        advanced.info = Tx.s(R.string.game_for_testing_and_troubleshooting);
 
         // ---- Picture ----
+        boolean disp = GameDisplay.on(prof);   // EVOLVED: 272 — Mode, Resolution factor, Upscaler, VRS and the one-tap profiles in place of the presets and the old Upscaler (GameDisplay)
+        // EVOLVED: 274 §4 — one selector per function: Mode, Resolution, Upscaler and VRS of every game come from GameDisplay (its Switch 2 or Switch 1 implementation,
+        // GameDisplay.kind); the presets, window and 3D scene rows, Peanuts' Console mode and Resolution scale and the old Upscaler are not shown beside them
+        GameDisplay.rows(a, g, picture::add, again);
         List<ResPresets.Preset> rps = ResPresets.presets(prof);
         boolean simple = Prefs.simpleRes(a, id);   // a game with Resolution presets and the tester rows off (Settings › Help): Resolution's choices alone, no Advanced, Upscaler or Dynamic resolution
-        if (!rps.isEmpty()) {   // a profile with res_preset rows: one Resolution (window and 3D scene together, ResPresets); Advanced shows the two settings apart
+        if (true) {   // (GameDisplay above, for every game)
+        } else if (!rps.isEmpty()) {   // a profile with res_preset rows: one Resolution (window and 3D scene together, ResPresets); Advanced shows the two settings apart
             String rc = Prefs.resolutionChoice(a, id);
-            picture.add(track(recRows, Recommend.RES_PRESET, prepared(new Ui.Setting(a, "🖼️", "Resolution", v -> presets(a, g, again)), presetValue(a, g, rps, rc, simple)).note(ResPresets.NOTE).chevron(a)));
+            picture.add(track(recRows, Recommend.RES_PRESET, prepared(new Ui.Setting(a, "🖼️", Tx.s(R.string.common_resolution), v -> presets(a, g, again)), presetValue(a, g, rps, rc, simple)).note(ResPresets.NOTE).chevron(a)));
             if (ResPresets.ADVANCED.equals(rc) && !simple) {
-                if (prof.hasResolution()) picture.add(new Ui.Setting(a, "🪟", "Window", v -> resolution(a, g, again)).value(windowLabel(a, id)).chevron(a).sub());
+                if (prof.hasResolution()) picture.add(new Ui.Setting(a, "🪟", Tx.s(R.string.game_window), v -> resolution(a, g, again)).value(windowLabel(a, id)).chevron(a).sub());
                 if (!SceneRes.presets(prof).isEmpty())
-                    picture.add(prepared(new Ui.Setting(a, "🎬", "3D scene", v -> scene(a, g, again)), sceneValue(a, g, SceneRes.presets(prof))).chevron(a).sub());
+                    picture.add(prepared(new Ui.Setting(a, "🎬", Tx.s(R.string.game_3d_scene), v -> scene(a, g, again)), sceneValue(a, g, SceneRes.presets(prof))).chevron(a).sub());
             }
         } else {
             if (prof != null && prof.hasResolution())   // only where it does something: a profile with window_fn or graphics_scale rows
-                picture.add(new Ui.Setting(a, "🖼️", "Resolution", v -> resolution(a, g, again)).value(windowLabel(a, id)).chevron(a));
+                picture.add(new Ui.Setting(a, "🖼️", Tx.s(R.string.common_resolution), v -> resolution(a, g, again)).value(windowLabel(a, id)).chevron(a));
             if (!SceneRes.presets(prof).isEmpty())   // a profile with scene_scale rows but no presets: the 3D scene below the window by the game's own palette (SceneRes)
-                picture.add(prepared(new Ui.Setting(a, "🎬", "3D scene", v -> scene(a, g, again)), sceneValue(a, g, SceneRes.presets(prof))).chevron(a));
+                picture.add(prepared(new Ui.Setting(a, "🎬", Tx.s(R.string.game_3d_scene), v -> scene(a, g, again)), sceneValue(a, g, SceneRes.presets(prof))).chevron(a));
         }
-        { Ui.Setting cm = ScreenMode.row(a, g, again); if (cm != null) picture.add(cm); }   // PEANUTS: Console mode (Docked / Handheld)
-        { Ui.Setting rs = ResScale.row(a, g, again); if (rs != null) picture.add(rs); }   // PEANUTS: Resolution scale (the host's DM_RES_SCALE)
+        // (EVOLVED: 274 §4 — Peanuts' Console mode and Resolution scale rows removed: GameDisplay's Mode and Resolution are the selectors)
         if (prof != null && prof.renderCfg()) renderRows(a, g, prof, picture, again);   // Resolution, Upscaling quality, Graphics quality instead of Resolution (a render_cfg row)
-        if (simple) {   // the Upscaler stays as stored (GameActivity reads the preference); only testers change it for a game with Resolution presets
+        if (true) {   // (EVOLVED: 274 §4 — the Upscaler is GameDisplay's)   // the Upscaler stays as stored (GameActivity reads the preference); only testers change it for a game with Resolution presets
         } else if (Prefs.dlssGame(id)) {   // a game on the DLSS stand-in (game.tsv dlss_standin): its Upscaler is the stand-in (GSR2's sliders under GSR 2, the sharpness under FSR 1)
             int dm = GameUpscaler.dlssMode(a, id);
-            picture.add(track(recRows, Recommend.UPSCALER, new Ui.Setting(a, "🔍", "Upscaler", v -> dlssMode(a, g, again)).value(shortName(DlssTune.MODE_NAMES[dm])).chevron(a)));
+            picture.add(track(recRows, Recommend.UPSCALER, new Ui.Setting(a, "🔍", Tx.s(R.string.common_game_upscaler), v -> dlssMode(a, g, again)).value(shortName(Tx.arr(R.array.arr_dlss_modes)[dm])).chevron(a)));
             if (DlssTune.showsClarity(dm))
-                picture.add(new Ui.Setting(a, "🌀", "Motion clarity", v -> clarity(a, g, again)).value(dflt(GameUpscaler.ownClarity(a, id), DlssTune.clarityName(GameUpscaler.clarity(a, id)))).chevron(a).sub());
+                picture.add(new Ui.Setting(a, "🌀", Tx.s(R.string.game_motion_clarity), v -> clarity(a, g, again)).value(dflt(GameUpscaler.ownClarity(a, id), DlssTune.clarityName(GameUpscaler.clarity(a, id)))).chevron(a).sub());
             if (DlssTune.showsSharp(dm))
                 picture.add(new Ui.Setting(a, "✨", DlssTune.sharpTitle(dm), v -> dlssSharp(a, g, again)).value(dflt(GameUpscaler.ownDlssSharp(a, id), DlssTune.sharpName(GameUpscaler.dlssSharp(a, id)))).chevron(a).sub());
+            // Screen scaling: the present's scaling of the window to the screen (GameUpscaler.screen, DlssTune.SCREEN_NAMES), with Screen sharpness under FSR 1; the in-game panel changes it live
+            int sc = GameUpscaler.screen(a, id);
+            picture.add(new Ui.Setting(a, "📐", Tx.s(R.string.common_screen_scaling), v -> screenScale(a, g, again)).value(shortName(Tx.arr(R.array.arr_screen_scale)[sc])).chevron(a));
+            if (DlssTune.showsScreenSharp(sc))
+                picture.add(new Ui.Setting(a, "✨", Tx.s(R.string.common_screen_sharpness), v -> screenSharp(a, g, again)).value(dflt(GameUpscaler.ownSharp(a, id), GameUpscaler.sharpName(a, id))).chevron(a).sub());
         } else {
-            picture.add(track(recRows, Recommend.UPSCALER, new Ui.Setting(a, "🔍", "Upscaler", v -> upscaler(a, g, again)).value(shortName(GameUpscaler.MODES[GameUpscaler.mode(a, id)])).chevron(a)));
+            picture.add(track(recRows, Recommend.UPSCALER, new Ui.Setting(a, "🔍", Tx.s(R.string.common_upscaler), v -> upscaler(a, g, again)).value(shortName(Tx.arr(R.array.arr_upscaler_modes)[GameUpscaler.mode(a, id)])).chevron(a)));
             if (GameUpscaler.mode(a, id) == GameUpscaler.MODE_FSR)   // only with FSR 1 chosen
-                picture.add(new Ui.Setting(a, "✨", "FSR sharpness", v -> sharpness(a, g, again)).value(dflt(GameUpscaler.ownSharp(a, id), GameUpscaler.sharpName(a, id))).chevron(a).sub());
+                picture.add(new Ui.Setting(a, "✨", Tx.s(R.string.common_fsr_sharpness), v -> sharpness(a, g, again)).value(dflt(GameUpscaler.ownSharp(a, id), GameUpscaler.sharpName(a, id))).chevron(a).sub());
         }
-        picture.add(new Ui.Setting(a, "📺", "Display", v -> display(a, g, again)).value(displayLabel(a, id)).chevron(a));   // PEANUTS: displayLabel (Fill)
-        picture.add(new Ui.Setting(a, "📼", "CRT filter", v -> crt(a, g, again)).value(CrtFilter.label(CrtFilter.mode(a, id))).chevron(a));   // PEANUTS: CrtFilter
+        picture.add(new Ui.Setting(a, "📺", Tx.s(R.string.common_display), v -> display(a, g, again)).value(ownLabel(Prefs.ownStretch(a, id), Tx.arr(R.array.arr_display)[Prefs.stretch(a, id) ? 1 : 0])).chevron(a));
+        // The rest of the in-game panel's settings, each this game's own or Settings' default (the panel writes the game's own): Picture size, the overlay, the shaders label
+        picture.add(new Ui.Setting(a, "🔲", Tx.s(R.string.common_picture_size), v -> ownChoice(a, g, Tx.s(R.string.common_picture_size), sizeNames(), Prefs.ownPictureSize(a, id) ? sizeIndex(Prefs.pictureSize(a, id)) : -1,
+                sizeNames()[sizeIndex(Prefs.pictureSize(a))], w -> Prefs.pictureSizeOwn(a, id, w < 0 ? null : sizeOfIndex(w)), again))
+                .value(ownLabel(Prefs.ownPictureSize(a, id), sizeNames()[sizeIndex(Prefs.pictureSize(a, id))])).chevron(a));
+        picture.add(new Ui.Setting(a, "👀", Tx.s(R.string.settings_overlay), v -> overlay(a, g, again)).value(ownLabel(Prefs.ownOverlay(a, id), overlayValue(a, id))).chevron(a));
+        if (ShaderLibs.layerCovers(id, null))   // the label over a game the shader layer covers (the panel shows it only then)
+            picture.add(new Ui.Setting(a, "🔨", Tx.s(R.string.settings_building_shaders_label), v -> ownChoice(a, g, Tx.s(R.string.settings_building_shaders_label), Overlay.labelChoices(),
+                    Prefs.ownLayerLabel(a, id) ? Prefs.layerLabel(a, id) : -1, Overlay.labelChoices()[Prefs.layerLabel(a)], w -> Prefs.layerLabel(a, id, w < 0 ? null : w), again))
+                    .value(ownLabel(Prefs.ownLayerLabel(a, id), Overlay.labelChoices()[Prefs.layerLabel(a, id)])).chevron(a));
         if (!aspects(prof).isEmpty())   // a profile with a native aspect mod (game.tsv variant rows labelled w:h)
-            picture.add(new Ui.Setting(a, "🔳", "Aspect ratio", v -> aspect(a, g, again)).value(aspectLabel(a, id)).chevron(a));
+            picture.add(new Ui.Setting(a, "🔳", Tx.s(R.string.game_aspect_ratio), v -> aspect(a, g, again)).value(aspectLabel(a, id)).chevron(a));
 
         // ---- Speed ----
-        Ui.Setting cap = speed.add(track(recRows, Recommend.FPS_CAP, new Ui.Setting(a, "⏱️", "Frame rate cap", v -> cap(a, g, again)).value(capLabel(a, id)).chevron(a)));
-        if (Prefs.limited(id) && Prefs.presentOnly(id)) { cap.badge("Experimental"); speed.info += " " + Prefs.PRESENT_ONLY_NOTE; }
-        if (Prefs.limited(id) && Prefs.fpsVariant(id)) speed.info += " " + Prefs.FPS_VARIANT_NOTE;   // PEANUTS: the cap starts another version of the game (Profile.fpsVariant)
+        if (!Prefs.limited(id) && Prefs.ownRate(a, id)) {   // the host found no limiter it can hold for this game: choices would do nothing (the host's frame limiter holds a limited game)
+            Ui.Setting fixed = speed.add(new Ui.Setting(a, "⏱️", Tx.s(R.string.common_frame_rate_cap), null).value(Tx.s(R.string.game_this_game_picks_its_own)));
+            fixed.view.setClickable(false);
+            fixed.view.setAlpha(0.6f);
+        } else {
+            Ui.Setting cap = speed.add(track(recRows, Recommend.FPS_CAP, new Ui.Setting(a, "⏱️", Tx.s(R.string.common_frame_rate_cap), v -> cap(a, g, again)).value(capLabel(a, id)).chevron(a)));
+            if (Prefs.limited(id) && Prefs.presentOnly(id)) { cap.badge(Tx.s(R.string.game_experimental)); speed.info += " " + Prefs.PRESENT_ONLY_NOTE(); }   // fps_limit_present: the limit paces the presents only
+        }
         if (Prefs.steps(id)) {   // a framework of whole steps a frame (fps_steps): Hold 60 fps keeps one step at the cap of 60. The in-game panel changes it live
-            Ui.Setting hold = new Ui.Setting(a, "🎯", "Hold 60 fps", null).toggle(a, Prefs.hold60(a, id), (b, on) -> { Prefs.hold60(a, id, on); refresh[0].run(); });
-            hold.says("Never drops to 30; less even under 60", "Drops to 30 when 60 does not hold");
+            Ui.Setting hold = new Ui.Setting(a, "🎯", Tx.s(R.string.game_hold_60_fps), null).toggle(a, Prefs.hold60(a, id), (b, on) -> { Prefs.hold60(a, id, on); refresh[0].run(); });
+            hold.says(Tx.s(R.string.game_never_drops_to_30_less), Tx.s(R.string.game_drops_to_30_when_60));
             speed.add(track(recRows, Recommend.HOLD60, hold));
         }
-        if (Prefs.paced(id)) {   // the game's speed follows its measured frame rate (fps_decouple sead); off: as on the console. The in-game panel changes it live
-            Ui.Setting full = new Ui.Setting(a, "🏃", "Full game speed", null).toggle(a, Prefs.decouple(a, id), (b, on) -> Prefs.decouple(a, id, on));
-            full.says("Normal speed when the frame rate drops", "Slows down with the frame rate");
+        if (Prefs.fullSpeed(id)) {   // the game's speed follows its measured frame rate (fps_decouple sead), or late frames are skipped (fps_decouple skip); off: as on the console. The in-game panel changes it live
+            Ui.Setting full = new Ui.Setting(a, "🏃", Tx.s(R.string.game_full_game_speed), null).toggle(a, Prefs.decouple(a, id), (b, on) -> Prefs.decouple(a, id, on));
+            full.says(Tx.s(R.string.game_normal_speed_when_the_frame), Tx.s(R.string.game_slows_down_with_the_frame));
             speed.add(full);
         }
+        if (BuildConfig.NX_LSFG)   // frame generation: this game's own settings, else Settings' (the in-game panel writes the game's own)
+            speed.add(new Ui.Setting(a, "✨", Tx.s(R.string.settings_frame_generation), v -> frameGen(a, g, again)).value(ownLabel(Lsfg.own(a, id), Lsfg.label(a, id))).chevron(a));
         if (Prefs.drsGame(id) && !simple)   // the host's dynamic resolution slider: testers only for a game with Resolution presets (Quality is the game's own dynamic resolution)
-            speed.add(track(recRows, Recommend.DRS, new Ui.Setting(a, "📏", "Dynamic resolution", v -> drs(a, g, again)).value(drsValue(Prefs.drs(a, id))).chevron(a)));
-        speed.add(track(recRows, Recommend.DRIVER, new Ui.Setting(a, "🎮", "GPU driver", v -> dev.peanuts.ui.DriverActivity.openForGame(a, g.titleId, g.name)).value(driverShort(a, id)).chevron(a)));   // PEANUTS: the full GPU driver page, scoped to this game
+            speed.add(track(recRows, Recommend.DRS, new Ui.Setting(a, "📏", Tx.s(R.string.common_dynamic_resolution), v -> drs(a, g, again)).value(drsValue(Prefs.drs(a, id))).chevron(a)));
+        // The ADPF reports against the game's shortest period with any GPU clock floor (DM_VK_ADPF_SPAN_ANY): fixes a game stuck at a low frame rate after a menu on a phone whose
+        // system caps the GPU from those reports, at the cost of a higher GPU clock in menus (heat), so off unless the player turns it on
+        speed.add(track(recRows, Recommend.KEEP_GPU, new Ui.Setting(a, "🌡️", Tx.s(R.string.game_keep_gpu_clock_up), null).toggle(a, Prefs.keepGpuUp(a, id), (b, on) -> Prefs.keepGpuUp(a, id, on))
+                .says(Tx.s(R.string.game_keep_gpu_clock_up_on), Tx.s(R.string.game_keep_gpu_clock_up_off))));   // DEF-B B2: the profile's recommend keep_gpu
+        // DEF-B B2: Front A's generic options (DM_OPT_*, vka.h ZELDA_OR_OPT), per game, off by default; the Zelda decides them before reading any (its rows are not shown)
+        if (!DmOptions.ZELDA.equalsIgnoreCase(id)) for (DmOptions.Opt o : DmOptions.ALL)
+            options.add(new Ui.Setting(a, "🧪", Tx.s(o.title), null).toggle(a, DmOptions.on(a, id, o), (b, on) -> DmOptions.set(a, id, o, on)).value(Tx.s(o.note)));
+        speed.add(track(recRows, Recommend.DRIVER, new Ui.Setting(a, "🎮", Tx.s(R.string.common_gpu_driver), v -> driver(a, g, again)).value(driverShort(a, id)).chevron(a)));
+
+        speed.add(new Ui.Setting(a, "⏳", Tx.s(R.string.ui_pipeline_prewarm), null).toggle(a, PipelineCaches.mode(a,id) == 0,
+                (b,on) -> a.getSharedPreferences("pipeline-preload", 0).edit().putInt(id+".native257", on ? 0 : 1).apply()));
+        options.add(new Ui.Setting(a, "↓", Tx.s(R.string.ui_import_pipeline_keys), view -> PipelineCaches.pick(a, g, false)).chevron(a));
+        options.add(new Ui.Setting(a, "↑", Tx.s(R.string.ui_export_pipeline_keys), view -> PipelineCaches.pick(a, g, true)).chevron(a));
+        if ("0400486024DEC000".equals(id)) {
+            options.add(new Ui.Setting(a, "◐", Tx.s(R.string.ui_presentation_sharpness), view -> {
+                String key = Prefs.gameKey("present_fsr_sharp", id);
+                String[] sharpLabels = {"Follow internal sharpness", "0%", "25%", "50%", "75%", "100%"};
+                float previous = Prefs.of(a).getFloat(key, -1);
+                new android.app.AlertDialog.Builder(a).setTitle(Tx.s(R.string.ui_presentation_sharpness))
+                    .setSingleChoiceItems(sharpLabels, previous < 0 ? 0 : 1 + Math.round(previous * 4), (dialog, choice) -> {
+                        var edit = Prefs.of(a).edit();
+                        if (choice == 0) edit.remove(key); else edit.putFloat(key, (choice - 1) / 4f);
+                        edit.apply(); dialog.dismiss(); again.run();
+                    }).show();
+            }).chevron(a));
+        }
+        Ui.Setting mesh = new Ui.Setting(a, "△", Tx.s(R.string.mesh_auto), null)
+                .toggle(a, !Prefs.meshOff(a, id), (button, on) -> Prefs.of(a).edit()
+                        .putInt(Prefs.gameKey("mesh_replay_policy", id), on ? 0 : 1).commit());
+        mesh.says(Tx.s(R.string.mesh_auto_detail), Tx.s(R.string.mesh_off_detail));
+        options.add(mesh);
 
         // ---- Game options: the profile's own switches ----
         if (prof != null && prof.vegetationDetail) {
-            Ui.Setting vegetation = new Ui.Setting(a, "🌿", "Full vegetation", null)
+            Ui.Setting vegetation = new Ui.Setting(a, "🌿", Tx.s(R.string.game_full_vegetation), null)
                     .toggle(a, Prefs.fullVegetation(a, id), (button, on) -> { Prefs.fullVegetation(a, id, on); refresh[0].run(); });
-            vegetation.says("All grass and foliage", "Less grass and foliage, less GPU work");
+            vegetation.says(Tx.s(R.string.game_all_grass_and_foliage), Tx.s(R.string.game_less_grass_and_foliage_less));
             options.add(track(recRows, Recommend.VEGETATION, vegetation));
         }
         if (Prefs.skipLayersGame(id)) {   // a game whose profile names layers the picture covers anyway (game.tsv skip_layers)
-            Ui.Setting hid = new Ui.Setting(a, "🚀", "Hidden layers off", null).toggle(a, Prefs.skipLayers(a, id), (b, on) -> { Prefs.skipLayers(a, id, on); refresh[0].run(); });
-            hid.badge("Experimental").says("Skips layers drawn over later", "Draws every layer");
+            Ui.Setting hid = new Ui.Setting(a, "🚀", Tx.s(R.string.game_hidden_layers_off), null).toggle(a, Prefs.skipLayers(a, id), (b, on) -> { Prefs.skipLayers(a, id, on); refresh[0].run(); });
+            hid.badge(Tx.s(R.string.game_experimental)).says(Tx.s(R.string.game_skips_layers_drawn_over_later), Tx.s(R.string.game_draws_every_layer));
             options.add(track(recRows, Recommend.SKIP_LAYERS, hid));
         }
         if (prof != null && !prof.options.isEmpty()) {
@@ -263,7 +514,7 @@ final class GameSettings {
                         boolean supported = opt.isSupported(packDir);
                         s.value(opt.description);   // always what it does; what it needs, or what turned it on, on a line of its own
                         // needs=<marker>: the rewriter's patch of the game's code that Prepare makes (main.fixups.tsv), not the shaders
-                        s.status(!supported ? "Needs Prepare again: patches the game's code (Storage › Prepare again)" : source != null ? "Turned on by " + source.label : null);
+                        s.status(!supported ? Tx.s(R.string.game_needs_prepare_again_patches_the) : source != null ? Tx.s(R.string.game_turned_on_by, source.label) : null);
                         if (source != null) {
                             s.toggle.setChecked(true);
                             s.toggle.setEnabled(false);
@@ -279,16 +530,7 @@ final class GameSettings {
                 }
             };
 
-            java.util.Set<String> groupsShown = new java.util.HashSet<>();   // PEANUTS: option groups
             for (Profile.Option opt : prof.options) {
-                // PEANUTS begin: an option group is one row at its first member's place, a radio choice like the Frame rate cap (optionGroup)
-                if (!opt.group.isEmpty()) {
-                    Profile.OptionGroup grp = null;
-                    for (Profile.OptionGroup x : prof.optionGroups) if (x.name.equals(opt.group)) grp = x;
-                    if (grp != null && groupsShown.add(grp.name)) options.add(optionGroupRow(a, g, prof, grp, packDir, again));
-                    continue;
-                }
-                // PEANUTS end
                 Ui.Setting setting = new Ui.Setting(a, optionIcon(opt.env), opt.label, null)
                         .toggle(a, Prefs.gameOption(a, id, opt.env), (button, checked) -> {
                             if (updating[0]) return;
@@ -302,94 +544,115 @@ final class GameSettings {
             updateRows.run();
         }
 
-        // PEANUTS: was "if (Prefs.cheatsGame(id)) CheatsUi.rows(a, g, options::add, again);": every game's cheats are on Mods & Cheats (the row below, dev.peanuts.mods.CheatsPage)
+        if (Prefs.cheatsGame(id)) CheatsUi.rows(a, g, options::add, again);   // a profile with cheat files (game.tsv cheats): the switch, off by default, and the files
+        { Profile mp = Profile.of(id); if (mp != null && mp.mods) ModsUi.row(a, g, options::add, again); }   // game.tsv mods 1: folders of replacement files over the RomFS
         if (LinkPlay.has(id))
-            options.add(new Ui.Setting(a, "🔗", "Link Play", v -> LinkPlay.dialog(a, g, again)).value(LinkPlay.label(a, id)).chevron(a));
-        options.add(new Ui.Setting(a, "🌐", "Game language", v -> language(a, g, again)).value(GameLanguage.label(Prefs.gameLang(a, id), phoneTag())).chevron(a));   // not a tester's knob: with the game's options, never folded
+            options.add(new Ui.Setting(a, "🔗", Tx.s(R.string.game_link_play), v -> LinkPlay.dialog(a, g, again)).value(LinkPlay.label(a, id)).chevron(a));
+        options.add(Covers.row(a, g, again));
+        options.add(new Ui.Setting(a, "🌐", Tx.s(R.string.game_game_language), v -> language(a, g, again)).value(GameLanguage.label(Prefs.gameLang(a, id), phoneTag())).chevron(a));   // not a tester's knob: with the game's options, never folded
         if (prof != null && prof.timeOfDay)   // the one global setting (Prefs.timeOverride → DM_TIME), here for a game whose day/night cycle follows the user clock
-            options.add(new Ui.Setting(a, "🕒", "Time of day", v -> TimeOfDay.dialog(a, again)).value(TimeOfDay.label(a)).chevron(a));
-        if (dev.peanuts.amiibo.AmiiboSwitch.offered(a, id)) options.add(new Ui.Setting(a, "🏷️", "amiibo", null).toggle(a, dev.peanuts.amiibo.AmiiboSwitch.on(a, id), (b, on) -> dev.peanuts.amiibo.AmiiboSwitch.game(a, id, on)).says(dev.peanuts.amiibo.AmiiboSwitch.ON, dev.peanuts.amiibo.AmiiboSwitch.OFF));   // PEANUTS: amiibo for this game (#582), with its options above Mods & Cheats: off unless turned on here or for every game in Settings › Users
+            options.add(new Ui.Setting(a, "🕒", Tx.s(R.string.common_time_of_day), v -> TimeOfDay.dialog(a, again)).value(TimeOfDay.label(a)).chevron(a));
 
         // ---- Controls ----
-        controls.add(new Ui.Setting(a, "📳", "Rumble", null).toggle(a, Prefs.rumble(a, id), (b, on) -> Prefs.rumble(a, id, on)).says("The controller, or the phone without one", "No rumble"));
-        controls.add(new Ui.Setting(a, "🕹️", "Button mapping", v -> PadMapUi.forGame(a, g, again)).value(PadMapUi.label(a, id)).chevron(a));
-        controls.add(new Ui.Setting(a, "🎯", "Motion sensitivity", v -> motionSens(a, g, again)).value(Prefs.MOTION_NAMES[Prefs.motionSens(a, id)]).note("How far the phone's gyro turns the aim; from the next start").chevron(a));
-        // PEANUTS: the Xbox button labels row is removed (owner 2026-11-26; Prefs.dropXboxSwap)
+        controls.add(new Ui.Setting(a, "📳", Tx.s(R.string.common_rumble), v -> ownChoice(a, g, Tx.s(R.string.common_rumble), new String[] {Tx.s(R.string.game_on), Tx.s(R.string.game_off)}, Prefs.ownRumble(a, id) ? (Prefs.rumble(a, id) ? 0 : 1) : -1,
+                Prefs.rumble(a) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off), w -> Prefs.rumbleOwn(a, id, w < 0 ? null : w == 0), again))
+                .value(ownLabel(Prefs.ownRumble(a, id), Prefs.rumble(a, id) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off))).chevron(a));
+        controls.add(new Ui.Setting(a, "🎮", Tx.s(R.string.common_on_screen_controls), v -> ownChoice(a, g, Tx.s(R.string.common_on_screen_controls), Tx.arr(R.array.arr_touch_mode), TouchControls.ownMode(a, id) ? TouchControls.mode(a, id) : -1,
+                Tx.arr(R.array.arr_touch_mode)[TouchControls.mode(a)], w -> TouchControls.mode(a, id, w < 0 ? null : w), again))
+                .value(ownLabel(TouchControls.ownMode(a, id), Tx.arr(R.array.arr_touch_mode)[TouchControls.mode(a, id)])).chevron(a));
+        controls.add(new Ui.Setting(a, "🔄", Tx.s(R.string.common_screen_rotation), v -> ownChoice(a, g, Tx.s(R.string.common_screen_rotation), Tx.arr(R.array.arr_rotation), Prefs.ownRotationAuto(a, id) ? (Prefs.rotationAuto(a, id) ? 1 : 0) : -1,
+                Tx.arr(R.array.arr_rotation)[Prefs.rotationAuto(a) ? 1 : 0], w -> Prefs.rotationAuto(a, id, w < 0 ? null : w == 1), again))
+                .value(ownLabel(Prefs.ownRotationAuto(a, id), Tx.arr(R.array.arr_rotation)[Prefs.rotationAuto(a, id) ? 1 : 0])).chevron(a));
+        controls.add(new Ui.Setting(a, "🎛️", Tx.s(R.string.game_controller_panel), v -> ownChoice(a, g, Tx.s(R.string.common_open_the_in_game_panel), Tx.arr(R.array.arr_pad_open), Prefs.ownPanelPad(a, id) ? Prefs.panelPad(a, id) : -1,
+                Tx.arr(R.array.arr_pad_open)[Prefs.panelPad(a)], w -> Prefs.panelPad(a, id, w < 0 ? null : w), again))
+                .value(ownLabel(Prefs.ownPanelPad(a, id), Tx.arr(R.array.arr_pad_open)[Prefs.panelPad(a, id)])).chevron(a));
+        controls.add(new Ui.Setting(a, "🕹️", Tx.s(R.string.common_button_mapping), v -> PadMapUi.forGame(a, g, again)).value(PadMapUi.label(a, id)).chevron(a));
+        controls.add(new Ui.Setting(a, "🎨", Tx.s(R.string.settings_touch_look), v -> touchLook(a, g, again)).value(ownLabel(TouchControls.ownLook(a, id), touchLookValue(a, id))).chevron(a));
+        controls.add(new Ui.Setting(a, "🎯", Tx.s(R.string.game_motion_sensitivity), v -> motionSens(a, g, again)).value(ownLabel(Prefs.ownMotionSens(a, id), Prefs.MOTION_NAMES[Prefs.motionSens(a, id)])).note(Tx.s(R.string.game_how_far_the_phone_s)).chevron(a));
+        controls.add(new Ui.Setting(a, "🅰️", Tx.s(R.string.game_xbox_button_labels), v -> xbox(a, g, again)).value(Prefs.xboxLabel(Prefs.xboxButtons(a, id))).chevron(a));
 
         // ---- Advanced: for testers ----
-        advanced.add(new Ui.Setting(a, "⏲️", "GPU timing", v -> gpuTiming(a, g, again)).value(gpuTsLabel(a, id)).note("What the game's GPU timestamps measure: per segment lets its dynamic resolution see the real GPU time").chevron(a));
+        advanced.add(new Ui.Setting(a, "⏲️", Tx.s(R.string.game_gpu_timing), v -> gpuTiming(a, g, again)).value(gpuTsLabel(a, id)).note(Tx.s(R.string.game_what_the_game_s_gpu)).chevron(a));
         // Speed-ups that pay off most on Qualcomm's driver (fewer draws for the GPU, less CPU a render pass); off by default (with either on, a tester lost the GPU on Adreno 830
         // with Turnip in 1-2 of 5 starts: open), each one can be turned on alone
-        advanced.add(new Ui.Setting(a, "🧩", "Instanced draws", null).toggle(a, Prefs.instancedDraws(a, id), (b, on) -> Prefs.instancedDraws(a, id, on))
-                .says("Repeated meshes drawn as one", "One draw per mesh"));
-        advanced.add(new Ui.Setting(a, "🧱", "Classic render passes", null).toggle(a, Prefs.classicPasses(a, id), (b, on) -> Prefs.classicPasses(a, id, on))
-                .says("Less CPU a pass on Qualcomm's driver", "Dynamic rendering"));
-        Ui.Setting pso = new Ui.Setting(a, "🧵", "Background pipelines", null).toggle(a, Prefs.psoAsync(a, id), (b, on) -> { Prefs.psoAsync(a, id, on); refresh[0].run(); })   // PEANUTS(upstream-candidate)
-                .says("A short pop-in, not a stutter", "Made when first drawn: may stutter");
-        advanced.add(track(recRows, Recommend.PSO_ASYNC, pso));   // PEANUTS(upstream-candidate)
-        advanced.add(new Ui.Setting(a, "💾", "RAM saver", null).toggle(a, Prefs.ramSaver(a, id), (b, on) -> Prefs.ramSaver(a, id, on))
-                .says("Texture data in a file: needs GBs free", "Texture data in compressed RAM"));
-        advanced.add(new Ui.Setting(a, "⚡", "Use fast cores", null).toggle(a, Prefs.pinThreads(a, id), (b, on) -> Prefs.pinThreads(a, id, on))
-                .says("Busy threads off the small cores", "Android places the threads"));
-        advanced.add(new Ui.Setting(a, "⏸️", "Pause on return", null).toggle(a, Prefs.pauseOnReturn(a, id), (b, on) -> Prefs.pauseOnReturn(a, id, on))
-                .says("Back from the background: paused until a tap", "Back from the background: runs at once"));
-        Ui.Setting advRow = new Ui.Setting(a, "🛠️", "Advanced switches", null).chevron(a);   // every switch for this game, by area, with search (AdvancedPage.java)
+        advanced.add(new Ui.Setting(a, "🧩", Tx.s(R.string.game_instanced_draws), null).toggle(a, Prefs.instancedDraws(a, id), (b, on) -> Prefs.instancedDraws(a, id, on))
+                .says(Tx.s(R.string.game_repeated_meshes_drawn_as_one), Tx.s(R.string.game_one_draw_per_mesh)));
+        advanced.add(new Ui.Setting(a, "🧱", Tx.s(R.string.game_classic_render_passes), null).toggle(a, Prefs.classicPasses(a, id), (b, on) -> Prefs.classicPasses(a, id, on))
+                .says(Tx.s(R.string.game_less_cpu_a_pass_on), Tx.s(R.string.game_dynamic_rendering)));
+        advanced.add(new Ui.Setting(a, "⚡", Tx.s(R.string.game_fast_fp16_shader_math), null).toggle(a, Prefs.fp16(a, id), (b, on) -> Prefs.fp16(a, id, on))
+                .says(Tx.s(R.string.game_fp16_on_turnip_faster), Tx.s(R.string.game_fp16_default_precision)));
+        advanced.add(new Ui.Setting(a, "🧵", Tx.s(R.string.game_background_pipelines), null).toggle(a, Prefs.psoAsync(a, id), (b, on) -> Prefs.psoAsync(a, id, on))
+                .says(Tx.s(R.string.game_a_short_pop_in_not), Tx.s(R.string.game_made_when_first_drawn_may)));
+        if (ShaderLibs.layerCovers(id, null)) advanced.add(layerSwitch(a, g, again));   // (a Switch 2 title: the layer serves NVN2 programs only)
+        advanced.add(new Ui.Setting(a, "💾", Tx.s(R.string.game_ram_saver), null).toggle(a, Prefs.ramSaver(a, id), (b, on) -> { Prefs.ramSaver(a, id, on); if (!on) Prefs.ramSaverStrong(a, id, false); })
+                .says(Tx.s(R.string.game_texture_data_in_a_file), Tx.s(R.string.game_texture_data_in_compressed_ram)));
+        // The second level: the host reads DM_VK_RAM_SAVER=2 (GameActivity). It includes the first, so turning it on turns RAM saver on (the stored "ram_saver" stays a plain boolean)
+        advanced.add(new Ui.Setting(a, "🗜️", Tx.s(R.string.game_ram_saver_strong), null).toggle(a, Prefs.ramSaverStrong(a, id), (b, on) -> { Prefs.ramSaverStrong(a, id, on); if (on) Prefs.ramSaver(a, id, true); })
+                .says(Tx.s(R.string.game_ram_saver_strong_on), Tx.s(R.string.game_ram_saver_strong_off)));
+        advanced.add(new Ui.Setting(a, "⚡", Tx.s(R.string.common_use_fast_cores), null).toggle(a, Prefs.pinThreads(a, id), (b, on) -> Prefs.pinThreads(a, id, on))
+                .says(Tx.s(R.string.game_busy_threads_off_the_small), Tx.s(R.string.game_android_places_the_threads)));
+        advanced.add(new Ui.Setting(a, "⏸️", Tx.s(R.string.game_pause_on_return), v -> ownChoice(a, g, Tx.s(R.string.game_pause_on_return), new String[] {Tx.s(R.string.game_on), Tx.s(R.string.game_off)},
+                Prefs.ownPauseOnReturn(a, id) ? (Prefs.pauseOnReturn(a, id) ? 0 : 1) : -1, Prefs.pauseOnReturn(a) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off), w -> Prefs.pauseOnReturnOwn(a, id, w < 0 ? null : w == 0), again))
+                .value(ownLabel(Prefs.ownPauseOnReturn(a, id), Prefs.pauseOnReturn(a, id) ? Tx.s(R.string.game_back_from_the_background_paused) : Tx.s(R.string.game_back_from_the_background_runs))).chevron(a));
+        if (ExperimentalOpts.OOT.equals(id)) zeldaRows(a, g, advanced, again);   // EVOLVED: 279 items 1, 3, 8, 9
+        Ui.Setting advRow = new Ui.Setting(a, "🛠️", Tx.s(R.string.game_advanced_switches), null).chevron(a);   // every switch for this game, by area, with search (AdvancedPage.java)
         advRow.view.setOnClickListener(v -> AdvancedPage.show(a, id, g.name, again));
-        advRow.value(AdvancedSettings.count(a, id) == 0 ? "Search every switch; each starts at Auto" : AdvancedSettings.count(a, id) + " set");
+        advRow.value(AdvancedSettings.count(a, id) == 0 ? Tx.s(R.string.common_search_every_switch_each_starts) : Tx.n(R.plurals.common_n_set, AdvancedSettings.count(a, id), AdvancedSettings.count(a, id)));
         advanced.add(advRow);
         String env = Prefs.gameEnv(a, id);
         int envLines = env.isEmpty() ? 0 : env.split("\n").length;
-        advanced.add(new Ui.Setting(a, "📝", "Extra environment", v -> env(a, g, again))
-                .value(envLines == 0 ? "None" : envLines + (envLines == 1 ? " line: " : " lines: ") + env.replace('\n', ' ')).chevron(a));
+        advanced.add(new Ui.Setting(a, "📝", Tx.s(R.string.game_extra_environment), v -> env(a, g, again))
+                .value(envLines == 0 ? Tx.s(R.string.game_none) : Tx.n(R.plurals.game_n_lines, envLines, envLines, env.replace('\n', ' '))).chevron(a));
 
-        options.rows.addView(dev.peanuts.mods.CheatsPage.entry(a, id, g.name, g.gameDir, g.packDir, again));   // PEANUTS: Mods & Cheats, above Companion: its page has the cheats and the Mods section (install, on/off, delete; a code mod's build with mods)
-        options.rows.addView(dev.peanuts.settings.CompanionSection.view(a, id, dev.peanuts.settings.CompanionSection.root(g.packDir)));   // PEANUTS: the Companion section (install/update/remove, second screen)
-        Section[] all = GamePagePort.harvesting() ? new Section[] {picture, speed, options, controls, advanced} : perf ? new Section[] {picture, speed, advanced} : new Section[] {options, controls};   // Performance: what changes speed and picture; Game: the game's own options, language and controls   // PEANUTS: the page in areas takes every section's rows from one build
-        View reset = recLine != null ? null : Ui.button(a, "Reset to defaults", Ui.Kind.SOFT, v -> new PadFocus.Builder(a).setTitle("Reset to defaults · " + g.name)
-                .setMessage("The game will follow global settings. Extra environment lines are kept.")
-                .setPositiveButton("Reset", (x, w) -> { Prefs.resetGame(a, id); again.run(); }).setNegativeButton("Cancel", null).show());
-        if (wide) rail(a, content, all, reset, again);
-        else column(a, content, all, reset);
+        Section[] all = GamePagePort.harvesting() ? (experimental.empty() ? new Section[] {picture, speed, options, controls, advanced} : new Section[] {picture, speed, experimental, options, controls, advanced})   // 298: one build has every section's rows
+                : perf ? (experimental.empty() ? new Section[] {picture, speed, advanced} : new Section[] {picture, speed, experimental, advanced}) : new Section[] {options, controls};   // (EVOLVED: 273)   // Performance: what changes speed and picture; Game: the game's own options, language and controls
+        View reset = recLine != null ? null : Ui.button(a, Tx.s(R.string.game_reset_to_defaults), Ui.Kind.SOFT, v -> new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.game_reset_to_defaults), g.name))
+                .setMessage(Tx.s(R.string.game_the_game_will_follow_global))
+                .setPositiveButton(Tx.s(R.string.game_reset), (x, w) -> { Prefs.resetGame(a, id); again.run(); }).setNegativeButton(Tx.s(R.string.common_cancel), null).show());
+        column(a, content, all, reset);
         refresh[0].run();   // the tags, the Recommended: lines and the choice's changed line
     }
 
-    /**
-     * The page's header: Back, the game's name and Play. A wide window has them in one row; a phone has Back and Play in a row and the name under them across the whole
-     * width, two lines at most (a long name a little smaller), so a name like "The Legend of Zelda: Ocarina of Time" is not cut
-     */
-    private static LinearLayout header(MainActivity a, Game g, boolean play, boolean wide, Runnable close) {
-        LinearLayout out = new LinearLayout(a);
-        out.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout h = Ui.row(a);
-        h.setMinimumHeight(Ui.dp(a, 56));
-        h.addView(Ui.back(a, v -> close.run()));
-        TextView t = Ui.text(a, g.name, g.name.length() > 30 ? 19 : 22, R.color.bn_text, 800);
-        t.setMaxLines(2);
-        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        t.setAccessibilityHeading(true);
-        if (wide) {
-            t.setPadding(Ui.dp(a, 14), 0, Ui.dp(a, 8), 0);
-            h.addView(t, Ui.weight());
-        } else h.addView(Ui.spacer(a));
-        if (play) {
-            android.widget.Button b = Ui.button(a, "Play", Ui.Kind.PRIMARY, dev.peanuts.ui.Feel.launch(v -> a.launch(g)));   // PEANUTS: Play is the heavy word, and Home fades out over the game
-            b.setCompoundDrawablesRelativeWithIntrinsicBounds(Ui.icon(a, R.drawable.ic_play, R.color.bn_on_banana), null, null, null);
-            b.setCompoundDrawablePadding(Ui.dp(a, 4));
-            b.setPadding(Ui.dp(a, 14), 0, Ui.dp(a, 18), 0);
-            h.addView(b, Ui.wrap());
-        }
-        out.addView(h);
-        if (!wide) {
-            t.setPadding(Ui.dp(a, 4), 0, Ui.dp(a, 4), 0);
-            Ui.add(out, t, 4);
-        }
-        // the dump's version and publisher ("1.2.1 · Nintendo": a .nup's meta block, a folder's control data), under the name once read
-        TextView meta = Ui.small(a, "");
-        meta.setPadding(Ui.dp(a, wide ? 62 : 4), 0, Ui.dp(a, 4), 0);
-        meta.setVisibility(View.GONE);
-        Ui.add(out, meta, 2);
-        GameMeta.loadControl(new File(g.gameDir), Edition.control(a, g), m -> { String l = m.line(); if (l != null) { meta.setText(l); meta.setVisibility(View.VISIBLE); } });
-        return out;
+    /** EVOLVED: 280 item 12 — the game runs a driver that is not the 891.x build (the system's, or another installed one): the card recommends Qualcomm 891.14 */
+    static boolean driverNot891(MainActivity a, String id) { GpuDriver.Info i = GpuDriver.selected(a, id); return i == null || !(i.name.contains("891.") || i.dir.getName().contains("891.")); }
+
+    /** EVOLVED: 279 / 280 item 1 — Ocarina of Time's options (ZeldaOptions: Oclusão, Plantas rasteiras e pedras, Otimizar computes do jogo, Dois quadros em voo no 60,
+     *  Piso de clock da GPU, Distância automática), each a list with its text under each value (no message: an AlertDialog with one shows no list), and Restaurar padrões */
+    static void radio(MainActivity a, ZeldaOptions.Opt o, String id, Runnable again) {
+        new PadFocus.Builder(a).setTitle(o.title + (o.live ? "" : Words.s("z_next_start", " (applies at the next start)"))).setSingleChoiceItems(o.items(), o.at(a, id), (d, w) -> {
+            o.set(a, id, w); d.dismiss(); again.run(); }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+    }
+
+    private static void zeldaRows(MainActivity a, Game g, Section advanced, Runnable again) {
+        String id = g.titleId;
+        String[] icons = {"💡", "🌿", "🧮", "🎞️", "🔥", "📏"};
+        for (int i = 0; i < ZeldaOptions.ALL.length; i++) { ZeldaOptions.Opt o = ZeldaOptions.ALL[i];
+            advanced.add(new Ui.Setting(a, icons[i % icons.length], o.title, v -> radio(a, o, id, again)).value(o.line(a, id)).chevron(a)); }
+        // 296 E3/E4: "Live performance" moved here from the in-game panel (one place): draw distance and fog at the cut (DM_OOT_*), kept for the next start
+        String[] ddv = {"40", "80", "100", "120", "150", "300", ""}, ddn = {Tx.s(R.string.ui296_dd_very_short), Tx.s(R.string.ui296_dd_short), "100", "120",
+                Tx.s(R.string.ui296_dd_medium), Tx.s(R.string.ui296_dd_long), Tx.s(R.string.game_auto)};
+        String dd = AdvancedSettings.effective(a, "DM_OOT_DRAW_DISTANCE", id);
+        int di = Math.max(0, java.util.Arrays.asList(ddv).indexOf(dd == null ? "" : dd));
+        if (java.util.Arrays.asList(ddv).indexOf(dd == null ? "" : dd) < 0) di = ddv.length - 1;
+        int fdi = di;
+        advanced.add(new Ui.Setting(a, "🔭", Tx.s(R.string.ui296_live_draw_distance), v -> new PadFocus.Builder(a).setTitle(Tx.s(R.string.ui296_live_draw_distance))
+                .setSingleChoiceItems(ddn, fdi, (d, w) -> { AdvancedSettings.set(a, "DM_OOT_DRAW_DISTANCE", id, ddv[w].isEmpty() ? null : ddv[w]); d.dismiss(); again.run(); })
+                .setNegativeButton(Tx.s(R.string.common_cancel), null).show()).value(ddn[di]).note(Tx.s(R.string.ui296_live_note)).chevron(a));
+        String[] fv = {"", "1", "2", "3"}, fn = {Tx.s(R.string.game_off), Tx.s(R.string.ui296_light), Tx.s(R.string.ui296_medium), Tx.s(R.string.ui296_strong)};
+        String fc = AdvancedSettings.effective(a, "DM_OOT_FOG_AT_CUT", id);
+        int fi = Math.max(0, java.util.Arrays.asList(fv).indexOf(fc == null ? "" : fc));
+        advanced.add(new Ui.Setting(a, "🌫️", Tx.s(R.string.ui296_live_fog), v -> new PadFocus.Builder(a).setTitle(Tx.s(R.string.ui296_live_fog))
+                .setSingleChoiceItems(fn, fi, (d, w) -> { AdvancedSettings.set(a, "DM_OOT_FOG_AT_CUT", id, w == 0 ? null : fv[w]); d.dismiss(); again.run(); })
+                .setNegativeButton(Tx.s(R.string.common_cancel), null).show()).value(fn[fi]).chevron(a));
+        advanced.add(new Ui.Setting(a, "↩️", Words.s("gs_zelda_reset", "Restore Zelda defaults"), v -> {
+            java.util.List<String> bad = ZeldaDefaults.conflicts(Prefs.gameEnv(a, id));
+            new PadFocus.Builder(a).setTitle(Words.s("gs_zelda_reset", "Restore Zelda defaults"))
+                    .setMessage(Words.s("gs_zelda_reset_line", "Distance 150, fog at the cut, foliage 35, LOD 0.75, shadows 100, Handheld 720p 1x FSR1, light VRS, occlusion Off, full plants, clock floor Automatic.")
+                            + (bad.isEmpty() ? "" : Words.s("gs_zelda_reset_removes", "\n\nRemoves from Extra environment:\n") + String.join("\n", bad)))
+                    .setPositiveButton(Tx.s(R.string.game_reset), (x, w) -> {
+                        if (!bad.isEmpty()) Prefs.gameEnv(a, id, ZeldaDefaults.withoutConflicts(Prefs.gameEnv(a, id)));
+                        ZeldaDefaults.extras(Prefs.of(a), id, ZeldaDefaults.BASE); again.run(); })
+                    .setNegativeButton(Tx.s(R.string.common_cancel), null).show(); }).chevron(a));
     }
 
     /** A phone: the sections one under the other, each a label over its card and its line; Advanced folded under its label until opened (Show / Hide) */
@@ -421,9 +684,9 @@ final class GameSettings {
             Runnable show = () -> {
                 s.rows.setVisibility(advancedOpen ? View.VISIBLE : View.GONE);
                 sum.setText(advancedOpen ? s.info : s.info + " " + String.join(", ", s.titles) + ".");
-                act.setText(advancedOpen ? "Hide" : "Show " + s.titles.size());
+                act.setText(advancedOpen ? Tx.s(R.string.common_hide) : Tx.s(R.string.game_show_n, s.titles.size()));
                 ch.setRotation(advancedOpen ? -90 : 90);
-                head.setContentDescription(advancedOpen ? "Hide Advanced" : "Show Advanced, " + s.titles.size() + " settings");
+                head.setContentDescription(advancedOpen ? Tx.s(R.string.game_hide_advanced) : Tx.n(R.plurals.game_show_advanced_n_settings, s.titles.size(), s.titles.size()));
             };
             head.setOnClickListener(v -> { advancedOpen = !advancedOpen; show.run(); });
             show.run();
@@ -431,30 +694,83 @@ final class GameSettings {
         if (reset != null) Ui.add(content, reset, 20, Ui.wrap());
     }
 
-    /** A wide window: a rail of the sections at the left, the one picked at the right (its label, its card, its line), like a settings app */
-    private static void rail(MainActivity a, LinearLayout content, Section[] all, View reset, Runnable again) {
-        Section cur = null;
-        for (Section s : all) if (!s.empty() && s.key.equals(shown)) cur = s;
-        if (cur == null) for (Section s : all) if (!s.empty()) { cur = s; break; }
-        if (cur == null) return;
-        LinearLayout body = Ui.add(content, Ui.row(a), 16);
-        body.setGravity(Gravity.TOP);
-        LinearLayout nav = new LinearLayout(a);
-        nav.setOrientation(LinearLayout.VERTICAL);
-        for (Section s : all) {
-            if (s.empty()) continue;
-            Ui.add(nav, Ui.navItem(a, s.emoji, s.label, s == cur, v -> { shown = s.key; again.run(); }), 2);
+    /**
+     * The top bar of a game's page, wide or narrow: Back, the game's picture and its name (with its version and publisher once read) in 48 dp; on a narrow window
+     * Play ends the bar (a wide window has it in the left column)
+     */
+    private static void topBar(MainActivity a, LinearLayout outer, Game g, boolean play, Runnable close) {
+        LinearLayout bar = Ui.row(a);
+        bar.addView(Ui.back(a, v -> close.run()), new LinearLayout.LayoutParams(Ui.dp(a, 44), Ui.dp(a, 44)));
+        TextView tile = Ui.tile(a, g.name, 40);
+        tile.setTextSize(18);
+        ((LinearLayout.LayoutParams) tile.getLayoutParams()).setMarginStart(Ui.dp(a, 12));
+        bar.addView(tile);
+        LinearLayout names = new LinearLayout(a);
+        names.setOrientation(LinearLayout.VERTICAL);
+        names.setPadding(Ui.dp(a, 10), 0, 0, 0);
+        TextView name = Ui.text(a, g.name, play ? 16 : 17, R.color.bn_text, 800);
+        name.setMaxLines(play ? 2 : 1);   // Play ends a narrow bar: the name may take two lines
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setAccessibilityHeading(true);
+        names.addView(name);
+        TextView meta = Ui.small(a, "");
+        meta.setTextSize(11);
+        meta.setSingleLine(true);
+        meta.setVisibility(View.GONE);
+        names.addView(meta);
+        bar.addView(names, Ui.weight());
+        if (play) {   // Play: a round banana button, so the name keeps the room
+            ImageView b = new ImageView(a);
+            b.setImageDrawable(Ui.icon(a, R.drawable.ic_play, R.color.bn_on_banana));
+            b.setPadding(Ui.dp(a, 10), Ui.dp(a, 10), Ui.dp(a, 6), Ui.dp(a, 10));   // the triangle looks centred a little right of its box
+            b.setBackground(Ui.round(Ui.col(a, R.color.bn_banana), Ui.dp(a, 999), 0, 0));
+            b.setContentDescription(Tx.s(R.string.common_play));
+            b.setTooltipText(Tx.s(R.string.common_play));
+            b.setClickable(true);
+            b.setFocusable(true);
+            b.setOnClickListener(v -> a.launch(g));
+            LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(Ui.dp(a, 44), Ui.dp(a, 44));
+            pl.setMarginStart(Ui.dp(a, 8));
+            bar.addView(b, pl);
         }
-        body.addView(nav, new LinearLayout.LayoutParams(Ui.dp(a, 210), ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout right = new LinearLayout(a);
-        right.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams rp = Ui.weight();
-        rp.setMarginStart(Ui.dp(a, 20));
-        body.addView(right, rp);
-        right.addView(Ui.section(a, cur.label));
-        Ui.add(right, cur.rows, 6);
-        if (cur.info != null) info(a, right, cur.info);
-        if (reset != null) Ui.add(right, reset, 20, Ui.wrap());
+        outer.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(a, 48)));
+        boolean ownCover = Covers.show(tile, g);   // the player's own cover wins over the game's icon
+        GameMeta.loadControl(new File(g.gameDir), Edition.control(a, g), m -> {
+            if (m.icon != null && !ownCover) Ui.tileIcon(tile, m.icon);
+            String l = m.line();
+            if (l != null) { meta.setText(l); meta.setVisibility(View.VISIBLE); }
+        });
+    }
+
+    /**
+     * A wide window: a left column with Back and Play, the game's picture, name and version, and the tabs as a list; the right pane (MainActivity.newPane, which
+     * scrolls on its own) is returned for the tab's page
+     */
+    private static LinearLayout split(MainActivity a, LinearLayout outer, Game g, boolean play, String[] keys, String[] labels, int sel, Runnable close) {
+        topBar(a, outer, g, false, close);   // Back, the game's picture and its name; under it the left column and the page
+        LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        Ui.add(outer, body, 8, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout left = new LinearLayout(a);
+        left.setOrientation(LinearLayout.VERTICAL);
+        android.widget.ScrollView ls = new android.widget.ScrollView(a);
+        ls.setVerticalScrollBarEnabled(false);
+        ls.addView(left);
+        body.addView(ls, new LinearLayout.LayoutParams(Ui.dp(a, 180), ViewGroup.LayoutParams.MATCH_PARENT));
+        if (play) {
+            android.widget.Button b = Ui.button(a, Tx.s(R.string.common_play), Ui.Kind.PRIMARY, v -> a.launch(g));
+            b.setCompoundDrawablesRelativeWithIntrinsicBounds(Ui.icon(a, R.drawable.ic_play, R.color.bn_on_banana), null, null, null);
+            b.setCompoundDrawablePadding(Ui.dp(a, 4));
+            left.addView(b, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(a, 44)));
+        }
+        for (int k = 0; k < keys.length; k++) {
+            int i2 = k;
+            String e = keys[k].equals(PERFORMANCE) ? "\u26A1" : keys[k].equals(GAME) ? "\uD83C\uDFAE" : keys[k].equals(SAVES) ? "\uD83D\uDCBE" : "\uD83D\uDCE6";
+            TextView n = Ui.navItem(a, e, labels[k], k == sel, v -> { tab = keys[i2]; a.gameSettingsTop(); });
+            n.setMinHeight(Ui.dp(a, 38));
+            Ui.add(left, n, k == 0 ? 10 : 0);
+        }
+        return a.newPane(body);
     }
 
     /** The small line under a section's card */
@@ -473,26 +789,32 @@ final class GameSettings {
 
     /** A row whose value may end in "· needs Prepare again" (presetValue, sceneValue): the value alone, and why on a line of its own: the 3D scene sizes are made from the game's files at Prepare */
     private static Ui.Setting prepared(Ui.Setting s, String v) {
-        String tail = " \u00b7 needs Prepare again";
+        String tail = Tx.s(R.string.game_needs_prepare_again_tail);
         boolean need = v.endsWith(tail);
         s.value(need ? v.substring(0, v.length() - tail.length()) : v);
-        return s.status(need ? "Needs Prepare again: makes this 3D scene size from your game files (Storage › Prepare again)" : null);
+        return s.status(need ? Tx.s(R.string.game_needs_prepare_again_makes_this) : null);
     }
 
     /** Dynamic resolution's value: Off, or the range the render size moves in (Prefs.DRS_NAMES: the lowest size, as % of the window; always up to 100 %) */
-    static String drsValue(int i) { return i <= 0 ? "Off" : "Between " + Prefs.DRS_NAMES[i] + " and 100% of the window"; }
+    static String drsValue(int i) { return i <= 0 ? Tx.s(R.string.game_off) : Tx.s(R.string.game_drs_between, Prefs.DRS_NAMES[i]); }
 
     /** A list's choice without its explanation in brackets, as a row's value ("FSR 1 (sharp, fast)" reads "FSR 1"); the list shows it whole */
     static String shortName(String s) { int i = s.indexOf(" ("); return i > 0 ? s.substring(0, i) : s; }
 
     /** The GPU driver row's value: System, or the installed driver's name and version */
-    static String driverShort(MainActivity a, String id) { GpuDriver.Info i = GpuDriver.selected(a, id); return i == null ? "System" : i.label(); }
+    /** Titles that run much slower on a Mesa (Turnip) driver than on Qualcomm's: Ocarina of Time, 1.5-2x slower in the phone measurements of 2026-11-12 (dm/games/0400486024DEC000/README.md "Recommended
+     *  settings on Qualcomm phones"). Per game on purpose: a warning, not a block; other games are not compared */
+    private static final java.util.Set<String> TURNIP_SLOW = java.util.Collections.singleton("0400486024DEC000");
+    static String TURNIP_SLOW_NOTE() { return Tx.s(R.string.game_turnip_slow_note); }
+    static boolean slowOnTurnip(MainActivity a, String id) { GpuDriver.Info i = GpuDriver.selected(a, id); return i != null && TURNIP_SLOW.contains(id) && GpuDriver.isMesa(i); }
+
+    static String driverShort(MainActivity a, String id) { GpuDriver.Info i = GpuDriver.selected(a, id); return i == null ? Tx.s(R.string.common_system) : i.label(); }
 
     /** The Performance tab's chip: the GPU (GLES's renderer, GpuGl) and the driver this game starts with (an installed one's name, else the system driver's from the kept facts) */
     static String chipText(MainActivity a, String id) {
         GpuDriver.Info i = GpuDriver.selected(a, id);
-        String d = i != null ? i.label() : Readiness.driverWord(Prefs.facts(a, Recommend.SYSTEM));
-        if (d == null) d = "System driver";
+        String d = i != null ? i.label() + (slowOnTurnip(a, id) ? Tx.s(R.string.game_low_performance_here) : "") : Readiness.driverWord(Prefs.facts(a, Recommend.SYSTEM));
+        if (d == null) d = Tx.s(R.string.game_system_driver_2);
         String n = GpuGl.name();
         return n != null ? n + " · " + d : d;
     }
@@ -527,8 +849,20 @@ final class GameSettings {
         if (id.equals(renderNoteFor)) { s.info = s.info == null ? l.restartNote : l.restartNote + " " + s.info; renderNoteFor = null; }   // first in the line under the card
     }
     static int indexOfPct(int pct) { for (int i = 0; i < Profile.RENDER_PCTS.length; i++) if (Profile.RENDER_PCTS[i] == pct) return i; return -1; }
+    /** "As in Settings: x" while the game has no value of its own, else the value */
+    static String ownLabel(boolean own, String value) { return own ? value : Tx.s(R.string.game_as_in_settings, value); }
+
+    /** A choice list whose first entry is Default (Settings: x), which removes the game's own value (picked gets -1); checked -1: no own value */
+    private static void ownChoice(MainActivity a, Game g, String title, String[] names, int checked, String settingsValue, java.util.function.IntConsumer picked, Runnable done) {
+        String[] labels = new String[names.length + 1];
+        labels[0] = Tx.s(R.string.game_default_settings_value, settingsValue);
+        System.arraycopy(names, 0, labels, 1, names.length);
+        new PadFocus.Builder(a).setTitle(title + " · " + g.name).setSingleChoiceItems(labels, checked + 1, (x, w) -> { picked.accept(w - 1); x.dismiss(); done.run(); })
+                .setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+    }
+
     private static void radio(MainActivity a, String title, String[] labels, int checked, java.util.function.IntConsumer picked) {
-        new AlertDialog.Builder(a).setTitle(title).setSingleChoiceItems(labels, checked, (x, w) -> { dev.peanuts.ui.Feel.picked(x); x.dismiss(); picked.accept(w); }).setNegativeButton("Cancel", null).show();   // PEANUTS: Feel.picked, the choice's haptic (a plain AlertDialog: PadFocus.Builder's hook does not see it)
+        new AlertDialog.Builder(a).setTitle(title).setSingleChoiceItems(labels, checked, (x, w) -> { x.dismiss(); picked.accept(w); }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
 
     static String windowLabel(MainActivity a, String id) {
@@ -540,15 +874,8 @@ final class GameSettings {
     }
 
     static String capLabel(MainActivity a, String id) {
-        if (!Prefs.limited(id) && Prefs.ownRate(a, id)) return "Game owned";
-        if (Prefs.limited(id)) {   // PEANUTS: a stored 90 or 120 the display cannot show is kept, the game runs at the display's highest rate (fps cap audit B5)
-            int v = Prefs.paceCap(a, id), hz = Prefs.displayMaxHz(a);
-            return Prefs.paceLabel(v) + (FrameRateCaps.onScreen(v, hz) != v ? ", runs at " + FrameRateCaps.limitRate(v, hz) + " fps on this screen" : "");
-        }
-        int v = Prefs.fpsCap(a, id);
-        Profile p = Profile.of(id);
-        if (v < 0 && p != null && p.fpsTarget > 0) return p.fpsTarget + " fps";   // PEANUTS: the profile's own target, which the game starts at (fps cap audit B3)
-        return MainActivity.capLabel(v);
+        String l = Prefs.limited(id) ? Prefs.paceLabel(id, Prefs.paceCap(a, id)) : MainActivity.capLabel(Prefs.fpsCap(a, id));
+        return l;
     }
 
     /** Registers a row of a recommended setting: refresh gives it its tag and its "Recommended: …" line */
@@ -557,8 +884,8 @@ final class GameSettings {
     /** A recommended setting's row: the tag before its value (Recommend.tag: Recommended, or Changed in the warning tint) and, when changed, a muted "Recommended: <short name>" line */
     static void decorate(MainActivity a, String id, Ui.Setting row, Recommend.State st) {
         String t = Recommend.tag(st);
-        row.tag(a, t, "Changed".equals(t));
-        row.note(st.changed() ? "Recommended: " + Prefs.recName(a, id, st.setting, st.recommended) : null);
+        row.tag(a, t, st.changed());
+        row.note(st.changed() ? Tx.s(R.string.game_recommended_colon, Prefs.recName(a, id, st.setting, st.recommended)) : null);
     }
 
     static final String[] GPU_TS = {"segment", "submission"};
@@ -568,7 +895,7 @@ final class GameSettings {
     static String gpuTsLabel(MainActivity a, String id) {
         String m = Prefs.gpuTs(a, id);
         Profile p = Profile.of(id);
-        return m != null ? gpuTsName(m) : "Game default · " + gpuTsName(p == null ? "submission" : p.gpuTs);
+        return m != null ? gpuTsName(m) : Tx.s(R.string.game_game_default_dot, gpuTsName(p == null ? "submission" : p.gpuTs));
     }
 
     /**
@@ -578,14 +905,13 @@ final class GameSettings {
      */
     private static void gpuTiming(MainActivity a, Game g, Runnable done) {
         Profile p = Profile.of(g.titleId);
-        String[] labels = {"Game default (" + gpuTsName(p == null ? "submission" : p.gpuTs) + ")", "Per segment", "Per submission"};
+        String[] labels = {Tx.s(R.string.game_game_default_name, gpuTsName(p == null ? "submission" : p.gpuTs)), Tx.s(R.string.game_per_segment), Tx.s(R.string.game_per_submission)};
         String m = Prefs.gpuTs(a, g.titleId);
         int checked = m == null ? 0 : 1 + Math.max(0, Arrays.asList(GPU_TS).indexOf(m));
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         AlertDialog[] d = new AlertDialog[1];
-        box.addView(Ui.small(a, "Per segment: the game's timestamps see the real GPU time, so its dynamic resolution can adapt. Per submission: one time for the whole "
-                + "submission (the older behaviour). A DM_NVN_GPU_TS line in env.txt wins."));
+        box.addView(Ui.small(a, Tx.s(R.string.game_gpu_timing_explain)));
         android.widget.RadioGroup rg = new android.widget.RadioGroup(a);
         for (int k = 0; k < labels.length; k++) {
             android.widget.RadioButton rb = new android.widget.RadioButton(a);
@@ -600,7 +926,7 @@ final class GameSettings {
             done.run();
         });
         Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "GPU timing · " + g.name, box).setNegativeButton("Cancel", null).show();
+        d[0] = Ui.sheet(a, Tx.s(R.string.game_title_for, Tx.s(R.string.game_gpu_timing), g.name), box).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
 
     /** The pack's scene_res rows (Pack.scenes), empty without a pack or from one that cannot be read */
@@ -611,12 +937,12 @@ final class GameSettings {
 
     /** Game settings' value of Resolution: the preset in force with its window and 3D scene, Advanced with its two values; and Prepare again when the pack lacks the overlay */
     private static String presetValue(MainActivity a, Game g, List<ResPresets.Preset> ps, String rc, boolean simple) {
-        if (ResPresets.ADVANCED.equals(rc)) return simple ? "Custom setup (window and 3D scene set apart)" : "Advanced: window and 3D scene apart";
+        if (ResPresets.ADVANCED.equals(rc)) return simple ? "Custom setup (window and 3D scene set apart)" : Tx.s(R.string.game_advanced_window_and_3d_scene);
         ResPresets.Preset p = ResPresets.of(ps, rc);
         if (p == null) return "";
         String l = ResPresets.label(ps, rc);
         File pd = g.packDir != null ? new File(g.packDir) : null;
-        return !p.overlay() || SceneRes.overlay(packScenes(g), pd, p.id) != null ? l : l + " \u00b7 needs Prepare again";
+        return !p.overlay() || SceneRes.overlay(packScenes(g), pd, p.id) != null ? l : l + Tx.s(R.string.game_needs_prepare_again_tail);
     }
 
     /**
@@ -634,15 +960,15 @@ final class GameSettings {
         box.setOrientation(LinearLayout.VERTICAL);
         AlertDialog[] d = new AlertDialog[1];
         boolean simple = Prefs.simpleRes(a, g.titleId);
-        box.addView(Ui.small(a, ResPresets.NOTE + " Menus and text follow the window. Sizes marked about are estimates. The 3D pictures are made from your game files when the game is prepared."));
+        box.addView(Ui.small(a, ResPresets.NOTE + " " + Tx.s(R.string.game_window_note_tail)));
         android.widget.RadioGroup rg = new android.widget.RadioGroup(a);
         for (int k = 0; k <= (simple ? ps.size() - 1 : ps.size()); k++) {   // the tester rows add Advanced after the presets
             android.widget.RadioButton rb = new android.widget.RadioButton(a);
             if (k < ps.size()) {
                 ResPresets.Preset p = ps.get(k);
                 boolean missing = p.overlay() && SceneRes.overlay(rows, pd, p.id) == null;
-                rb.setText(ResPresets.itemText(p, k == 0, p.id.equals(recPreset)) + (missing ? " \u00b7 needs Prepare again" : ""));
-            } else rb.setText("Advanced (for testers)\nwindow and 3D scene set apart");
+                rb.setText(ResPresets.itemText(p, k == 0, p.id.equals(recPreset)) + (missing ? Tx.s(R.string.game_needs_prepare_again) : ""));
+            } else rb.setText(Tx.s(R.string.game_advanced_for_testers_nwindow_and));
             rb.setId(k + 1);
             rg.addView(rb);
         }
@@ -656,7 +982,7 @@ final class GameSettings {
             done.run();
         });
         Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "Resolution \u00b7 " + g.name, box).setNegativeButton("Cancel", null).show();
+        d[0] = Ui.sheet(a, Tx.s(R.string.game_title_for, Tx.s(R.string.common_resolution), g.name), box).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
 
     /** Game settings' value of Advanced › 3D scene: the choice's label, and when the pack has no overlay for it (made before the option, or the pack step refused the palette), what to do */
@@ -665,7 +991,7 @@ final class GameSettings {
         SceneRes.Preset p = SceneRes.of(ps, choice);
         if (p == null || p.arg()) return label;   // game arguments (scene_arg) need nothing from Prepare
         File pd = g.packDir != null ? new File(g.packDir) : null;
-        return SceneRes.overlay(ps, packScenes(g), pd, choice) != null ? label : label + " · needs Prepare again";
+        return SceneRes.overlay(ps, packScenes(g), pd, choice) != null ? label : label + Tx.s(R.string.game_needs_prepare_again_tail);
     }
 
     /**
@@ -677,7 +1003,7 @@ final class GameSettings {
         List<SceneRes.Preset> ps = SceneRes.presets(Profile.of(g.titleId));
         if (ps.isEmpty()) return;
         String[] labels = new String[ps.size() + 1];
-        labels[0] = "Game default (its own dynamic resolution)";
+        labels[0] = Tx.s(R.string.game_game_default_its_own_dynamic);
         for (int k = 0; k < ps.size(); k++) labels[k + 1] = ps.get(k).label;
         SceneRes.Preset cur = SceneRes.of(ps, Prefs.sceneRes(a, g.titleId));
         LinearLayout box = new LinearLayout(a);
@@ -685,10 +1011,8 @@ final class GameSettings {
         AlertDialog[] d = new AlertDialog[1];
         boolean args = ps.stream().allMatch(SceneRes.Preset::arg);
         box.addView(Ui.small(a, args
-                ? "The 3D scene as a share of the picture, set through the game's own settings: higher is sharper and slower, menus and text stay sharp. "
-                  + "Sizes are the most the game draws; under load its dynamic resolution lowers them. Applies at the next start. A DM_GAME_ARGS_ADD line in env.txt wins."
-                : "The 3D scene as a scale of the window's upscaler output, before the upscaler takes it to the window: lower is faster and softer. Menus and text stay sharp. "
-                  + "Made from your game files when the game is prepared; applies at the next start. A DM_ROMFS_OVERLAY line in env.txt wins."));
+                ? Tx.s(R.string.game_scene_args_explain)
+                : Tx.s(R.string.game_scene_overlay_explain)));
         android.widget.RadioGroup rg = new android.widget.RadioGroup(a);
         for (int k = 0; k < labels.length; k++) {
             android.widget.RadioButton rb = new android.widget.RadioButton(a);
@@ -704,7 +1028,7 @@ final class GameSettings {
             done.run();
         });
         Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "3D scene · " + g.name, box).setNegativeButton("Cancel", null).show();
+        d[0] = Ui.sheet(a, Tx.s(R.string.game_title_for, Tx.s(R.string.game_3d_scene), g.name), box).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
 
     static String phoneTag() { return java.util.Locale.getDefault().toLanguageTag(); }
@@ -716,11 +1040,11 @@ final class GameSettings {
         System.arraycopy(GameLanguage.NAMES, 0, labels, 1, GameLanguage.NAMES.length);
         String m = Prefs.gameLang(a, g.titleId);
         int checked = m == null ? 0 : 1 + Math.max(0, Arrays.asList(GameLanguage.CODES).indexOf(m));
-        new PadFocus.Builder(a).setTitle("Game language · " + g.name).setSingleChoiceItems(labels, checked, (x, w) -> {
+        new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.game_game_language), g.name)).setSingleChoiceItems(labels, checked, (x, w) -> {
             Prefs.gameLang(a, g.titleId, w == 0 ? null : GameLanguage.CODES[w - 1]);
             x.dismiss();
             done.run();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
 
     /** A choice made under Advanced (a game with presets) stores Advanced, so the choices are not taken for a preset they happen to match (ResPresets.current) */
@@ -729,7 +1053,7 @@ final class GameSettings {
     }
 
     /** The window list's title: Window under a game's Advanced (it has presets), Resolution otherwise */
-    private static String windowTitle(Game g) { return ResPresets.presets(Profile.of(g.titleId)).isEmpty() ? "Resolution" : "Window"; }
+    private static String windowTitle(Game g) { return ResPresets.presets(Profile.of(g.titleId)).isEmpty() ? Tx.s(R.string.render_res_title) : Tx.s(R.string.game_window); }
 
     private static void resolution(MainActivity a, Game g, Runnable done) {
         Profile mp = Profile.of(g.titleId);
@@ -741,11 +1065,11 @@ final class GameSettings {
                 keepAdvanced(a, g);
                 x.dismiss();
                 done.run();
-            }).setNegativeButton("Cancel", null).show();
+            }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
             return;
         }
         String[] labels = new String[Prefs.WINDOWS.length + 1];
-        labels[0] = "Default (" + Prefs.windowName(Prefs.defaultWindow(a, g.titleId), false) + ")";
+        labels[0] = Tx.s(R.string.game_default_value, Prefs.windowName(Prefs.defaultWindow(a, g.titleId), false));
         { Profile lp = Profile.of(g.titleId); for (int li = 0; li < Prefs.WINDOWS.length; li++) labels[li + 1] = lp != null ? lp.windowLabel(Prefs.WINDOWS[li], Prefs.WINDOW_NAMES[li]) : Prefs.WINDOW_NAMES[li]; }   // a choice the game draws at another size says so (Profile.windowLabel)
         int checked = Prefs.ownWindow(a, g.titleId) ? 1 + Math.max(0, Arrays.asList(Prefs.WINDOWS).indexOf(Prefs.gameWindow(a, g.titleId))) : 0;
         new PadFocus.Builder(a).setTitle(windowTitle(g) + " · " + g.name).setSingleChoiceItems(labels, checked, (x, w) -> {
@@ -753,83 +1077,73 @@ final class GameSettings {
             keepAdvanced(a, g);
             x.dismiss();
             done.run();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
 
     /** Display: Fit keeps the game's 16:9 picture with bars on a screen of another shape; Stretch fills the screen (DM_VK_STRETCH), the touch mapping with it */
-    // PEANUTS begin: Display › Fill. A game whose view follows the picture's shape (aspect or aspect_plan rows) draws for the screen's own shape, so the picture
-    // fills the screen with nothing stretched and no bars. It is Aspect ratio's Screen shape under another name (the same stored choice, ScreenShape.CHOICE), read at the
-    // game's start; Fit and Stretch leave that choice, and a fixed Aspect ratio shape stays what it was.
-    static final String FILL_NAME = "Fill the screen (the game draws for this screen's shape; from the next start)";
-    // Fill only for the pack's own main build (Profile.fillable, issue #362): a profile whose aspect_plan rows are for another version (Breath of the Wild's are
-    // 1.6.0's) offered it, and the game then started at 16:9
-    static boolean fillable(Profile p, String mainBuild) { return p != null && p.fillable(mainBuild); }
-    static boolean fillable(android.content.Context a, String id) { return fillable(Profile.of(id), mainBuild(a, id)); }
-    static boolean filling(android.content.Context a, String id) { return fillable(a, id) && ScreenShape.CHOICE.equals(Prefs.aspect(a, id)); }
-    /** The main build of the title's pack (BuildCheck.builds; its list entry played last), null when there is none or it cannot be read */
-    static String mainBuild(android.content.Context a, String id) {
-        Game hit = null;
-        for (Game g : Game.load(a)) if (g.titleId.equalsIgnoreCase(id) && (hit == null || g.used > hit.used)) hit = g;
-        return hit == null ? null : mainBuild(hit);
+    private static void display(MainActivity a, Game g, Runnable done) {   // Fit / Stretch: Default (Settings' choice) first, then the game's own
+        ownChoice(a, g, Tx.s(R.string.common_display), Tx.arr(R.array.arr_display), Prefs.ownStretch(a, g.titleId) ? (Prefs.stretch(a, g.titleId) ? 1 : 0) : -1,
+                  Tx.arr(R.array.arr_display)[Prefs.stretch(a) ? 1 : 0], w -> Prefs.stretchOwn(a, g.titleId, w < 0 ? null : w == 1), done);
     }
-    static String mainBuild(Game g) {
-        if (g == null || g.packDir == null || g.packDir.isEmpty()) return null;
-        try {
-            return BuildCheck.builds(Pack.read(new File(g.packDir))).get("main");
-        } catch (java.io.IOException | RuntimeException e) {
-            return null;   // no pack yet, or not readable: Fill is offered as the profile has it
-        }
+
+    /** The Picture size choices, largest first ("100 %" … PictureFit.SIZE_MIN), and the index of a size among them (Settings uses them too) */
+    static String[] sizeNames() {
+        String[] n = new String[PictureFit.steps() + 1];
+        for (int i = 0; i < n.length; i++) n[i] = sizeOfIndex(i) + " %";
+        return n;
     }
-    static String displayLabel(android.content.Context a, String id) { return filling(a, id) ? "Fill the screen" : Prefs.DISPLAY_NAMES[Prefs.stretch(a, id) ? 1 : 0]; }
-    /** Display's choice w: 0 Fit, 1 Stretch, 2 Fill (a fillable game only). The dialog below and the adb control's set display (dev.peanuts.ctl.Up) both store it here */
-    static void setDisplay(android.content.Context a, String id, int w) {
-        Prefs.stretch(a, id, w == 1);
-        if (w == 2) Prefs.aspect(a, id, ScreenShape.CHOICE);   // Fill
-        else if (filling(a, id)) Prefs.aspect(a, id, null);   // Fit or Stretch after Fill: the game as shipped again
+    static int sizeOfIndex(int i) { return PictureFit.sizeOfChoice(i); }
+    static int sizeIndex(int pct) { return PictureFit.choiceOfSize(pct); }
+
+    /** The overlay row's value: Off, or On with how many of its items */
+    static String overlayValue(android.content.Context a, String id) {
+        if (!Prefs.overlay(a, id)) return Tx.s(R.string.game_off);
+        int n = 0;
+        for (String k : Prefs.OVERLAY_KEYS) if (Prefs.overlayItem(a, k, id)) n++;
+        return Tx.s(R.string.home_on_n_of_m_items, n, Prefs.OVERLAY_KEYS.length);
     }
-    // PEANUTS end
-    private static void display(MainActivity a, Game g, Runnable done) {
-        boolean fill = fillable(Profile.of(g.titleId), mainBuild(g));   // PEANUTS: a third choice for a game that can fill (this pack's build, #362)
-        boolean guess = fill && Profile.of(g.titleId).aspectUntested;   // PEANUTS: rows nobody has seen on a device (game.tsv aspect_plan_untested)
-        String[] names = fill ? new String[] {Prefs.DISPLAY_NAMES[0], Prefs.DISPLAY_NAMES[1], FILL_NAME + (guess ? ". Untested on this game: it may look wrong or not start; pick Fit to go back" : "")} : Prefs.DISPLAY_NAMES;   // PEANUTS
-        new PadFocus.Builder(a).setTitle("Display · " + g.name).setSingleChoiceItems(names, filling(a, g.titleId) ? 2 : Prefs.stretch(a, g.titleId) ? 1 : 0, (x, w) -> {   // PEANUTS: names, Fill
-            setDisplay(a, g.titleId, w);   // PEANUTS: setDisplay (Fill)
+    /** The controls look row's value: opacity and size */
+    static String touchLookValue(android.content.Context a, String id) {
+        return Tx.s(R.string.game_opacity_pct, Math.round(TouchControls.opacity(a, id) * 100)) + " · " + Tx.s(R.string.game_size_percent, Math.round(TouchControls.scale(a, id) * 100));
+    }
+
+    /**
+     * A sheet of a group of settings for this game (frame generation, the overlay, the on-screen controls' look): the same rows as Settings' and the in-game panel's, which
+     * write this game's own values; its first line says whether the game has its own or follows Settings; Use Settings' default removes the game's own (clear)
+     */
+    private static void ownSheet(MainActivity a, Game g, String title, boolean own, String settingsValue, java.util.function.Consumer<LinearLayout> rows, Runnable clear, Runnable done) {
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        Ui.add(box, Ui.small(a, own ? Tx.s(R.string.game_own_settings_note) : Tx.s(R.string.game_own_follows_settings, settingsValue)), 0);
+        rows.accept(box);
+        Ui.sheet(a, Tx.s(R.string.game_title_for, title, g.name), box).setPositiveButton(Tx.s(R.string.common_done), null)
+                .setNeutralButton(Tx.s(R.string.game_use_settings_default), (d, w) -> clear.run()).setOnDismissListener(d -> done.run()).show();
+    }
+    private static void frameGen(MainActivity a, Game g, Runnable done) {
+        String id = g.titleId;
+        ownSheet(a, g, Tx.s(R.string.settings_frame_generation), Lsfg.own(a, id), Lsfg.label(a, null),
+                 box -> Lsfg.rows(a, box, Lsfg.find(a) != null ? "" : Tx.s(R.string.game_put_dll_in_documents), () -> {}, id), () -> Lsfg.ownClear(a, id), done);
+    }
+    private static void overlay(MainActivity a, Game g, Runnable done) {
+        String id = g.titleId;
+        ownSheet(a, g, Tx.s(R.string.settings_overlay), Prefs.ownOverlay(a, id), overlayValue(a, null), box -> Overlay.rows(a, box, null, id), () -> Prefs.overlayDefault(a, id), done);
+    }
+    private static void touchLook(MainActivity a, Game g, Runnable done) {
+        String id = g.titleId;
+        ownSheet(a, g, Tx.s(R.string.settings_touch_look), TouchControls.ownLook(a, id), touchLookValue(a, null), box -> TouchControls.lookRows(a, box, id), () -> TouchControls.lookDefault(a, id), done);
+    }
+
+    private static void xbox(MainActivity a, Game g, Runnable done) {   // Default first: the game follows Settings again
+        String[] labels = new String[Tx.arr(R.array.arr_xbox).length + 1];
+        labels[0] = Tx.s(R.string.game_default_settings_value, Prefs.xboxLabel(Prefs.xboxButtons(a)));
+        System.arraycopy(Tx.arr(R.array.arr_xbox), 0, labels, 1, Tx.arr(R.array.arr_xbox).length);
+        int checked = Prefs.ownXboxButtons(a, g.titleId) ? Prefs.xboxButtons(a, g.titleId) + 1 : 0;
+        new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.settings_xbox_button_label_swap), g.name)).setSingleChoiceItems(labels, checked, (x, w) -> {
+            Prefs.xboxButtons(a, g.titleId, w == 0 ? null : w - 1);
             x.dismiss();
             done.run();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
-
-    // PEANUTS: xbox(), the Xbox button labels picker, is removed (owner 2026-11-26)
-
-    // PEANUTS begin: an option group's row (game.tsv option_group): its label, the choice (Default or a member's label) as the value, what the choice does under it, and
-    // a single-choice dialog as the Frame rate cap's; restart options only (game.py), so it applies at the next start
-    private static Ui.Setting optionGroupRow(MainActivity a, Game g, Profile prof, Profile.OptionGroup grp, File packDir, Runnable again) {
-        List<Profile.Option> members = Profile.groupMembers(prof.options, grp.name);
-        Profile.Option cur = Profile.groupChoice(prof.options, grp.name, env -> Prefs.gameOption(a, g.titleId, env));
-        Ui.Setting s = new Ui.Setting(a, optionIcon(members.get(0).env), grp.label, v -> optionGroup(a, g, prof, grp, again)).chevron(a);
-        s.value(cur == null ? "Default" : cur.label).note(cur == null ? grp.description : cur.description);
-        s.status(cur != null && !cur.isSupported(packDir) ? "Needs Prepare again: patches the game's code (Storage › Prepare again)" : null);
-        return s;
-    }
-
-    private static void optionGroup(MainActivity a, Game g, Profile prof, Profile.OptionGroup grp, Runnable done) {
-        List<Profile.Option> members = Profile.groupMembers(prof.options, grp.name);
-        Profile.Option cur = Profile.groupChoice(prof.options, grp.name, env -> Prefs.gameOption(a, g.titleId, env));
-        String[] labels = new String[members.size() + 1];
-        boolean[] enabled = new boolean[labels.length];
-        labels[0] = "Default"; enabled[0] = true;
-        int checked = 0;
-        for (int k = 0; k < members.size(); k++) {
-            labels[k + 1] = members.get(k).label; enabled[k + 1] = true;
-            if (members.get(k) == cur) checked = k + 1;
-        }
-        new PadFocus.Builder(a).setTitle(grp.label + " · " + g.name).setSingleChoiceItems(capItems(a, labels, enabled), checked, (x, w) -> {
-            Prefs.gameOptionGroup(a, g.titleId, grp.name, w == 0 ? null : members.get(w - 1).env);
-            x.dismiss();
-            done.run();
-        }).setNegativeButton("Cancel", null).show();
-    }
-    // PEANUTS end
 
     private static android.widget.ListAdapter capItems(MainActivity a, String[] labels, boolean[] enabled) {
         return new android.widget.ArrayAdapter<String>(a, android.R.layout.simple_list_item_single_choice, labels) {
@@ -843,35 +1157,20 @@ final class GameSettings {
 
     private static void cap(MainActivity a, Game g, Runnable done) {
         if (Prefs.limited(g.titleId)) {   // a frame limit, no locking (Prefs.PACE_CAPS)
-            int[] choices = FrameRateCaps.menu(), allowed = Prefs.paceCaps(g.titleId);
-            boolean[] enabled = new boolean[choices.length + 1]; enabled[0] = true;
-            String[] labels = new String[choices.length + 1];
+            String[] labels = new String[Prefs.paceChoices(g.titleId).length + 1];
             int pl = Prefs.profileLimit(g.titleId);   // the profile's own default (fps_limit), else the main screen's
             Integer rc = Prefs.recCap(a, g.titleId);
-            // PEANUTS: Describe the game-owned default for an optional presentation cap.
-            Profile p = Profile.of(g.titleId);
-            if (rc != null) labels[0] = "Recommended (" + Prefs.paceLabel(rc) + ")";
-            else if (FrameRateCaps.ownedBefore(p)) labels[0] = "Default (" + Prefs.paceLabel(FrameRateCaps.defaultLimit(p)) + ")";   // PEANUTS: opt-in present pacing and fps_owned_default: 60 fps, 30 without 60
-            else if (pl > 0) labels[0] = "Default (this game's: " + Prefs.paceLabel(Prefs.paceOf(pl)) + ")";
-            else labels[0] = "Default (Settings: " + Prefs.paceLabel(Prefs.paceOf(Prefs.fpsCap(a))) + ")";
-            int checked = 0, cur = Prefs.paceCap(a, g.titleId), hz = Prefs.displayMaxHz(a);
-            // PEANUTS: a rate the game has but this display cannot show is greyed with the reason; a stored one stays checked (it runs at the display's rate: capLabel)
-            for (int k = 0; k < choices.length; k++) {
-                boolean has = FrameRateCaps.contains(allowed, choices[k]);
-                enabled[k + 1] = has && FrameRateCaps.contains(FrameRateCaps.onScreen(allowed, hz), choices[k]);
-                labels[k + 1] = Prefs.paceLabel(choices[k]) + (enabled[k + 1] ? "" : has ? ", this screen shows up to " + FrameRateCaps.screenMax(hz) + " fps" : ", unavailable for this game");   // PEANUTS: a comma, not a middle dot (build-text-style.md)
-                if (Prefs.ownFpsCap(a, g.titleId) && choices[k] == cur) checked = k + 1;
-            }
-            new PadFocus.Builder(a).setTitle("Frame rate cap · " + g.name).setSingleChoiceItems(capItems(a, labels, enabled), checked, (x, w) -> {
-                if (!enabled[w]) return;
-                Prefs.fpsCap(a, g.titleId, w == 0 ? null : choices[w - 1]);
+            labels[0] = rc != null ? Tx.s(R.string.game_recommended_value, Prefs.paceLabel(rc)) : pl > 0 ? Tx.s(R.string.game_default_this_games, Prefs.paceLabel(Prefs.paceOf(pl))) : Tx.s(R.string.game_default_settings_value, Prefs.paceLabel(Prefs.paceOf(Prefs.fpsCap(a))));
+            int checked = 0, cur = Prefs.paceCap(a, g.titleId);
+            for (int k = 0; k < Prefs.paceChoices(g.titleId).length; k++) { labels[k + 1] = Prefs.paceLabel(g.titleId, Prefs.paceChoices(g.titleId)[k]); if (Prefs.ownFpsCap(a, g.titleId) && Prefs.paceChoices(g.titleId)[k] == cur) checked = k + 1; }
+            new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.common_frame_rate_cap), g.name)).setSingleChoiceItems(labels, checked, (x, w) -> {
+                Prefs.fpsCap(a, g.titleId, w == 0 ? null : Prefs.paceChoices(g.titleId)[w - 1]);
                 x.dismiss(); done.run();
-            }).setNegativeButton("Cancel", null).show();
+            }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
             return;
         }
-        int[] choices = FrameRateCaps.targetMenu(), offered = Prefs.offeredCaps(a, g.titleId);   // PEANUTS: 40 and 45 where the game's engine rows hold them (Prefs.offeredCaps)
-        int n = choices.length;
-        boolean[] enabled = new boolean[n + 2]; enabled[0] = enabled[1] = true;
+        Prefs.panelMaxHz(a);   // EVOLVED: 273 — 40 fps only on a 120 Hz panel
+        int n = Prefs.caps().length;
         String[] labels = new String[n + 2];
         Integer rc = Prefs.recCap(a, g.titleId);
         Profile tp = Profile.of(g.titleId);
@@ -884,18 +1183,41 @@ final class GameSettings {
         int cur = Prefs.fpsCap(a, g.titleId);
         if (own && cur < 0) checked = 1;
         for (int k = 0; k < n; k++) {
-            labels[k + 2] = (choices[k] == 0 ? "Game owned" : MainActivity.capLabel(choices[k]));   // PEANUTS: frame rate caps (0.1.8)
-            enabled[k + 2] = FrameRateCaps.contains(offered, choices[k]);
-            if (!enabled[k + 2]) labels[k + 2] += ", unavailable for this game";
-            if (own && choices[k] == cur) checked = k + 2;
+            labels[k + 2] = MainActivity.capLabel(Prefs.caps()[k]);
+            if (own && Prefs.caps()[k] == cur) checked = k + 2;
         }
-        new PadFocus.Builder(a).setTitle("Frame rate cap · " + g.name).setSingleChoiceItems(capItems(a, labels, enabled), checked, (x, w) -> {
-            if (!enabled[w]) return;
-            Prefs.fpsCap(a, g.titleId, w == 0 ? null : w == 1 ? -1 : choices[w - 2]);
+        new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.common_frame_rate_cap), g.name)).setSingleChoiceItems(labels, checked, (x, w) -> {
+            Prefs.fpsCap(a, g.titleId, w == 0 ? null : w == 1 ? -1 : Prefs.caps()[w - 2]);
             x.dismiss();
             done.run();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
+
+    // DEF-A: driver (begin) — Recommended / System / every imported driver / "Import driver…" (DriverActivity's own zip install, picked for this game)
+    static void driver(MainActivity a, Game g, Runnable done) {
+        List<GpuDriver.Info> inst = GpuDriver.installed(a);
+        GpuDriver.Info def = GpuDriver.selected(a);
+        List<String> labels = new ArrayList<>();
+        String rd = Prefs.recommendedDriver(a, g.titleId);   // the first choice is this phone's recommended driver when there is one (Prefs.recommendedDriver)
+        labels.add(rd != null ? Tx.s(R.string.game_recommended_value, Prefs.recName(a, g.titleId, Recommend.DRIVER, Recommend.SYSTEM.equals(rd) ? "system" : rd)) : Tx.s(R.string.game_default_main_screens, def == null ? Tx.s(R.string.common_system) : def.label()));
+        labels.add(Tx.s(R.string.game_system_the_phone_s_own));
+        String c = GpuDriver.choice(a, g.titleId);
+        int checked = c == null ? 0 : c.equals(GpuDriver.SYSTEM) ? 1 : 0;
+        for (int k = 0; k < inst.size(); k++) {
+            labels.add(inst.get(k).label());
+            if (c != null && inst.get(k).dir.getName().equals(c)) checked = k + 2;
+        }
+        int imp = labels.size();
+        labels.add(Tx.s(R.string.def_a_import_driver));
+        new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.common_gpu_driver), g.name)).setSingleChoiceItems(labels.toArray(new String[0]), checked, (x, w) -> {
+            x.dismiss();
+            if (w == imp) { dev.peanuts.ui.DriverActivity.importForGame(a, g.titleId, g.name); return; }   // installed and picked for this game there; Back returns here
+            GpuDriver.choice(a, g.titleId, w == 0 ? null : w == 1 ? GpuDriver.SYSTEM : inst.get(w - 2).dir.getName());
+            if (slowOnTurnip(a, g.titleId)) Toast.makeText(a, TURNIP_SLOW_NOTE(), Toast.LENGTH_LONG).show();
+            done.run();
+        }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+    }
+    // DEF-A: driver (end)
 
     private static void env(MainActivity a, Game g, Runnable done) {
         EditText t = new EditText(a);
@@ -907,16 +1229,16 @@ final class GameSettings {
         t.setText(Prefs.gameEnv(a, g.titleId));
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(Ui.small(a, "KEY=VALUE lines for the host, one a line (# starts a comment). They come after env.txt and win over it, for " + g.name + " only."));
+        box.addView(Ui.small(a, Tx.s(R.string.game_extra_env_explain, g.name)));
         Ui.add(box, t, 8);
-        Ui.sheet(a, "Extra environment · " + g.name, box).setPositiveButton("Save", (x, w) -> { Prefs.gameEnv(a, g.titleId, t.getText().toString()); done.run(); })
-                .setNeutralButton("Clear", (x, w) -> { Prefs.gameEnv(a, g.titleId, null); done.run(); }).setNegativeButton("Cancel", null).show();
+        Ui.sheet(a, Tx.s(R.string.game_title_for, Tx.s(R.string.game_extra_environment), g.name), box).setPositiveButton(Tx.s(R.string.game_save), (x, w) -> { Prefs.gameEnv(a, g.titleId, t.getText().toString()); done.run(); })
+                .setNeutralButton(Tx.s(R.string.game_clear), (x, w) -> { Prefs.gameEnv(a, g.titleId, null); done.run(); }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
 
     static String dflt(boolean own, String v) { return v; }   // a row shows the value alone; the list's first choice says Default (Settings: …)
 
     /** The first choice of a list, which removes the game's own value: "Recommended (x)" where this phone has a recommendation (Prefs.recommended), else "Default (Settings: y)" */
-    private static String firstLabel(String recName, String settingsValue) { return recName != null ? "Recommended (" + recName + ")" : "Default (Settings: " + settingsValue + ")"; }
+    private static String firstLabel(String recName, String settingsValue) { return recName != null ? Tx.s(R.string.game_recommended_value, recName) : Tx.s(R.string.game_default_settings_value, settingsValue); }
     private static String recLabel(String[] names, String[] words, String recommended) { int i = Recommend.index(words, recommended); return i >= 0 && i < names.length ? names[i] : null; }
 
     /** A choice with firstLabel's choice first: picking it removes the game's own value (set(null)) */
@@ -925,16 +1247,27 @@ final class GameSettings {
         labels[0] = first;
         System.arraycopy(items, 0, labels, 1, items.length);
         new PadFocus.Builder(a).setTitle(title).setSingleChoiceItems(labels, own ? cur + 1 : 0, (x, w) -> { set.accept(w == 0 ? null : w - 1); x.dismiss(); done.run(); })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
 
     private static void upscaler(MainActivity a, Game g, Runnable done) {   // the Upscaler (GameUpscaler: DM_VK_NDSR and the present's scaling); the in-game panel changes it live
-        choose(a, "Upscaler · " + g.name, GameUpscaler.MODES, firstLabel(recLabel(GameUpscaler.MODES, Recommend.UPSCALERS, Prefs.rec(a, g.titleId, Recommend.UPSCALER)), GameUpscaler.MODES[GameUpscaler.mode(a)]), GameUpscaler.ownMode(a, g.titleId), GameUpscaler.mode(a, g.titleId),
+        choose(a, Tx.s(R.string.game_title_for, Tx.s(R.string.common_upscaler), g.name), Tx.arr(R.array.arr_upscaler_modes), firstLabel(recLabel(Tx.arr(R.array.arr_upscaler_modes), Recommend.UPSCALERS, Prefs.rec(a, g.titleId, Recommend.UPSCALER)), Tx.arr(R.array.arr_upscaler_modes)[GameUpscaler.mode(a)]), GameUpscaler.ownMode(a, g.titleId), GameUpscaler.mode(a, g.titleId),
                v -> GameUpscaler.mode(a, g.titleId, v), done);
     }
 
     private static void sharpness(MainActivity a, Game g, Runnable done) {   // FSR's RCAS sharpening (GameUpscaler, DM_VK_NDSR_SHARP)
-        choose(a, "FSR sharpness · " + g.name, GameUpscaler.SHARP_NAMES, firstLabel(null, GameUpscaler.sharpName(GameUpscaler.sharp(a))), GameUpscaler.ownSharp(a, g.titleId),
+        choose(a, Tx.s(R.string.game_title_for, Tx.s(R.string.common_fsr_sharpness), g.name), Tx.arr(R.array.arr_fsr_sharp), firstLabel(null, GameUpscaler.sharpName(GameUpscaler.sharp(a))), GameUpscaler.ownSharp(a, g.titleId),
+               GameUpscaler.sharpIndex(GameUpscaler.sharp(a, g.titleId)), v -> GameUpscaler.sharp(a, g.titleId, v == null ? null : GameUpscaler.SHARPS[v]), done);
+    }
+
+    private static void screenScale(MainActivity a, Game g, Runnable done) {   // a game on the DLSS stand-in: the present's scaling (GameUpscaler.screen, DM_VK_PRESENT_SCALE); the in-game panel changes it live
+        choose(a, Tx.s(R.string.game_title_for, Tx.s(R.string.common_screen_scaling), g.name), Tx.arr(R.array.arr_screen_scale),
+               Tx.s(R.string.game_default_value, Tx.arr(R.array.arr_screen_scale)[GameUpscaler.screenDefault(a, g.titleId)]), GameUpscaler.ownScreen(a, g.titleId),
+               GameUpscaler.screen(a, g.titleId), v -> GameUpscaler.screen(a, g.titleId, v), done);
+    }
+
+    private static void screenSharp(MainActivity a, Game g, Runnable done) {   // the present's FSR 1 RCAS under Screen scaling (the same ndsr_sharp as FSR sharpness, DM_VK_FSR_SHARP)
+        choose(a, Tx.s(R.string.game_title_for, Tx.s(R.string.common_screen_sharpness), g.name), Tx.arr(R.array.arr_fsr_sharp), firstLabel(null, GameUpscaler.sharpName(GameUpscaler.sharp(a))), GameUpscaler.ownSharp(a, g.titleId),
                GameUpscaler.sharpIndex(GameUpscaler.sharp(a, g.titleId)), v -> GameUpscaler.sharp(a, g.titleId, v == null ? null : GameUpscaler.SHARPS[v]), done);
     }
 
@@ -944,23 +1277,23 @@ final class GameSettings {
     }
 
     private static void dlssMode(MainActivity a, Game g, Runnable done) {   // the DLSS stand-in's mode (GameUpscaler.dlssMode, DM_VK_DLSS); the in-game panel changes it live
-        choose(a, "Upscaler · " + g.name, DlssTune.MODE_NAMES, firstLabel(recLabel(DlssTune.MODE_NAMES, Recommend.DLSS_MODES, Prefs.rec(a, g.titleId, Recommend.UPSCALER)), DlssTune.MODE_NAMES[DlssTune.MODE_DEFAULT]), GameUpscaler.ownDlssMode(a, g.titleId), GameUpscaler.dlssMode(a, g.titleId),
+        choose(a, Tx.s(R.string.game_title_for, Tx.s(R.string.common_game_upscaler), g.name), Tx.arr(R.array.arr_dlss_modes), firstLabel(recLabel(Tx.arr(R.array.arr_dlss_modes), Recommend.DLSS_MODES, Prefs.rec(a, g.titleId, Recommend.UPSCALER)), Tx.arr(R.array.arr_dlss_modes)[DlssTune.MODE_DEFAULT]), GameUpscaler.ownDlssMode(a, g.titleId), GameUpscaler.dlssMode(a, g.titleId),
                v -> GameUpscaler.dlssMode(a, g.titleId, v), done);
     }
 
     static final String CLARITY_LEFT = "Steady", CLARITY_RIGHT = "Clear";   // the Motion clarity slider's ends: more history (steadier) / less ghosting
     private static void clarity(MainActivity a, Game g, Runnable done) {   // the GSR2 stand-in's clarity step (DlssTune, DM_VK_GSR2_CLARITY); the in-game panel changes it live
-        StepSlider.dialog(a, "Motion clarity", " · " + g.name, DlssTune.clarityNames(), GameUpscaler.clarity(a, g.titleId), CLARITY_LEFT, CLARITY_RIGHT,
+        StepSlider.dialog(a, Tx.s(R.string.game_motion_clarity), " · " + g.name, DlssTune.clarityNames(), GameUpscaler.clarity(a, g.titleId), CLARITY_LEFT, CLARITY_RIGHT,
                           DlssTune.clarityName(DlssTune.CLARITY_DEFAULT), GameUpscaler.ownClarity(a, g.titleId), v -> GameUpscaler.clarity(a, g.titleId, v), done);
     }
     private static void dlssSharp(MainActivity a, Game g, Runnable done) {   // the DLSS stand-in's RCAS (DlssTune, DM_VK_DLSS_SHARP; GSR 2's and FSR 1's); the in-game panel changes it live
-        StepSlider.dialog(a, DlssTune.sharpTitle(GameUpscaler.dlssMode(a, g.titleId)), " · " + g.name, DlssTune.sharpNames(), GameUpscaler.dlssSharp(a, g.titleId), "Softer", "Sharper",
+        StepSlider.dialog(a, DlssTune.sharpTitle(GameUpscaler.dlssMode(a, g.titleId)), " · " + g.name, DlssTune.sharpNames(), GameUpscaler.dlssSharp(a, g.titleId), Tx.s(R.string.game_softer), Tx.s(R.string.game_sharper),
                           DlssTune.sharpName(DlssTune.SHARP_DEFAULT), GameUpscaler.ownDlssSharp(a, g.titleId), v -> GameUpscaler.dlssSharp(a, g.titleId, v), done);
     }
 
     private static void motionSens(MainActivity a, Game g, Runnable done) {   // the phone's gyro scale (Prefs.MOTION_PCT, DM_MOTION_SENS); read when the game starts
-        StepSlider.dialog(a, "Motion sensitivity", " · " + g.name, Prefs.MOTION_NAMES, Prefs.motionSens(a, g.titleId), "Slower", "Faster",
-                          Prefs.MOTION_NAMES[Prefs.MOTION_DEFAULT], Prefs.ownMotionSens(a, g.titleId), v -> Prefs.motionSens(a, g.titleId, v), done);
+        StepSlider.dialog(a, Tx.s(R.string.game_motion_sensitivity), " · " + g.name, Prefs.MOTION_NAMES, Prefs.motionSens(a, g.titleId), "Slower", "Faster",
+                          Prefs.MOTION_NAMES[Prefs.motionSens(a)], Prefs.ownMotionSens(a, g.titleId), v -> Prefs.motionSens(a, g.titleId, v), done);   // Default: Settings' value
     }
     private static void drs(MainActivity a, Game g, Runnable done) {   // the render size's range (Prefs.DRS), from the next start; the in-game panel changes it live
         DrsSlider.dialog(a, " · " + g.name, Prefs.drs(a, g.titleId), firstLabel(recLabel(Prefs.DRS_NAMES, Recommend.DRS_VALUES, Prefs.rec(a, g.titleId, Recommend.DRS)), Prefs.DRS_NAMES[Prefs.drs(a)]), Prefs.ownDrs(a, g.titleId), v -> Prefs.drs(a, g.titleId, v), done);
@@ -972,7 +1305,7 @@ final class GameSettings {
         if (p == null) return out;
         for (String v : p.variants.split(",")) { int eq = v.indexOf('='); if (eq > 0 && v.substring(eq + 1).matches("[0-9]+:[0-9]+")) out.add(v.substring(eq + 1)); }
         for (String v : p.cameraAspects.split(",")) if (v.matches("[0-9]+:[0-9]+") && !out.contains(v)) out.add(v);   // the host follows these with the game's 3D cameras (no module variant)
-        if (!p.cameraAspects.isEmpty()) out.add(ScreenShape.CHOICE);   // last: the window's own shape, for a game that follows any shape
+        if (!p.cameraAspects.isEmpty() || p.aspectVariant(ScreenShape.CHOICE) != null) out.add(ScreenShape.CHOICE);   // last: the window's own shape, for a game that follows any shape (host cameras, or a variant labelled "screen")
         return out;
     }
 
@@ -980,7 +1313,7 @@ final class GameSettings {
         String l = Prefs.aspect(a, id);
         Profile p = Profile.of(id);
         if (ScreenShape.CHOICE.equals(l) && aspects(p).contains(l)) return "Screen shape";
-        return l == null || !aspects(p).contains(l) ? "16:9 (as shipped)" : l + (p.aspectVariant(l) != null ? " (native)" : " (3D view)");
+        return l == null || !aspects(p).contains(l) ? "16:9 (as shipped)" : l + (p.aspectVariant(l) != null ? Tx.s(R.string.game_aspect_native) : Tx.s(R.string.game_aspect_3d_view));
     }
 
     /** Aspect ratio: as shipped, or a native aspect mod (the pack holds both, so it takes effect at the next start without Prepare); 4:3 shows the picture at 4:3, filling a
@@ -989,16 +1322,20 @@ final class GameSettings {
     private static void aspect(MainActivity a, Game g, Runnable done) {
         List<String> as = aspects(Profile.of(g.titleId));
         String[] labels = new String[as.size() + 1];
-        labels[0] = "16:9 (as shipped)";
+        labels[0] = Tx.s(R.string.game_16_9_as_shipped);
         for (int k = 0; k < as.size(); k++) labels[k + 1] = ScreenShape.CHOICE.equals(as.get(k)) ? "Screen shape (the picture fills the window; applies at the next start)"
-                    : as.get(k) + (Profile.of(g.titleId).aspectVariant(as.get(k)) != null ? " (native: cameras and menus laid out for " + as.get(k) + ")"
-                    : " (3D view follows it; HUD and menus keep their 16:9 layout)");
+                    : as.get(k) + (Profile.of(g.titleId).aspectVariant(as.get(k)) != null ? Tx.s(R.string.game_aspect_native_laid_out, as.get(k))
+                    : Tx.s(R.string.game_aspect_3d_follows));
         String cur = Prefs.aspect(a, g.titleId);
         int checked = cur == null ? 0 : Math.max(0, as.indexOf(cur) + 1);
-        new PadFocus.Builder(a).setTitle("Aspect ratio · " + g.name).setSingleChoiceItems(labels, checked, (x, w) -> {
+        new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.game_aspect_ratio), g.name)).setSingleChoiceItems(labels, checked, (x, w) -> {
             Prefs.aspect(a, g.titleId, w == 0 ? null : as.get(w - 1));
             x.dismiss();
             done.run();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
+    // PEANUTS: (EVOLVED: 273, §14 — brought with the Peanuts UI)
+    static boolean fillable(Profile p) { return p != null && (!p.cameraAspects.isEmpty() || !p.aspectPlan.isEmpty()); }
+    // PEANUTS: (EVOLVED: 273, §14 — brought with the Peanuts UI)
+    static boolean filling(android.content.Context a, String id) { return fillable(Profile.of(id)) && ScreenShape.CHOICE.equals(Prefs.aspect(a, id)); }
 }

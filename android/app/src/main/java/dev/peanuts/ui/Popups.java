@@ -62,7 +62,7 @@ public final class Popups {
 
     // ---- Settings › App › Pop-ups
 
-    static final String[] PLACES = {"Top center", "Top left", "Top right", "Bottom left", "Bottom center", "Bottom right"};
+    static final String[] PLACES = {dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_top_center), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_top_left), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_top_right), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_bottom_left), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_bottom_center), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_bottom_right)};
     private static final int[] GRAVITY = {Gravity.TOP | Gravity.CENTER_HORIZONTAL, Gravity.TOP | Gravity.LEFT, Gravity.TOP | Gravity.RIGHT,
             Gravity.BOTTOM | Gravity.LEFT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, Gravity.BOTTOM | Gravity.RIGHT};
 
@@ -70,11 +70,12 @@ public final class Popups {
     private enum Edge { TOP, LEFT, BOTTOM, RIGHT }
 
     private static final Edge[] EDGE = {Edge.TOP, Edge.TOP, Edge.TOP, Edge.LEFT, Edge.BOTTOM, Edge.RIGHT};
-    static final String[] TIMES = {"2 seconds", "3 seconds", "5 seconds", "8 seconds"};
+    static final String[] TIMES = {secs(2), secs(3), secs(5), secs(8)};
+    private static String secs(int n) { return dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_n_seconds, n); }
     private static final int[] SECONDS = {2, 3, 5, 8};
-    static final String[] SIZES = {"Small", "Normal", "Large"};
+    static final String[] SIZES = {dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_small), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_normal), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_large)};
     private static final float[] SP = {12, 14, 17};
-    static final String[] AT_ONCE = {"Up to four", "Up to two", "One at a time"};
+    static final String[] AT_ONCE = {dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_up_to_four), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_up_to_two), dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_one_at_a_time)};
     private static final int[] MAX = {PopupQueue.ON_SCREEN, 2, 1};
 
     @SuppressWarnings("deprecation")
@@ -89,12 +90,12 @@ public final class Popups {
 
     /** The rows of Settings › App › Pop-ups, added to the card Settings builds its rows in (SettingsSections puts them in their group) */
     public static void rows(Activity a, LinearLayout card) {
-        toggle(a, card, "Pop-ups", "popups_on", "Short messages over the game, like when the second screen hides or comes back.");
-        choice(a, card, "Pop-up place", "popups_place", PLACES, 0);
-        choice(a, card, "Pop-up time", "popups_time", TIMES, 1);
-        choice(a, card, "Pop-up size", "popups_size", SIZES, 1);
-        choice(a, card, "Pop-ups at once", "popups_at_once", AT_ONCE, 0);
-        toggle(a, card, "Pop-up sound", "popups_sound", "The menus' soft open sound when a pop-up comes, while Sounds is on.");
+        toggle(a, card, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pop_ups), "popups_on", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_short_messages_over_the_game_like));
+        choice(a, card, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pop_up_place), "popups_place", PLACES, 0);
+        choice(a, card, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pop_up_time), "popups_time", TIMES, 1);
+        choice(a, card, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pop_up_size), "popups_size", SIZES, 1);
+        choice(a, card, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pop_ups_at_once), "popups_at_once", AT_ONCE, 0);
+        toggle(a, card, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_pop_up_sound), "popups_sound", dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_the_menus_soft_open_sound_when));
     }
 
     private static void toggle(Activity a, LinearLayout card, String title, String key, String line) {
@@ -113,7 +114,7 @@ public final class Popups {
                     d.dismiss();
                     sample(a);
                 })
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.common_cancel), null)
                 .show()));
         card.addView(r.view);
     }

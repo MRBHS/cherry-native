@@ -1,12 +1,8 @@
 # My Time at Sandrock (`0100B63016916000`)
 
-<!-- PEANUTS: a Peanuts Native profile and note (Banana Native has none for this title). -->
-
 Update 1.4.2.0 (v851968) over the base game, with 27 small DLC packages, SDK 16.2.0. **Unity 2021.3.26f1** (IL2CPP) with Wwise, rendering with **NVN**. Modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`. The closest profile is [Sea of Stars](../01008C0016544000/README.md) (Unity 2021.3.25f1): it has the very same `sdk` and `subsdk0` builds.
 
-**Status: provisional, bounded Android/Turnip play tested.** The corrected memory layout completed a 15-minute session through the opening, outdoor movement and menus (median 29.9 fps, peak logged footprint about 2.4 GiB), without a recorded crash or pool refusal. A manual save loaded after an app restart. Later quests and longer sessions remain unverified; the profile is not in any list of supported games.
-
-The companion of eden-duo-companions (package `MyTimeAtSandrock`, the one companion that uses texture readback) is made for this build: its load plan is under `guest/B74DFD27FC9DA1B4E19D06E3D40DD370…`, the `main` of v851968. The catalog 1.0.0 companion loaded on Android: Today, Inventory item details and the outdoor Map responded, and the host logged a successful 256×256 GPU texture copy for it. This is bounded readback coverage, not validation of every page or fog edge case.
+**Status (current): provisional; played on Android in Peanuts Native, not run with this tree's build.** Peanuts Native (igawa6/peanuts-native) wrote the profile and ran it on an AYN Thor (Turnip): with the corrected memory layout a 15-minute session went through the opening, outdoor movement and menus (median 29.9 fps, peak logged footprint about 2.4 GiB), without a recorded crash or pool refusal, and a manual save loaded after an app restart. Later quests and longer sessions remain unverified. No readiness rows: the game is not marked as supported on Android.
 
 ## Builds
 
@@ -43,13 +39,13 @@ Packed on Linux (`scripts/pack_android.py`), the `.nup`, the split and the pack 
 
 ## Frame rate
 
-[FPSLocker Warehouse](https://github.com/masagrator/FPSLocker-Warehouse/blob/v4/README.md) lists the exact `B74DFD27FC9DA1B4` build (1.4.2.0) as needing no game-code patch above 30 fps. `present_interval display` lets the host's limiter select the rate instead of following the game's two-vsync request. `fps_limit 60` makes 60 fps the Android default at the owner's request; lower caps remain selectable. The launcher-only `fps_limit_max 120` opt-in also exposes experimental 90 and 120 targets in Game settings and the in-game panel. These require the device's high-refresh mode; 0 retains its existing saved meaning of 60 fps. No engine-memory or executable patch is required.
+[FPSLocker Warehouse](https://github.com/masagrator/FPSLocker-Warehouse/blob/v4/README.md) lists the exact `B74DFD27FC9DA1B4` build (1.4.2.0) as needing no game-code patch above 30 fps. `present_interval display` lets the host's limiter select the rate instead of following the game's two-vsync request. `fps_limit 60` makes 60 fps the Android default; lower caps remain selectable (this tree's frame limit goes from 10 to 60). Peanuts Native's launcher also offers experimental 90 and 120 targets (its `fps_limit_max`, not in this tree). No engine-memory or executable patch is required.
 
-A bounded Turnip test of the 60 target reached roughly 59–60 fps after loading/warm-up in the tested outdoor view, with lower samples during loading and warm-up. This does not establish a locked 60 fps throughout town or later gameplay. Matched timed movement/camera inputs at 30 and 60 ended at visually similar positions, with no obvious double-speed movement; this is not a full physics test. The initial 90/120 targets changed presentation alone and stayed near 60 even in inventory. A matched Turnip comparison on a confirmed 120 Hz panel changed only `DM_VSYNC_HZ` from 60 to 120: inventory rose from 60 to about 119 fps while the outdoor view stayed around 57 fps. The guest vi event was a software ceiling in the light scene; the outdoor view also exceeds a 120-fps frame budget. High-cap profiles now request the same rate for presentation and the vi event. The choices remain experimental; sustained 90/120 outdoor gameplay and full physics correctness are unverified. The launcher ignores stale own-rate observations for profiles with an explicit presentation limiter.
+Measured in Peanuts Native: a bounded Turnip test of the 60 target reached roughly 59–60 fps after loading/warm-up in the tested outdoor view, with lower samples during loading and warm-up. This does not establish a locked 60 fps throughout town or later gameplay. Matched timed movement/camera inputs at 30 and 60 ended at visually similar positions, with no obvious double-speed movement; this is not a full physics test. At 120 on a 120 Hz panel, inventory rose to about 119 fps while the outdoor view stayed around 57 fps. Full physics correctness is unverified.
 
 ## Found on this game
 
-- [Android optional high frame limits](../../../docs/reference/frame-rate.md#android-optional-high-frame-limits): profile opt-in and precedence over remembered own-rate detection.
+- [Unity Shader layouts written out for players without bundles](../../../docs/reference/shaders.md#unity-shader-layouts-written-out-for-players-without-bundles): the Unity 2021.3.26f1 `Shader` layout, and a compute kernel without code.
 
 ## Files
 
@@ -69,15 +65,6 @@ The rewriter took all three modules without an error.
 
 ## Open
 
-- Later quests and longer memory behavior, depth correctness, sound quality (Wwise), DLC completeness, and companion pages beyond Today, Inventory and Map. Opening-town movement, basic menus, manual save/reload and one successful live-texture readback have bounded coverage.
+- Later quests and longer memory behavior, depth correctness, sound quality (Wwise), DLC completeness. Opening-town movement, basic menus and manual save/reload have bounded coverage, in Peanuts Native only.
 - Minimum memory sizes have not been established. The tested layout fixes the observed opening pool exhaustion; no `mem_used` adjustment or allocator patch was needed for that scene.
 - `bf_want.tsv`, `pso_pairs.tsv` and `pso_manifest.tsv` are empty. No `patches.py`.
-
-<!-- PEANUTS begin: picture shapes -->
-## Picture shapes (Android)
-
-**Untested.** Game settings › Display offers **Fill the screen** on 1.4.2.0 through 1 `aspect_plan` row that nobody has seen on a device (`aspect_plan_untested 1`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
-
-<!-- PEANUTS end -->
-
-- <!-- PEANUTS --> The [targeted shader split](../../../android/SHADERS.md#targeted-split) uses [11 observed RomFS files](shader_files.tsv) out of 103,413 on 1.4.2.0. A full split took 41.8 s and the targeted one 3.7 s on a PC; the targeted tables match the full scan's and the profile's byte for byte.

@@ -7,9 +7,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))   # the tests folder, for javatext (unittest by file name does not add it)
+import javatext  # noqa: E402
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
+WORDS = REPO / 'android/app/src/main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
 sys.path.insert(0, str(REPO / 'dm/tools')); sys.path.insert(0, str(REPO / 'dm/games'))
 import game   # noqa: E402
 import scene_res   # noqa: E402
@@ -21,15 +26,13 @@ STUB = '''package dev.nxnative.android;
 public final class BuildConfig {
     public static final String NX_PROFILES = "";
     public static final String NX_DMSH_VK_CHAIN = "c0ffee000001", NX_DMSH_VK_ABI = "abc123abc123", NX_DMSH_VK_ABI_COMPAT = "";
+    public static final String NX_DMSH_VK_ABI_SAME = "";
 }
 '''
 
 
-OOT = str(REPO / 'peanuts/tests/fixtures/profiles/ocarina')   # PEANUTS: Ocarina of Time's rows, a fixture (its Switch 2 profile is not carried); no Switch 1 profile has presets
-
-
 def rows(game_id, key):
-    t = (Path(game_id) if Path(game_id).is_absolute() else REPO / 'dm/games' / game_id) / 'game.tsv'   # PEANUTS: or a profile folder's path
+    t = REPO / 'dm/games' / game_id / 'game.tsv'
     return [line.split('\t') for line in t.read_text(encoding='utf-8').splitlines() if line.startswith(key + '\t')]
 
 
@@ -57,24 +60,23 @@ class Wiring(unittest.TestCase):
         self.assertIn('p.presets = c.length > 22 ? c[22] : "";', (SRC / 'Profile.java').read_text(encoding='utf-8'))
 
     def test_oot_column(self):
-        self.assertEqual(presets_of(OOT), 'quality|Quality|1920x1080|default|0|1920|1080|measured;medium|Balanced|1920x1080|fixed|720|1920|1080|measured;'   # PEANUTS: the fixture
-                         'performance|Performance|1280x720|fixed|540|1280|720|measured')
+        self.assertEqual(presets_of('0400486024DEC000'), 'quality|Quality|1920x1080|default|0|1920|1080|measured;medium|Balanced|1920x1080|fixed|720|1920|1080|measured;'
+                         'performance|Performance|1280x720|fixed|540|1280|720|measured'
+                         + ''.join(f';fixed{h}|{h}p scene to 1080p|1920x1080|fixed|{h}|1920|1080|measured' for h in (360,480,540,1080))
+                         + ';direct720|720p scene to 720p|1280x720|fixed|720|1280|720|measured')
 
     def test_from_column(self):
         """Profile column 26 (build.gradle presetFromOf): the earlier ids map to the presets that replaced them"""
         g = GRADLE.read_text(encoding='utf-8')
-        # PEANUTS: check the serialized field index. Later fields may also be inline expressions.
-        row = g.split('def nxProfiles =', 1)[1].split('g -> [', 1)[1].split('].join(', 1)[0]
-        fields = re.split(r',\s*(?![^()]*\))', row)   # keep commas inside the column builders' arguments
-        self.assertEqual(fields[26], 'presetFromOf(g)')
+        self.assertRegex(g, r'presetFromOf\(g\)(?:, *\w+Of\(g\))*\]\.join')   # the 26th column, however many columns follow it
         self.assertIn('p.presetFrom = c.length > 26 ? c[26] : "";', (SRC / 'Profile.java').read_text(encoding='utf-8'))
-        self.assertEqual([c[1:3] for c in rows(OOT, 'res_preset_from')], [['balanced', 'medium'], ['max-performance', 'performance']])   # PEANUTS: the fixture
-        scene_res.res_presets(game.load(OOT))   # refuses a row naming a preset that is not there
+        self.assertEqual([c[1:3] for c in rows('0400486024DEC000', 'res_preset_from')], [['balanced', 'medium'], ['max-performance', 'performance']])
+        scene_res.res_presets(game.load('0400486024DEC000'))   # refuses a row naming a preset that is not there
 
     def test_column_matches_the_pack_step(self):
         """Every profile: the presets the launcher offers with a scene of their own are the overlays the pack step makes, at the scale the launcher labels"""
-        for g in list(game.all_games()) + [game.load(OOT)]:   # PEANUTS: and the fixture
-            col = presets_of(g.id if g.dir.parent == REPO / 'dm/games' else str(g.dir))
+        for g in game.all_games():
+            col = presets_of(g.id)
             if not col: continue
             launcher = {f[0]: int(f[4]) / int(f[6]) for f in (r.split('|') for r in col.split(';')) if f[3] != 'default'}
             tool = {p[0]: p[4] for p in scene_res.res_presets(g) if p[4] is not None}
@@ -103,12 +105,20 @@ class ResPresetsJvm(unittest.TestCase):
             (d / 'stub').mkdir(); (d / 'run').mkdir()
             (d / 'stub/BuildConfig.java').write_text(STUB)
             srcs = [SRC / f'{n}.java' for n in ('ResPresets', 'SceneRes', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Nup', 'Nsp', 'Zstd', 'Profile', 'ShaderLibs')]
-            r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'classes'), *map(str, srcs), str(TEST), str(d / 'stub/BuildConfig.java')],
+            r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'classes'), str(WORDS), *map(str, srcs), str(TEST), str(d / 'stub/BuildConfig.java')],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             r = subprocess.run(['java', '-cp', str(d / 'classes'), 'dev.nxnative.android.ResPresetsJvmTest', str(d / 'run')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')
+
+
+def setUpModule():
+    javatext.install()   # the launcher text is in strings.xml: this module reads the Java source with its English
+
+
+def tearDownModule():
+    javatext.uninstall()
 
 
 if __name__ == '__main__':

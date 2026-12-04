@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
+WORDS = REPO / 'android/app/src/main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
 SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/ReadinessJvmTest.java'
 PROBE = REPO / 'dm/gfx/vk_android/vka_readiness.c'
@@ -40,9 +41,7 @@ def probe_facts():
     keys |= {'format.' + m for m in re.findall(r'\{"([a-z0-9]+)", VK_FORMAT_', src)}
     for line in re.findall(r'"limit\.[^"]*"', src):
         keys |= set(re.findall(r'(limit\.[A-Za-z0-9_]+)=', line))
-    match = re.search(r'k_exts\[\] = \{(.*?)\};', src, re.S)
-    assert match is not None   # PEANUTS(upstream-candidate): require the source pattern before reading it.
-    ext = match.group(1)
+    ext = re.search(r'k_exts\[\] = \{(.*?)\};', src, re.S).group(1)
     names = dict(re.findall(r'#define (VK_\w+_EXTENSION_NAME)\s+"(\w+)"', VK_HEADER.read_text(encoding='utf-8')))   # the macros' strings, as the driver lists them
     for macro in re.findall(r'\b(VK_\w+_EXTENSION_NAME)\b', ext): keys.add('ext.' + names[macro])
     keys |= {'ext.' + m for m in re.findall(r'"(VK_[A-Za-z0-9_]+)"', ext)}
@@ -85,7 +84,7 @@ class ReadinessJvm(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.classes = Path(cls.tmp.name) / 'classes'
-        subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(cls.classes), str(SRC / 'Readiness.java'), str(TEST)], check=True, capture_output=True, text=True)
+        subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(cls.classes), str(WORDS), str(SRC / 'Readiness.java'), str(TEST)], check=True, capture_output=True, text=True)
 
     @classmethod
     def tearDownClass(cls):

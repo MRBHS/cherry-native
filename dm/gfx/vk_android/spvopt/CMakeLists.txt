@@ -1,0 +1,16 @@
+# EVOLVED: 273 — libdmspvopt.so: SPIRV-Tools' optimizer from the NDK's sources with a C entry (dm_spvopt.cpp), loaded by the host only when the driver refuses a
+# compute module (vka_shader.c vka_shader_cs_adapted). Tables generated at configure time by gen.py, as SPIRV-Tools' own Android.mk does.
+enable_language(CXX)
+set(DMSPVOPT_TOOLS ${ANDROID_NDK}/sources/third_party/shaderc/third_party/spirv-tools)
+set(DMSPVOPT_GEN ${CMAKE_CURRENT_BINARY_DIR}/gen)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gen.py ${DMSPVOPT_TOOLS} ${DMSPVOPT_GEN} RESULT_VARIABLE dmspvopt_rc)
+if(NOT dmspvopt_rc EQUAL 0)
+  message(FATAL_ERROR "dmspvopt: gen.py failed (${dmspvopt_rc}): the NDK's SPIRV-Tools sources are needed")
+endif()
+include(${DMSPVOPT_GEN}/sources.cmake)
+add_library(dmspvopt SHARED ${CMAKE_CURRENT_SOURCE_DIR}/dm_spvopt.cpp ${DMSPVOPT_SOURCES})
+target_include_directories(dmspvopt PRIVATE ${DMSPVOPT_TOOLS} ${DMSPVOPT_TOOLS}/include ${DMSPVOPT_TOOLS}/source ${DMSPVOPT_TOOLS}/external/spirv-headers/include ${DMSPVOPT_GEN})
+target_compile_options(dmspvopt PRIVATE -O2 -fvisibility=hidden -w)
+target_compile_features(dmspvopt PRIVATE cxx_std_17)
+target_link_options(dmspvopt PRIVATE -Wl,--no-undefined -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -static-libstdc++)

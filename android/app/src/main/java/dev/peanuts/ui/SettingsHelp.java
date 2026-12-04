@@ -117,8 +117,17 @@ public final class SettingsHelp {
         ALL = Collections.unmodifiableMap(m);
     }
 
-    /** The row's help, null for a row this table does not know */
-    public static Help of(String title) { return title == null ? null : ALL.get(title); }
+    /** 296 (Cherry): English to the app's language (SettingsPage.helpLocalize: resources ui296_h_<hash>), and a row's shown title back to its English key */
+    public static java.util.function.UnaryOperator<String> words = s -> s, titleEn = s -> s;
+
+    /** The row's help in the app's language, null for a row this table does not know */
+    public static Help of(String title) {
+        if (title == null) return null;
+        Help h = ALL.get(title);
+        if (h == null) h = ALL.get(titleEn.apply(title));
+        if (h == null) return null;
+        return new Help(words.apply(h.text), h.deflt == null ? null : words.apply(h.deflt));
+    }
 
     /** Every title with help, for the test */
     static java.util.Set<String> titles() { return ALL.keySet(); }
@@ -126,6 +135,6 @@ public final class SettingsHelp {
     /** The line under a row's title on the explanation: its section, and for the game defaults whose a game can override, that they are for every game */
     public static String place(SettingsSections.Section s) {
         if (s == null) return "";
-        return s.key.equals("graphics") || s.key.equals("controls") ? s.label + ", for every game" : s.label;
+        return s.key.equals("graphics") || s.key.equals("controls") ? s.label + words.apply(", for every game") : s.label;
     }
 }

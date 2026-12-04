@@ -3,10 +3,10 @@
 //   one GOB = 64 bytes × 8 rows = 512 bytes; the block height (tileH, in GOBs) is picked by 'height×1.5'; levels are accumulated with block alignment.
 // The game's packaged textures (SetPackagedTextureLayout) carry 8 bytes of layout parameters: byte 0's low nibble = log2 of the block height (derived by comparing 16 cases
 // from the real game, 4 of which differ from the automatic algorithm), its high nibble = log2 of the block depth (3D); when present they take precedence.
+// Byte 1's low nibble = log2 of the width alignment in GOBs: the width of a sparse texture's 64 KB tile made explicit, which pads the tiled levels and aligns array layers (packaged_width_log2).
 // Linear storage counts pixel rows, also for block-compressed formats. The block depth nibble and the pixel rows were found by digitalhivehub against the original
 // NVN driver (nxnative PR #11) and taken from MacNativeGames 3c482a7, with the shapes of t_tex_layout.
 #include "nvn_tex.h"
-#include <stdlib.h>   // PEANUTS: getenv (sparse3d_std_on)
 
 typedef struct { uint8_t bpb, bw, bh; } fmt_t;   // Bytes per block, block width, block height (for uncompressed formats block width and height = 1)
 
@@ -35,6 +35,12 @@ int nvn_fmt_bpb(int f, int *bw, int *bh) { fmt_t t = fmt_of(f); if (bw) *bw = t.
 static uint32_t mip(uint32_t s, unsigned l) { s >>= l; return s ? s : 1; }
 static uint32_t blk(uint32_t s, uint32_t b) { return (s + b - 1) / b; }
 static unsigned pick_tile(uint32_t gobs) { return gobs >= 16 ? 4 : gobs >= 8 ? 3 : gobs >= 4 ? 2 : gobs >= 2 ? 1 : 0; }
+// A packaged layout's width alignment (byte 1's low nibble, log2 GOBs; 0 = none). It pads the tiled levels in level_walk whether or not the texture is SPARSE, and a layered texture's
+//   layers align to the whole block times that width (layer_bytes). Bayonetta Origins' 2052x1026 ASTC 6x6 tutorial-card background (byte 0 3, width 4) is 96 GOBs wide, 0x120000 bytes;
+//   unpadded (86 GOBs, 0x102000) its rows from the second block row on read the padding, all-zero blocks that ASTC decodes as magenta (a fixed magenta rectangle, PR #2268)
+static unsigned packaged_width_log2(const nvn_texdesc *d) {
+    return d->pkg_layout ? ((unsigned)(d->pkg_layout - 1) >> 8) & 0xf : 0;
+}
 // The automatic block height (no packaged layout): NVN truncates height in blocks × 1.5 / 8 before picking the power of two (found by MacNativeGames; Touchable checked
 //   16 such textures of Rhythm Heaven Groove). Rounding it up, as this file did until then, gave one step more at 6–10, 17–21, 38–42 and 81–85 block rows: Rhythm Heaven
 //   Groove's 672×160 and 1232×160 BC7 textures (40 block rows) need 4 GOBs, not 8 (the calibration screen's beat numbers came out torn); its 112×112, 288×208 and 880×432 agree
@@ -74,15 +80,6 @@ static void samples_xy(int s, uint32_t *sx, uint32_t *sy) {
 // gave 0x30000), a 1350×270 BGRA8 one 88 GOBs × three 16-GOB block rows. UE sizes its upload buffer from the host's layout, and the larger level data overran it into the heap
 enum { SPARSE_TILE = 0x10000 };
 static int sparse_of(const nvn_texdesc *d) { return (d->flags & 0x20) && !(d->flags & 0x50) && d->target != 10; }
-// PEANUTS(upstream-candidate) begin: a texture packaged in 64 KB tiles without the SPARSE flag. Packaged byte 1 is log2 of the tile width in GOBs (128 >> block height and depth):
-// 4 for Bayonetta 3's 1024x1024 ASTC 6x6 character textures (block height 8 GOBs), 0 for a texture packed as usual. The game's files hold them laid out as a sparse texture's
-// tiled levels (level 0 48 GOBs wide instead of 43, level 1 at 0x90000 instead of 0x81000) and the game creates them with flags IMAGE only; read unpadded, every row of
-// GOB blocks after the first was shifted by the padding and level 0 read 2,183 all-zero blocks (block columns 0-19 of rows 64-127, 19-39 of rows 128-170), which the
-// Adreno 740 decodes as NaN (black faces and legs). Every XT1 header in five of its archives (8,123 2D textures) matches: byte 1 set = the tiled size, byte 1 0 = the packed
-// one. Only the levels' layout follows it; the storage alignment and the sparse tile queries stay the SPARSE flag's. A SPARSE texture keeps its own tile width (128 >> block height
-// and depth, sparse_of), whatever byte 1 says: byte 1 is read only without the flag
-static unsigned pkg_tile_w(const nvn_texdesc *d) { unsigned b = ((unsigned)d->pkg_block_h >> 16) & 0xff; return d->pkg_block_h && b <= 7 && !(d->flags & 0x70) && d->target != 10 ? b : 0; }
-// PEANUTS(upstream-candidate) end
 // A sparse 2D texture without a packaged layout whose level 0 is at least one tile wide and high takes the block height of its 64 KB tile instead of the automatic one: the tile's shape in blocks is the standard one,
 // 256×256 / 256×128 / 128×128 / 128×64 / 64×64 blocks for 1 / 2 / 4 / 8 / 16 bytes per block, so its rows make a block height of 32 / 16 / 16 / 8 / 8 GOBs
 // (log2 5 / 4 / 4 / 3 / 3); -1 for other block sizes. OCTOPATH TRAVELER's world map (4096×2048 BC1, 512 block rows) is laid out in 8 GOBs where the automatic rule gives 16:
@@ -91,31 +88,18 @@ static unsigned pkg_tile_w(const nvn_texdesc *d) { unsigned b = ((unsigned)d->pk
 // height: Yoshi's Crafted World's 192×160 DXT5 loading icon (12 × 5 GOBs) is laid out in 4 GOBs, its 384×384 DXT1 textures (12 GOBs wide, 96 block rows) in 16; read with 8, the icon lost
 // its right half and bottom to the padding
 static int sparse_tile_h(unsigned bpb) { return bpb == 1 ? 5 : bpb == 2 || bpb == 4 ? 4 : bpb == 8 || bpb == 16 ? 3 : -1; }
-// PEANUTS begin: a sparse 3D texture's 64 KB tile is the standard 3D block shape (Vulkan's residencyStandard3DBlockShape, which NVIDIA's GPUs take natively): 64x32x32 / 32x32x32 /
-// 32x32x16 / 32x16x16 / 16x16x16 blocks for 1 / 2 / 4 / 8 / 16 bytes per block, i.e. GOB blocks 4 / 4 / 4 / 2 / 2 high (log2 2 / 2 / 2 / 1 / 1) and 32 / 32 / 16 / 16 / 16 deep
-// (log2 5 / 5 / 4 / 4 / 4). Laid out with the automatic 1-GOB block height instead (128x32x16-texel tiles of BC6H), Metroid Prime Remastered's 512x256x368 BC6H / DXT1 light
-// volumes, whose tiles the game maps from pages it filled in the standard shape, were deswizzled scattered over the volume: the volumetric fog and the arm came out unlit.
-// Sizes are unchanged for whole tiles (t_tex S3). DM_SPARSE3D_STD=0 keeps the automatic layout (the comparison switch)
-static int sparse3d_std_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_SPARSE3D_STD"); on = !e || atoi(e) != 0; } return on; }   // DM_SPARSE3D_STD=0: the old layout
-static int sparse3d_tile(unsigned bpb, unsigned *th, unsigned *td) {
-    if (bpb == 1 || bpb == 2) { *th = 2; *td = 5; return 1; }
-    if (bpb == 4) { *th = 2; *td = 4; return 1; }
-    if (bpb == 8 || bpb == 16) { *th = 1; *td = 4; return 1; }
-    return 0;
-}
-// PEANUTS end
 // The block height that shapes a sparse texture's 64 KB tiles: the standard one for its block size, or its own when it has a packaged layout or another block size
 static unsigned tile_shape_h(const nvn_texdesc *d, unsigned dpl, fmt_t t, unsigned tileH) {
-    return dpl == 2 && !d->pkg_block_h && sparse_tile_h(t.bpb) >= 0 ? (unsigned)sparse_tile_h(t.bpb) : tileH;
+    return dpl == 2 && !d->pkg_layout && sparse_tile_h(t.bpb) >= 0 ? (unsigned)sparse_tile_h(t.bpb) : tileH;
 }
 // Offset of level `level` from the start of its layer, and the GOB columns it is laid out with (*gobs, may be NULL)
 static uint64_t level_walk(const nvn_texdesc *d, unsigned level, unsigned dpl, uint32_t w, uint32_t h, uint32_t z,
                            unsigned tileH, unsigned tileD, fmt_t t, uint32_t *gobs) {
     uint32_t sx, sy; samples_xy(d->samples, &sx, &sy);
     unsigned sh = tile_shape_h(d, dpl, t, tileH);
-    uint32_t tw = 128u >> (sh + tileD); if (!tw) tw = 1;   // GOB columns of a 64 KB tile
-    int tiled = sparse_of(d);   // still in a sparse texture's tiled levels
-    if (pkg_tile_w(d)) { tw = 1u << pkg_tile_w(d); tiled = 1; }   // PEANUTS(upstream-candidate): packaged in tiles (pkg_tile_w)
+    unsigned pw = packaged_width_log2(d);
+    uint32_t tw = pw ? 1u << pw : 128u >> (sh + tileD); if (!tw) tw = 1;   // GOB columns of a tile: the packaged width alignment, else those of a 64 KB tile
+    int tiled = sparse_of(d) || pw;   // still in the tiled levels (a sparse texture's, or a packaged layout's with width alignment)
     uint64_t off = 0;
     for (unsigned i = 0;; i++) {
         uint32_t lw = blk(mip(w * sx, i), t.bw);
@@ -134,7 +118,7 @@ static uint64_t level_walk(const nvn_texdesc *d, unsigned level, unsigned dpl, u
 static uint64_t level_offset(const nvn_texdesc *d, unsigned level, unsigned dpl, uint32_t w, uint32_t h, uint32_t z, unsigned tileH, unsigned tileD, fmt_t t) {
     return level_walk(d, level, dpl, w, h, z, tileH, tileD, t, 0);
 }
-// Bytes of one layer (all levels): a sparse texture's whole 64 KB tiles, a layered texture's layer aligned to its block
+// Bytes of one layer (all levels): a sparse texture's whole 64 KB tiles, a layered texture's layer aligned to its block (to its whole block times the width alignment of a packaged layout with one)
 static uint64_t layer_bytes(const nvn_texdesc *d, unsigned dpl, int layered, uint32_t w, uint32_t h, uint32_t z, unsigned tileH, unsigned tileD, fmt_t t) {
     uint64_t ls = level_offset(d, d->levels ? d->levels : 1, dpl, w, h, z, tileH, tileD, t);
     if (sparse_of(d)) ls = (ls + SPARSE_TILE - 1) & ~(uint64_t)(SPARSE_TILE - 1);
@@ -142,7 +126,8 @@ static uint64_t layer_bytes(const nvn_texdesc *d, unsigned dpl, int layered, uin
         uint32_t hh = blk(h, t.bh); unsigned th = tileH, td = tileD;
         while (th && hh <= (8u << (th - 1))) th--;
         while (td && z <= (1u << (td - 1))) td--;
-        unsigned sh = th + td + 9; uint64_t g = ls >> sh;
+        unsigned pw = packaged_width_log2(d);
+        unsigned sh = pw ? pw + tileH + tileD + 9 : th + td + 9; uint64_t g = ls >> sh;
         if (ls != g << sh) ls = (g + 1) << sh;
     }
     return ls;
@@ -169,22 +154,20 @@ void nvn_tex_layout(const nvn_texdesc *d, nvn_texlayout *o) {
         return;
     }
     unsigned tileH = 0, tileD = 0;
-    if (d->pkg_block_h) {                                             // packaged byte 0: low nibble block height, high nibble block depth
-        unsigned pl = (unsigned)(d->pkg_block_h - 1) & 0xff;
+    if (d->pkg_layout) {                                              // packaged byte 0: low nibble block height, high nibble block depth
+        unsigned pl = (unsigned)(d->pkg_layout - 1) & 0xff;
         if (dpl >= 2) tileH = pl & 0xf;
         if (dpl == 3) tileD = pl >> 4;
     } else if (dpl == 2 && sparse_of(d) && sparse_tile_h(t.bpb) >= 0 && blk(w * sx, t.bw) * t.bpb >= (128u >> sparse_tile_h(t.bpb)) * 64
                && blk(h * sy, t.bh) >= 8u << sparse_tile_h(t.bpb)) tileH = (unsigned)sparse_tile_h(t.bpb);
     else if (dpl == 2) { uint32_t ah = blk(h * sy, t.bh); tileH = pick_tile(ah * 3 / 16); }
-    else if (dpl == 3 && sparse_of(d) && sparse3d_std_on() && sparse3d_tile(t.bpb, &tileH, &tileD) && blk(w, t.bw) * t.bpb >= (128u >> (tileH + tileD)) * 64
-             && blk(h, t.bh) >= 8u << tileH && z >= 1u << tileD) {}   // PEANUTS: the standard 3D tile shape (sparse3d_tile)
-    else if (dpl == 3) { tileH = 0; tileD = pick_tile(z + z / 2); }   // PEANUTS: tileH reset (sparse3d_tile may have set it)
+    else if (dpl == 3) tileD = pick_tile(z + z / 2);
     uint64_t ls = layer_bytes(d, dpl, layered, w, h, z, tileH, tileD, t);
     // MINIMAL_LAYOUT (0x200): the driver keeps the automatic block height and depth only when the whole layer (every level, the layer alignment) is no larger than with 1-GOB blocks,
     // else it takes 1-GOB blocks (digitalhivehub's driver sweep, nxnative PR #11: no difference left outside SPARSE). A packaged layout and a sparse texture's tiles keep their own.
     // Tears of the Kingdom's Depths: two 320×320 RGB5A1 / RGB565 textures sit right before mesh data in one resource and take 204,800 bytes each; laid out with the automatic 16 GOBs
     // (245,760 bytes), WriteTexels overwrote the mesh behind them and the terrain came out as huge stretched walls (GitHub issue #183)
-    if ((d->flags & 0x200) && !d->pkg_block_h && !sparse_of(d) && (tileH || tileD)) {
+    if ((d->flags & 0x200) && !d->pkg_layout && !sparse_of(d) && (tileH || tileD)) {
         uint64_t one = layer_bytes(d, dpl, layered, w, h, z, 0, 0, t);
         if (one != ls) { tileH = tileD = 0; ls = one; }
     }

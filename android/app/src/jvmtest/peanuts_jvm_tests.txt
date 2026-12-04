@@ -1,0 +1,68 @@
+# 296: the Peanuts 0.1.11-1 JVM tests run before every build (scripts/peanuts_jvm_tests.py). One test a line, then its arguments ({tmp}: an empty folder).
+# Left out, with the reason, in NOTAS_296.md: the tests that need the stand-in Android classes or fixtures Peanuts' Python harness writes (Kits, ModKits,
+# amiibo, Mii, mods, Yaz0, UserPictures, NupIcon, WarmNotice, FirstImport, ShaderUpgrade, CompanionPick), and Peanuts' own SettingsSections/Search/Help tests,
+# which check the sections the Cherry panels "1", "2" and App replace (SettingsSplitJvmTest checks those).
+dev.peanuts.BesideLayoutJvmTest
+dev.peanuts.CompanionFileJvmTest
+dev.peanuts.ScreenKeysJvmTest
+dev.peanuts.ScreenPlaceJvmTest
+dev.peanuts.ScreenRoleJvmTest
+dev.peanuts.build.BuildHistoryJvmTest
+dev.peanuts.build.BuildLogJvmTest
+dev.peanuts.build.BuildPercentJvmTest
+dev.peanuts.build.BuildQueueJvmTest
+dev.peanuts.build.BuildWatchJvmTest
+dev.peanuts.build.BuiltWithJvmTest
+dev.peanuts.build.CheckDueJvmTest
+dev.peanuts.build.FileChoiceJvmTest
+dev.peanuts.build.ProfilePairsJvmTest
+dev.peanuts.build.UpdateFoundJvmTest
+dev.peanuts.display.MotionRotationJvmTest
+dev.peanuts.folders.FolderListJvmTest
+dev.peanuts.ingame.PlayersListJvmTest
+dev.peanuts.launch.FrontendEntryJvmTest
+dev.peanuts.launch.ShortcutArtJvmTest
+dev.peanuts.local.ArmedStartJvmTest
+dev.peanuts.local.LdnGamesJvmTest
+dev.peanuts.local.LocalTextJvmTest
+dev.peanuts.local.ModsFingerprintJvmTest
+dev.peanuts.local.PlayerIdJvmTest
+dev.peanuts.local.RoomCodeJvmTest
+dev.peanuts.local.RoomCompatJvmTest
+dev.peanuts.local.RoomStateJvmTest
+dev.peanuts.local.RoomTxtJvmTest
+dev.peanuts.mods.ModShadersJvmTest
+dev.peanuts.overlay.FrameStatsJvmTest
+dev.peanuts.overlay.SocZonesJvmTest
+dev.peanuts.setup.SetupStepsJvmTest
+dev.peanuts.shaders.HostCountsJvmTest
+dev.peanuts.smooth.SmoothJvmTest
+dev.peanuts.ui.BackgroundTapJvmTest
+dev.peanuts.ui.CrackedCountJvmTest
+dev.peanuts.ui.DeviceScreensJvmTest
+dev.peanuts.ui.DeviceStatsJvmTest
+dev.peanuts.ui.DriverMatchJvmTest
+dev.peanuts.ui.GameAreasJvmTest
+dev.peanuts.ui.GameHelpJvmTest
+dev.peanuts.ui.GameStatsJvmTest
+dev.peanuts.ui.GitHubTextJvmTest
+dev.peanuts.ui.HomeFiltersJvmTest
+dev.peanuts.ui.HomeOrderJvmTest
+dev.peanuts.ui.HomeViewsJvmTest
+dev.peanuts.ui.LaunchPoseJvmTest
+dev.peanuts.ui.LibrarySortJvmTest
+dev.peanuts.ui.LogChoiceJvmTest
+dev.peanuts.ui.OffMainJvmTest
+dev.peanuts.ui.PadGlyphsJvmTest
+dev.peanuts.ui.PagePlaceJvmTest
+dev.peanuts.ui.PlayTogetherCardJvmTest
+dev.peanuts.ui.PopupQueueJvmTest
+dev.peanuts.ui.PressesJvmTest
+dev.peanuts.ui.SettingsSplitJvmTest
+dev.peanuts.ui.StatsConfigJvmTest
+dev.peanuts.ui.ThemeUnlockJvmTest
+dev.peanuts.ui.UiTonesJvmTest
+dev.peanuts.update.UpdateJvmTest
+dev.peanuts.users.NameHintJvmTest
+dev.peanuts.build.BuildReuseJvmTest {tmp}
+dev.peanuts.folders.FrontendMediaJvmTest {tmp}

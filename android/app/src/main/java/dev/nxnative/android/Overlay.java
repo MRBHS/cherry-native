@@ -55,38 +55,39 @@ import java.util.concurrent.Executors;
 final class Overlay {
     /** The items: the Prefs key and the switch's label */
     static final String[][] ITEMS = {
-            {"fps", "Frame rate and frame time"},
-            {"throttle", "Throttle dot (green / yellow / red)"},
-            {"gpu", "GPU time a frame"},
-            {"cpu", "CPU clock caps"},
-            {"battery", "Battery temperature and level"},
-            {"soc", "SoC temperature (hottest CPU / GPU zone)"},   // PEANUTS: SoC temperature (dev.peanuts.overlay.SocTemp)
-            {"graph", "Frame time graph and 1% low"},   // PEANUTS: frame time table (dev.peanuts.overlay.Hud)
-            {"driver", "GPU driver"},   // PEANUTS: frame time table (Hud)
-            {"tag", "Build tag"},
-            {"memory", "Memory: the game's and the phone's"},
+            {"fps", Tx.s(R.string.game_frame_rate_and_frame_time)},
+            {"throttle", Tx.s(R.string.game_throttle_dot_green_yellow_red)},
+            {"gpu", Tx.s(R.string.game_gpu_time_a_frame)},
+            {"cpu", Tx.s(R.string.game_cpu_clock_caps)},
+            {"battery", Tx.s(R.string.game_battery_temperature_and_level)},
+            {"tag", Tx.s(R.string.game_build_tag)},
+            {"memory", Tx.s(R.string.game_memory_the_game_s_and)},
+            {"measure", Tx.s(R.string.game_measurement_route_driver_hold)},   // EVOLVED: 271, off by default (Prefs.overlayItem)
     };
 
-    /** The master switch and, below it, one switch per item (main screen dialog, in-game settings) */
-    static void rows(Context c, LinearLayout box, String masterNote) {
+    /** The three choices of the "Building shaders" label (Prefs.layerLabel, LayerStatus.LABEL_*), in that order */
+    static String[] labelChoices() { return Tx.arr(R.array.arr_layer_label); }
+
+    /** The master switch and, below it, one switch per item: the main screen's dialog (titleId null: the defaults), a game's Game settings and the in-game panel (that game's own values) */
+    static void rows(Context c, LinearLayout box, String masterNote, String titleId) {
         CheckBox master = new CheckBox(c);
-        master.setText("Show the overlay over the game" + (masterNote != null ? masterNote : ""));
-        master.setChecked(Prefs.overlay(c));
+        master.setText(Tx.s(R.string.game_show_overlay) + (masterNote != null ? masterNote : ""));
+        master.setChecked(Prefs.overlay(c, titleId));
         box.addView(master);
         List<CheckBox> items = new ArrayList<>();
         int indent = Math.round(24 * c.getResources().getDisplayMetrics().density);
         for (String[] it : ITEMS) {
             CheckBox b = new CheckBox(c);
             b.setText(it[1]);
-            b.setChecked(Prefs.overlayItem(c, it[0]));
+            b.setChecked(Prefs.overlayItem(c, it[0], titleId));
             b.setEnabled(master.isChecked());
-            b.setOnCheckedChangeListener((v, on) -> Prefs.overlayItem(c, it[0], on));
+            b.setOnCheckedChangeListener((v, on) -> Prefs.overlayItem(c, it[0], titleId, on));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             lp.leftMargin = indent;
             box.addView(b, lp);
             items.add(b);
         }
-        master.setOnCheckedChangeListener((v, on) -> { Prefs.overlay(c, on); for (CheckBox b : items) b.setEnabled(on); });
+        master.setOnCheckedChangeListener((v, on) -> { Prefs.overlay(c, titleId, on); for (CheckBox b : items) b.setEnabled(on); });
     }
 
     // ---- Readings ----
@@ -99,6 +100,7 @@ final class Overlay {
     private boolean charging;
     private long notedAt;
     private final float[] rate = new float[6];
+    private List<String> measured = new ArrayList<>();   // EVOLVED: 271 (measureLines)
 
     // The memory, read every 2 s on a thread of its own (ActivityManager.getMemoryInfo is a call into the system server; the UI thread only formats what it last read)
     private static ExecutorService memThread;
@@ -108,7 +110,8 @@ final class Overlay {
     private volatile long rss = -1, memTotal, memAvail;
     private volatile boolean memLow;
 
-    Overlay(Context c) { ctx = c; power = c.getSystemService(PowerManager.class); am = c.getSystemService(ActivityManager.class); }
+    private final String game;   // the running game (Prefs.gameOf): its own items, else the main screen's
+    Overlay(Context c) { ctx = c; game = Prefs.gameOf(c); power = c.getSystemService(PowerManager.class); am = c.getSystemService(ActivityManager.class); }
 
     /** On the memory thread: this process's resident set (the host and the game run in it) and the phone's memory */
     private void readMemory() {
@@ -194,8 +197,7 @@ final class Overlay {
             if (k.capKHz <= 0) continue;
             line(s, (n++ == 0 ? "CPU " : "") + String.format(Locale.ROOT, "%.1f/%.1f", k.capKHz / 1e6, k.maxKHz / 1e6));
         }
-        if (n == 0) line(s, "CPU cap ?");
-        else s.append(" GHz");
+        if (n > 0) s.append(" GHz");   // BUILD-A item 17: no "CPU cap ?" line when the caps are not readable
     }
 
     private static final int[] DOT = {0xFF4CAF50, 0xFFFFC107, 0xFFF44336};
@@ -203,10 +205,9 @@ final class Overlay {
     /** The text for the top-right view, or null when no item there is on */
     CharSequence tick() {
         ticks++;
-        boolean fps = Prefs.overlayItem(ctx, "fps"), dot = Prefs.overlayItem(ctx, "throttle"), gpu = Prefs.overlayItem(ctx, "gpu"),
-                cpu = Prefs.overlayItem(ctx, "cpu"), bat = Prefs.overlayItem(ctx, "battery"), mem = Prefs.overlayItem(ctx, "memory");
-        boolean soc = Prefs.overlayItem(ctx, "soc");   // PEANUTS: SoC temperature (SocTemp)
-        if (!fps && !dot && !gpu && !cpu && !bat && !mem && !soc && !dev.peanuts.overlay.Hud.extra(ctx)) return null;   // PEANUTS: && !soc (SocTemp), graph / driver items (Hud)
+        boolean fps = Prefs.overlayItem(ctx, "fps", game), dot = Prefs.overlayItem(ctx, "throttle", game), gpu = Prefs.overlayItem(ctx, "gpu", game),
+                cpu = Prefs.overlayItem(ctx, "cpu", game), bat = Prefs.overlayItem(ctx, "battery", game), mem = Prefs.overlayItem(ctx, "memory", game), meas = Prefs.overlayItem(ctx, "measure", game);
+        if (!fps && !dot && !gpu && !cpu && !bat && !mem && !meas) return null;   // (EVOLVED: 271 — the measurement line)
         if (mem) askMemory();
         if (dot || cpu) readCpu();
         if (dot) { readThermal(); level = level(); note(); }
@@ -226,12 +227,26 @@ final class Overlay {
             else if (rate[3] == 1 || rate[3] == 2) s.append(String.format(Locale.ROOT, "%.0f→%.0f fps", rate[0], rate[1]));
             else s.append(String.format(Locale.ROOT, "%.0f fps", rate[0]));
         }
+        // EVOLVED: 276 item 7 — with the measurement item on, one block (MeasureText.lines, in its order) takes the place of the old frame time, GPU, CPU caps and memory lines
+        if (meas) {
+            if (ticks % 2 == 1 || measured.isEmpty()) { measured = Native.s1 ? measured : MeasureText.lines(Native.measureStatus()); readBattery(); }   // 298 item 5: the S1 host has no measureStatus   // once a second: a string from the host, the temperature
+            if (fps && (rate[3] == 1 || rate[3] == 2)) line(s, "LSFG");
+            for (String m : measured) {
+                line(s, m);
+                if (m.startsWith("Therm ")) {
+                    if (!Float.isNaN(batTemp)) s.append(String.format(Locale.ROOT, " %.0f°C", batTemp));
+                    int th = -1; try { th = Integer.parseInt(m.substring(6).trim()); } catch (NumberFormatException e) { }
+                    if (th >= 3) { line(s, "Quente: clock reduzido"); s.setSpan(new ForegroundColorSpan(DOT[2]), s.length() - 22, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); }   // EVOLVED: 277 item 8
+                }
+            }
+            return s;
+        }
         if (fps && fresh) line(s, String.format(Locale.ROOT, "%.1f ms", rate[2]));
         if (fps && (rate[3] == 1 || rate[3] == 2)) line(s, "LSFG");
         if (fps && rate[3] < 0) line(s, "no LSFG");
         if (gpu && fresh && rate[5] >= 0) line(s, String.format(Locale.ROOT, "GPU %.1f ms", rate[5]));
         if (cpu) caps(s);
-        if (soc) dev.peanuts.overlay.SocTemp.append(s);   // PEANUTS: SoC temperature line (SocTemp)
+        if (Prefs.overlayItem(ctx, "soc")) dev.peanuts.overlay.SocTemp.append(s);   // PEANUTS: SoC temperature line (SocTemp)
         if (bat && batLevel >= 0)
             line(s, (Float.isNaN(batTemp) ? "" : String.format(Locale.ROOT, "%.0f°C ", batTemp)) + batLevel + (charging ? "% ⚡\uFE0E" : "%"));
         if (mem && memTotal > 0) {   // two short lines, as the others: the game process's resident set, then the phone's RAM in use / total, "low" in red when Android says so
@@ -242,7 +257,7 @@ final class Overlay {
                 s.setSpan(new ForegroundColorSpan(DOT[2]), s.length() - 3, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
-        return dev.peanuts.overlay.Hud.table(ctx, s, rate, fresh, level, mainCap(), batTemp, batLevel, charging, rss, memTotal, memAvail, memLow);   // every line at the overlay's one size (GameActivity.OVERLAY_SP): at 8 sp a smaller second size would no longer read   // PEANUTS: the table style (Hud)
+        return s;   // every line at the overlay's one size (GameActivity.OVERLAY_SP): at 8 sp a smaller second size would no longer read
     }
 
     /** The text with its colours (the dot's, "low"), so that a change of colour alone counts as a change of the text */

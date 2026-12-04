@@ -1,39 +1,53 @@
 package dev.peanuts.ui;
 
+import dev.nxnative.android.PrefsSplit;
+import dev.nxnative.android.PrefsSplit.Console;
+
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.BiFunction;
 
 /**
- * The ten sections of Settings (in place of one long page), as data: each section's label, icon,
- * line under its title and groups, and in each group the rows by their title as Settings builds them (upstream's MainActivity.buildSettings and
- * LibrarySettings.add), each with the Peanuts icon of its tile. SettingsPage puts the rows Settings built into these places. A row this table does not
- * know (upstream added one) goes to the section of the heading it was built under, in a group "More", so nothing is lost after an update.
- * Plain Java, no Android: peanuts/tests/test_settings_sections.py runs SettingsSectionsJvmTest on it.
+ * The sections of Settings as data, in three panels that never share a row (DEF-B B2): Switch 1 (Peanuts' engine, 0100… games: gear "1"), Switch 2 (Banana's
+ * engine and ours, 0400… games: gear "2") and the App (the menu's App group: no engine switch). Each section has its label, icon, line and groups; each group
+ * its rows. A row is found by its title's string resource (its entry name, "common_gpu_driver"), never by the translated text: SettingsPage turns a row's title
+ * back into the resource names whose text it is in the app's language (that is how the 290 pages went empty in Portuguese: the table had the English titles).
+ * Every row names its console and the launcher keys it writes; a SettingsPage of one console refuses a row of another (forConsole, Panel.check).
+ * Plain Java, no Android: SettingsSplitJvmTest (Gradle check) and peanuts/tests/test_settings_sections.py run on it.
  */
 public final class SettingsSections {
     private SettingsSections() {}
 
-    /** A row: its title as Settings builds it, and its tile's icon (a pi_* drawable's name) */
+    /** A row: its title's string resource (entry name), its English title (the fallback, and the search's), its tile's icon, its console and the keys it writes */
     public static final class Row {
-        public final String title, icon;
-        Row(String title, String icon) { this.title = title; this.icon = icon; }
+        public final String res, title, icon;
+        public final Console console;
+        public final List<String> keys;
+        Row(Console c, String res, String title, String icon, String... keys) {
+            if (c == null) throw new IllegalArgumentException("a row needs its console: " + res);
+            this.console = c; this.res = res; this.title = title; this.icon = icon; this.keys = Collections.unmodifiableList(java.util.Arrays.asList(keys));
+        }
     }
 
     /** A group of rows under its label, in one card */
     public static final class Group {
-        public final String label;
+        public final String labelRes, label;
         public final List<Row> rows;
-        Group(String label, Row... rows) { this.label = label; this.rows = Collections.unmodifiableList(java.util.Arrays.asList(rows)); }
+        Group(String labelRes, String label, Row... rows) { this.labelRes = labelRes; this.label = label; this.rows = Collections.unmodifiableList(java.util.Arrays.asList(rows)); }
     }
 
     /** A section: a page of its own, an entry of the sidebar or the drawer */
     public static final class Section {
-        public final String key, label, icon, line;
+        public final String key, labelRes, label, icon, lineRes, line;
+        public final Console console;
         public final List<Group> groups;
-        Section(String key, String label, String icon, String line, Group... groups) {
-            this.key = key; this.label = label; this.icon = icon; this.line = line;
+        Section(Console c, String key, String labelRes, String label, String icon, String lineRes, String line, Group... groups) {
+            this.console = c; this.key = key; this.labelRes = labelRes; this.label = label; this.icon = icon; this.lineRes = lineRes; this.line = line;
             this.groups = Collections.unmodifiableList(java.util.Arrays.asList(groups));
+            for (Group g : groups) for (Row r : g.rows) if (r.console != c) throw new IllegalStateException("section " + key + " (" + c + ") takes a " + r.console + " row: " + r.res);
         }
     }
 
@@ -42,160 +56,203 @@ public final class SettingsSections {
         public final Section section;
         public final String group;
         public final String icon;   // the tile's icon, null when the table does not know the row
-        Place(Section s, String group, String icon) { section = s; this.group = group; this.icon = icon; }
+        public final Row row;       // null when the table does not know the row
+        Place(Section s, String group, String icon, Row row) { section = s; this.group = group; this.icon = icon; this.row = row; }
         @Override public String toString() { return section.key + "/" + group; }
     }
 
     public static final String MORE = "More";
-    private static final String DEFAULTS = "For every game. A game's own settings come first.";
 
-    private static Row r(String title, String icon) { return new Row(title, icon); }
+    private static Row r(Console c, String res, String title, String icon, String... keys) { return new Row(c, res, title, icon, keys); }
+    private static Row s1(String res, String title, String icon, String... keys) { return r(Console.S1, res, title, icon, keys); }
+    private static Row s2(String res, String title, String icon, String... keys) { return r(Console.S2, res, title, icon, keys); }
+    private static Row app(String res, String title, String icon, String... keys) { return r(Console.APP, res, title, icon, keys); }
+    private static Group g(String res, String label, Row... rows) { return new Group(res, label, rows); }
 
-    public static final List<Section> ALL = Collections.unmodifiableList(java.util.Arrays.asList(
-            new Section("library", "Library", "library", "Where the app finds your games, the space they take and the time you played.",
-                    new Group("Folders", r("Game folder", "folder-games"), r("Update and DLC folder", "addons"), r("Build folder", "folder-build"), r("Frontend pictures", "picture"), r("Frontend folder", "external"), r("Add folder", "add"),
-                            r("Folders", "folder"), r("Rescan", "search")),
-                    new Group("Builds", r("Only while charging", "battery"), r("Overnight", "sleep")),
-                    new Group("Space", r("Load NSP / XCI directly", "storage"), r("Free up space", "trash"), r("Storage", "storage")),
-                    new Group("Play time", r("Played", "clock"))),
-            new Section("console", "Console", "console", "What games find on a console of their own: its keys, its firmware and its clock.",
-                    new Group("Keys and firmware", r("Keys", "key"), r("Firmware", "firmware")),
-                    new Group("Clock", r("Time of day", "clock"))),
-            new Section("graphics", "Graphics", "driver", DEFAULTS,
-                    new Group("Driver", r("GPU driver", "driver")),
-                    new Group("Picture", r("Console mode", "docked"), r("Resolution", "resolution"), r("Resolution scale", "scale"), r("Upscaler", "upscale"),
-                            r("FSR sharpness", "contrast"), r("CRT filter", "crt"), r("CRT filter on the bottom screen", "crt"), r("Dynamic resolution", "dynamic")),
-                    new Group("Speed", r("Frame rate cap", "gauge"), r("Frame generation", "frame-gen"), r("Use fast cores", "cores"), r("Overlay", "list"))),
-            new Section("controls", "Controls", "controller", DEFAULTS,
-                    new Group("Buttons", r("Button mapping", "buttons")),
-                    new Group("Touch", r("On-screen controls", "touch-controls"), r("Show / hide button", "eye")),
-                    new Group("Controller", r("Controller: in-game panel", "controller"), r("Quick menu button", "menu"), r("Rumble", "rumble"))),
-            // Screens: a device without a second screen builds no row of Second screen (LibrarySettings), so the group is not there (ScreensCard names its rows)
-            new Section("screens", "Screens", "companion", "What each screen shows, where the companion goes, and when the screen stays on.",
-                    new Group("Second screen", r("Bottom screen", "companion"), r("Games without a companion", "screens-cover"), r("Swap screens", "swap-off")),
-                    new Group("Companion", r("Companion beside the game", "beside"), r("Companion on a TV", "tv-companion"), r("Dual-screen companions", "companion")),
-                    new Group("TV", r("TV and monitors", "tv")),
-                    new Group("Display", r("Screen rotation", "screen-landscape"), r("Keep the screen on while preparing", "awake"))),
-            new Section("users", "Users", "user", "Who plays, and the Miis and amiibo games can use.",
-                    new Group("Users", r("Users", "user")),
-                    new Group("Miis", r("Miis", "mii")),
-                    new Group("amiibo", r("amiibo", "amiibo"), r("amiibo pictures", "amiibo"))),
-            new Section("app", "App", "settings", "How the app looks and feels, its pop-ups, its in-game panel, and its updates.",
-                    new Group("Look", r("Home view", "library"), r("Theme", "contrast")),
-                    new Group("Feel", r("Haptics", "haptics"), r("Motion", "motion"), r("Sounds", "sound")),
-                    new Group("Pop-ups", r("Pop-ups", "info"), r("Pop-up place", "aim"), r("Pop-up time", "clock"), r("Pop-up size", "scale"),
-                            r("Pop-ups at once", "layers"), r("Pop-up sound", "sound")),
-                    new Group("In-game panel", r("Mods tab", "mods")),
-                    new Group("Updates", r("App update", "download"), r("Check for updates", "update"), r("Changelog", "log"), r("Beta updates", "update"), r("Build kits", "kit"), r("Mod kits", "kit")),
-                    new Group("Extras", r("Smooth Experience", "peanut"), r("Start screen", "play"), r("Preparing graphics notice", "hourglass"),
-                            r("Graphics driver notice", "driver"), r("Play with other apps' sound", "audio"))),
-            new Section("help", "Help", "info", "Checks for this device, the log, and answers to common questions.",
-                    new Group("Checks", r("Readiness check", "check"), r("Graphics self-test", "self-test")),
-                    new Group("Questions and logs", r("Questions and answers", "question"), r("Share log", "share"))),
-            new Section("developer", "Developer", "developer", "For testing and for adb. Leave these as they are unless you were asked to change one.",
-                    new Group("Testing", r("Advanced", "settings"), r("Tester settings", "flask"), r("ADB control (debug)", "usb"), r("Developer view", "terminal"))),
-            new Section("about", "About", "peanut", "The app, the games in it and the people who made it.")));
-
-    /** What each section holds, in a few words: a tablet's tile of it (SettingsPage's hub) */
-    private static final String[][] SUMMARY = {
-            {"library", "Game, update and DLC folders, builds, space and play time"}, {"console", "Keys, firmware and the clock"},
-            {"graphics", "GPU driver, picture and speed"}, {"controls", "Buttons, touch controls and the controller"},
-            {"screens", "Both screens, the companion, a TV, rotation, keeping the screen on"}, {"users", "Users, Miis and amiibo"},
-            {"app", "Home view, theme, haptics, motion, sounds, pop-ups, the in-game panel, updates, Smooth Experience and other apps' sound"},
-            {"help", "Readiness check, self-test, log and answers"}, {"developer", "Advanced, tester settings, adb and Developer view"},
-            {"about", "The app, its games, credits, licenses and Peanuts cracked"}};
-
-    /** A section's few words of what it holds; its line when there are none. Screens' on a device without a second screen speaks of one screen */
-    public static String summary(Section s, DeviceScreens.Kind kind) {
-        if (s.key.equals("screens") && kind != DeviceScreens.Kind.TWO_SCREENS) return "The companion beside the game, a TV, rotation, keeping the screen on";
-        for (String[] x : SUMMARY) if (x[0].equals(s.key)) return x[1];
-        return s.line;
+    // ---- Switch 1 (gear "1"): Peanuts 0.1.10's Library, Console and Graphics; only 0100… games, only the Switch 1 engine (settings_s1) ----
+    private static List<Section> s1Panel(BiFunction<String, String, String> t) {
+        Console c = Console.S1;
+        return list(
+                sec(t, c, "s1_library", "defb_sec_library", "Library", "library", "defb_line_s1_library", "Where the app finds your Switch 1 games, the space they take and the time you played.",
+                        g("defb_grp_folders", "Folders", s1("pn_game_folder", "Game folder", "folder"), s1("pn_update_folder", "Update folder", "update"), s1("pn_dlc_folder", "DLC folder", "dlc"),
+                                s1("pn_build_folders", "Build folders", "build"), s1("pn_rescan", "Rescan", "search"),
+                                // 296: the 0.1.11 Library rows (Switch 1 library)
+                                s1("ui296_update_and_dlc_folder", "Update and DLC folder", "addons"), s1("ui296_build_folder", "Build folder", "folder-build"),
+                                s1("ui296_frontend_pictures", "Frontend pictures", "picture"), s1("ui296_frontend_folder", "Frontend folder", "external"), s1("ui_add_folder_2", "Add folder", "add"),
+                                s1("ui_load_nsp_xci_directly", "Load NSP / XCI directly", "download")),
+                        g("ui296_grp_builds", "Builds", s1("ui_only_while_charging", "Only while charging", "battery"), s1("ui_overnight", "Overnight", "sleep"),
+                                s1("ui_build_kits", "Build kits", "build"), s1("ui_mod_kits", "Mod kits", "mods")),
+                        g("defb_grp_space", "Space", s1("pn_free_up_space", "Free up space", "trash")),
+                        g("defb_grp_play_time", "Play time", s1("pn_played", "Played", "clock"))),
+                sec(t, c, "s1_console", "defb_sec_console", "Console", "console", "defb_line_s1_console", "What Switch 1 games find on a console of their own: its keys and its firmware.",
+                        g("defb_grp_keys_firmware", "Keys and firmware", s1("pn_keys", "Keys", "key"), s1("pn_firmware", "Firmware", "driver"),
+                                s1("defb_s1_import", "Switch 1 import", "download"))),
+                sec(t, c, "s1_graphics", "defb_sec_graphics", "Graphics", "driver", "defb_line_s1_graphics", "Every Switch 1 game's defaults. A game's own settings come first.",
+                        g("defb_grp_driver", "Driver", s1("defb_s1_import_driver", "Switch 1: Import a GPU driver", "driver")),
+                        g("defb_grp_picture", "Picture", s1("defb_s1_mode", "Switch 1: Mode", "game", "s1_op_mode"), s1("defb_s1_resolution", "Switch 1: Resolution", "search", "s1_res_factor"),
+                                s1("defb_s1_upscaler", "Switch 1: Upscaler", "search", "s1_upscaler"), s1("defb_s1_vrs", "Switch 1: VRS", "gauge", "s1_vrs_rate"),
+                                // 296: the 0.1.11 Graphics rows (the Switch 1 engine's)
+                                s1("ui_console_mode", "Console mode", "docked"), s1("ui_resolution_scale", "Resolution scale", "scale"),
+                                s1("ui296_crt_filter", "CRT filter", "crt"), s1("ui296_crt_filter_bottom", "CRT filter on the bottom screen", "crt"),
+                                s1("ui_smooth_experience", "Smooth Experience", "peanut"))));
     }
 
-    /** A section's icon on this device: Screens shows this kind of device (two screens, a phone, a tablet, a foldable, a handheld) */
-    public static String icon(Section s, DeviceScreens.Kind kind) {
-        return s.key.equals("screens") ? kind.icon : s.icon;
+    // ---- Switch 2 (gear "2"): Banana's global settings and ours; only 0400… games, only the Switch 2 engine (settings_s2) ----
+    private static List<Section> s2Panel(BiFunction<String, String, String> t) {
+        Console c = Console.S2;
+        return list(
+                sec(t, c, "graphics", "defb_sec_graphics", "Graphics", "driver", "defb_line_s2_graphics", "Every Switch 2 game's defaults. A game's own settings come first.",
+                        g("defb_grp_driver", "Driver", s2("common_gpu_driver", "GPU driver", "driver", "gpu_driver"), s2("defb_s2_import_driver", "Import a GPU driver", "driver")),
+                        g("defb_grp_picture", "Picture", s2("defb_s2_mode", "Mode", "game", "op_mode"), s2("defb_s2_resolution", "Resolution", "search", "res_factor"),
+                                s2("defb_s2_upscaler", "Upscaler", "search", "upscaler"), s2("defb_s2_vrs", "VRS", "gauge", "vrs_rate"),
+                                s2("common_fsr_sharpness", "FSR sharpness", "search", "present_fsr_sharp", "ndsr_sharp"), s2("common_dynamic_resolution", "Dynamic resolution", "gauge", "drs2"),
+                                s2("common_display", "Display", "screen-landscape", "stretch"), s2("common_picture_size", "Picture size", "screen-landscape", "picture_size")),
+                        g("defb_grp_speed", "Speed", s2("common_frame_rate_cap", "Frame rate cap", "gauge", "fps_cap"), s2("settings_frame_generation", "Frame generation", "gauge"),
+                                s2("common_use_fast_cores", "Use fast cores", "gauge", "pin_threads"), s2("settings_overlay", "Overlay", "list", "overlay"),
+                                s2("settings_building_shaders_label", "Building shaders label", "list", "layer_label"))),
+                sec(t, c, "system", "defb_sec_system", "System", "console", "defb_line_s2_system", "The clock, the folders and the shaders of Switch 2 games.",
+                        g("defb_grp_clock", "Clock", s2("common_time_of_day", "Time of day", "clock", "time_override")),
+                        g("defb_grp_folders", "Folders", s2("common_folders", "Folders", "folder"), s2("settings_storage", "Storage", "storage"),
+                                s2("settings_update_shaders_automatically", "Update shaders automatically", "download", "auto_shader_update"))),
+                sec(t, c, "s2_developer", "defb_sec_developer", "Developer", "build", "defb_line_s2_developer", "Every switch of the Switch 2 engine. Leave them as they are unless you were asked to change one.",
+                        g("defb_grp_testing", "Testing", s2("settings_advanced", "Advanced", "settings"), s2("settings_tester_settings", "Tester settings", "build", "tester_rows"))));
     }
 
-    /**
-     * The rows whose icon shows what they are set to now: the row's title, then pairs of how its value line starts (a whole word or more) and the icon
-     * for it. A row with a switch has the pairs "on" and "off" instead. A value that starts otherwise (upstream changed its text) keeps the table's icon
-     */
+    // ---- App (the menu's App group): no engine switch (settings_app) ----
+    private static List<Section> appPanel(BiFunction<String, String, String> t) {
+        Console c = Console.APP;
+        return list(
+                sec(t, c, "controls", "defb_sec_controls", "Controls", "controller", "defb_line_controls", "Buttons, touch controls and the controller, for every game.",
+                        g("defb_grp_buttons", "Buttons", app("common_button_mapping", "Button mapping", "controller", "pad_map"), app("settings_xbox_button_label_swap", "Xbox button label swap", "controller", "xbox_buttons")),
+                        g("defb_grp_touch", "Touch", app("common_on_screen_controls", "On-screen controls", "game", "touch_mode"), app("settings_show_hide_button", "Show / hide button", "game", "touch_toggle"),
+                                app("settings_touch_look", "Touch look", "game", "touch_look"), app("game_motion_sensitivity", "Motion sensitivity", "controller", "motion_sens")),
+                        g("defb_grp_controller", "Controller", app("settings_controller_in_game_panel", "Controller: in-game panel", "controller", "panel_pad"), app("common_rumble", "Rumble", "controller", "rumble"),
+                                app("settings_panel_look", "Panel look", "list", "panel_look"), app("game_player_1", "Player 1", "controller", "player_one"), app("game_pause_on_return", "Pause on return", "play", "pause_return"),
+                                app("ui_quick_menu_button", "Quick menu button", "controller"), app("ui_mods_tab", "Mods tab", "mods"))),
+                sec(t, c, "screens", "defb_sec_screens", "Screens", "companion", "defb_line_screens", "What each screen shows, and when the screen stays on.",
+                        g("defb_grp_display", "Display", app("common_screen_rotation", "Screen rotation", "screen-landscape", "rotation_auto"),
+                                app("settings_keep_the_screen_on_while", "Keep the screen on while preparing", "awake", "keep_screen_preparing"), app("settings_startup_log", "Startup log", "list", "startup_log"),
+                                app("ui_start_screen", "Start screen", "play")),
+                        g("ui296_grp_companion", "Companion", app("ui_bottom_screen", "Bottom screen", "companion"), app("ui_swap_screens", "Swap screens", "companion"),
+                                app("ui_dual_screen_companions", "Dual-screen companions", "companion"), app("ui_companion_beside_the_game", "Companion beside the game", "companion"),
+                                app("ui_companion_on_a_tv", "Companion on a TV", "companion"), app("ui_games_without_a_companion", "Games without a companion", "companion"),
+                                app("ui_tv_and_monitors", "TV and monitors", "screen-landscape"))),
+                sec(t, c, "users", "ui296_sec_users", "Users", "user", "ui296_line_users", "Who plays, and the Miis and amiibo games can use.",
+                        g("ui296_sec_users", "Users", app("common_users", "Users", "user"), app("ui_miis", "Miis", "user")),
+                        g("ui_amiibo", "amiibo", app("ui_amiibo", "amiibo", "amiibo"), app("ui_amiibo_pictures", "amiibo pictures", "picture"))),
+                sec(t, c, "app", "defb_sec_app", "App", "settings", "defb_line_app", "How the app looks and feels, and its updates.",
+                        g("defb_grp_look", "Look", app("settings_language_title", "Language", "settings", "language"), app("settings_theme", "Theme", "settings", "ui_theme"),
+                                app("settings_background", "Background", "settings", "ui_background"), app("settings_home_layout", "Home layout", "library", "home_layout"),
+                                app("settings_ui_sounds", "Sounds", "play", "ui_sounds"), app("settings_my_sound", "My sound", "play"), app("settings_sample_games", "Sample games", "game", "demo_games"),
+                                app("ui_home_view", "Home view", "library"), app("ui_haptics", "Haptics", "haptics"), app("ui_motion", "Motion", "motion")),
+                        g("ui296_grp_popups", "Pop-ups", app("ui296_pop_ups", "Pop-ups", "layers"), app("ui296_pop_up_place", "Pop-up place", "layers"), app("ui296_pop_up_time", "Pop-up time", "clock"),
+                                app("ui296_pop_up_size", "Pop-up size", "layers"), app("ui296_pop_ups_at_once", "Pop-ups at once", "layers"), app("ui296_pop_up_sound", "Pop-up sound", "sound")),
+                        g("ui296_grp_notices", "Notices", app("ui_graphics_driver_notice", "Graphics driver notice", "driver"), app("ui_preparing_graphics_notice", "Preparing graphics notice", "hourglass"),
+                                app("ui_play_with_other_apps_sound", "Play with other apps' sound", "audio")),
+                        g("defb_grp_updates", "Updates", app("common_check_for_updates", "Check for updates", "download"), app("defb_update_channel", "Update channel", "download", "update_channel"),
+                                app("settings_backup_before_update", "Back up saves before updating", "download", "backup_before_update"), app("settings_player_wiki", "Player wiki", "info"),
+                                app("ui_app_update", "App update", "download"), app("ui_beta_updates", "Beta updates", "download"), app("ui_changelog", "Changelog", "info"))),
+                sec(t, c, "help", "defb_sec_help", "Help", "info", "defb_line_help", "Checks for this device, the log, and answers to common questions.",
+                        g("defb_grp_checks", "Checks", app("common_readiness_check", "Readiness check", "check"), app("settings_graphics_self_test", "Graphics self-test", "play")),
+                        g("defb_grp_logs", "Logs", app("common_share_log", "Share log", "share")),
+                        g("ui296_grp_answers", "Answers", app("ui296_questions_and_answers", "Questions and answers", "info"))),
+                sec(t, c, "developer", "defb_sec_developer", "Developer", "build", "defb_line_app_developer", "For adb and the developer view only.",
+                        g("defb_grp_testing", "Testing", app("settings_adb_control_debug", "ADB control (debug)", "build", "adb_control"), app("defb_developer_view", "Developer view", "build", "developer_readout"))),
+                sec(t, c, "about", "defb_sec_about", "About", "cherry", null, "The app, the games in it and the people who made it."));
+    }
+
+    private static Section sec(BiFunction<String, String, String> t, Console c, String key, String labelRes, String label, String icon, String lineRes, String line, Group... groups) {
+        Group[] tg = new Group[groups.length];
+        for (int i = 0; i < groups.length; i++) tg[i] = new Group(groups[i].labelRes, t.apply(groups[i].labelRes, groups[i].label), groups[i].rows.toArray(new Row[0]));
+        return new Section(c, key, labelRes, t.apply(labelRes, label), icon, lineRes, lineRes == null ? line : t.apply(lineRes, line), tg);
+    }
+    private static List<Section> list(Section... s) { return Collections.unmodifiableList(java.util.Arrays.asList(s)); }
+
+    /** English: the tables as written (tests, a context with no resources) */
+    public static final BiFunction<String, String, String> ENGLISH = (res, en) -> en;
+
+    /** One console's panel, its labels in the app's language (t: string resource entry name and English → the text) */
+    public static List<Section> forConsole(Console c, BiFunction<String, String, String> t) {
+        return c == Console.S1 ? s1Panel(t) : c == Console.S2 ? s2Panel(t) : appPanel(t);
+    }
+
+    /** The panel SettingsPage shows now (use: lay() of a console's Settings); the App panel until one is chosen */
+    public static List<Section> ALL = forConsole(Console.APP, ENGLISH);
+    public static Console CURRENT = Console.APP;
+    public static void use(Console c, BiFunction<String, String, String> t) { CURRENT = c; ALL = forConsole(c, t); }
+
+    /** A row of one console placed on a page of another: refused (DEF-B B2: the 290 Graphics page had both consoles' Resolution and Upscaler) */
+    public static void check(Console page, Row row) {
+        if (row != null && row.console != page) throw new IllegalStateException("a " + row.console + " row (" + row.res + ") on the " + page + " panel");
+    }
+
+    /** What each section holds, in a few words: a tablet's tile of it (SettingsPage's hub); its line */
+    public static String summary(Section s, boolean twoScreens) { return s.line; }
+    /** 296: Peanuts 0.1.11's SettingsPage passes the device's kind (DeviceScreens): two screens or one */
+    public static String summary(Section s, DeviceScreens.Kind kind) { return summary(s, kind == DeviceScreens.Kind.TWO_SCREENS); }
+    public static String icon(Section s, DeviceScreens.Kind kind) { return s.key.equals("screens") ? kind.icon : s.icon; }
+
+    /** A section's icon on this device: Screens shows two screens on a device with a second one, one screen on any other */
+    public static String icon(Section s, boolean twoScreens) { return s.key.equals("screens") && !twoScreens ? "screen-landscape" : s.icon; }
+
+    /** The rows whose icon shows what they are set to now: the row's resource, then pairs of how its value line starts and the icon for it */
     static final String[][] BY_VALUE = {
-            {"Bottom screen", "On", "companion", "Off", "screens-android"},
-            {"Games without a companion", "The game's cover", "screens-cover", "Stats", "gauge", "Android's", "screens-android", "Needs", "screens-android"},
-            {"Swap screens", "On", "swap-on", "Off", "swap-off"},
-            {"Companion beside the game", "on", "beside", "off", "screen-landscape"},
-            {"Companion on a TV", "on", "tv-companion", "off", "tv"},
-            {"Screen rotation", "Automatic", "screen-rotate", "Landscape", "screen-landscape"},
-            {"Keep the screen on while preparing", "on", "awake", "off", "sleep"},
-            {"Console mode", "Docked", "docked", "Handheld", "console"},
-            {"Show / hide button", "on", "eye", "off", "eye-off"}};
+            {"common_screen_rotation", "Automatic", "screen-rotate", "Landscape", "screen-landscape"},
+            {"settings_keep_the_screen_on_while", "on", "awake", "off", "sleep"}};
 
-    /** Whether the row's icon follows its value (BY_VALUE) */
-    public static boolean followsValue(String title) {
-        for (String[] r : BY_VALUE) if (r[0].equals(title)) return true;
+    public static boolean followsValue(String res) {
+        for (String[] r : BY_VALUE) if (r[0].equals(res)) return true;
         return false;
     }
 
-    /**
-     * The icon of a row's tile as it is set now: from its value line, or from its switch (on: null when it has none); otherwise the table's icon (the
-     * place's), null for a row the table does not know
-     */
-    public static String icon(Place p, String title, CharSequence value, Boolean on) {
+    public static String icon(Place p, String res, CharSequence value, Boolean on) {
         for (String[] r : BY_VALUE) {
-            if (!r[0].equals(title)) continue;
+            if (!r[0].equals(res)) continue;
             String now = on != null ? (on ? "on" : "off") : value == null ? "" : value.toString();
-            for (int i = 1; i + 1 < r.length; i += 2) if (startsWord(now, r[i])) return r[i + 1];
+            for (int i = 1; i + 1 < r.length; i += 2) if (now.startsWith(r[i])) return r[i + 1];
         }
         return p == null ? null : p.icon;
     }
-
-    private static boolean startsWord(String s, String start) {
-        return s.startsWith(start) && (s.length() == start.length() || !Character.isLetter(s.charAt(start.length())));
-    }
-
-    /** Upstream's headings of the one long page, and the section their rows belong to now (for a row the table does not know, and for Ctl's old names) */
-    private static final String[][] HEADINGS = {
-            {"Library", "library"}, {"Updates", "app"}, {"Display", "screens"}, {"Controls", "controls"}, {"Performance and picture", "graphics"},
-            {"Game defaults", "graphics"}, {"System", "console"}, {"Help", "help"}, {"About", "about"}};
 
     public static Section section(String key) {
         for (Section s : ALL) if (s.key.equals(key)) return s;
         return null;
     }
 
-    /** Where a row of this title goes; heading is the label it was built under on the long page (null: none, the first card) */
-    public static Place place(String title, String heading) {
-        for (Section s : ALL) for (Group g : s.groups) for (Row r : g.rows) if (r.title.equals(title)) return new Place(s, g.label, r.icon);
-        return new Place(ofHeading(heading), MORE, null);
-    }
+    /** The first section of the panel showing now */
+    public static Section first() { return ALL.get(0); }
 
-    /** The section of one of upstream's headings; App for one this table does not know */
+    /**
+     * Where a row goes: res, the resource names its title is the text of (SettingsPage.resOf; the English title matches too, for a row built with a literal);
+     * a row this panel does not know goes to the first section's "More". Placing never puts a row in another console's panel: the panel's own table only
+     */
+    public static Place place(Set<String> res, String title) {
+        for (Section s : ALL) for (Group g : s.groups) for (Row r : g.rows) if (res.contains(r.res) || r.title.equals(title)) return new Place(s, g.label, r.icon, r);
+        return new Place(first(), MORE, null, null);
+    }
+    public static Place place(String title, String heading) { return place(Collections.<String>emptySet(), title); }
+
+    /** The section of a heading: the panel's first section */
     static Section ofHeading(String heading) {
-        if (heading != null) for (String[] h : HEADINGS) if (h[0].equalsIgnoreCase(heading.trim())) return section(h[1]);
-        return section("app");
+        if (heading != null) for (Section s : ALL) if (s.label.equalsIgnoreCase(heading.trim())) return s;
+        return heading != null && heading.trim().equalsIgnoreCase("about") && section("about") != null ? section("about") : first();
     }
 
-    /** The place a name points at, for the control interface (`nav to=settings section=...`): a section's label or key, a group's label, or one of the
-     *  long page's old headings (its section). Null when it is none of these */
+    /** The place a name points at (`nav to=settings section=...`): a section's label or key, or a group's label; null when it is none */
     public static Place find(String name) {
         if (name == null) return null;
         String n = name.trim();
-        for (Section s : ALL) if (s.label.equalsIgnoreCase(n) || s.key.equalsIgnoreCase(n)) return new Place(s, null, s.icon);
-        for (Section s : ALL) for (Group g : s.groups) if (g.label.equalsIgnoreCase(n)) return new Place(s, g.label, s.icon);
-        for (String[] h : HEADINGS) if (h[0].equalsIgnoreCase(n)) return new Place(section(h[1]), null, null);
+        for (Section s : ALL) if (s.label.equalsIgnoreCase(n) || s.key.equalsIgnoreCase(n)) return new Place(s, null, s.icon, null);
+        for (Section s : ALL) for (Group g : s.groups) if (g.label.equalsIgnoreCase(n)) return new Place(s, g.label, s.icon, null);
         return null;
     }
 
-    /** Every name find() takes, for the control interface's error line */
     public static List<String> names() {
         List<String> out = new ArrayList<>();
         for (Section s : ALL) out.add(s.label);
         return out;
     }
 
-    /** The group order of a section, with "More" last for rows the table does not know */
     public static List<String> groupOrder(Section s) {
         List<String> out = new ArrayList<>();
         for (Group g : s.groups) out.add(g.label);
@@ -203,9 +260,31 @@ public final class SettingsSections {
         return out;
     }
 
-    /** The position of a row in its group (the table's order; a row it does not know after the others, in the order it was built) */
     public static int order(Section s, String group, String title) {
-        for (Group g : s.groups) if (g.label.equals(group)) for (int i = 0; i < g.rows.size(); i++) if (g.rows.get(i).title.equals(title)) return i;
+        for (Group g : s.groups) if (g.label.equals(group)) for (int i = 0; i < g.rows.size(); i++) { Row r = g.rows.get(i); if (r.title.equals(title) || r.res.equals(title)) return i; }
         return Integer.MAX_VALUE;
+    }
+
+    /** Every row of a panel (SettingsSplitJvmTest) */
+    public static List<Row> rows(Console c) {
+        List<Row> out = new ArrayList<>();
+        for (Section s : forConsole(c, ENGLISH)) for (Group g : s.groups) out.addAll(g.rows);
+        return out;
+    }
+
+    /** Every string resource a panel's tables use (SettingsSplitJvmTest: each in values/ and values-pt-rBR/) */
+    public static Set<String> resources() {
+        Set<String> out = new LinkedHashSet<>();
+        for (Console c : Console.values()) for (Section s : forConsole(c, ENGLISH)) {
+            out.add(s.labelRes); if (s.lineRes != null) out.add(s.lineRes);
+            for (Group g : s.groups) { out.add(g.labelRes); for (Row r : g.rows) out.add(r.res); }
+        }
+        return out;
+    }
+
+    /** The keys a console's rows write: each must be that console's file's (PrefsSplit.consoleOf) */
+    public static boolean keysMatch(Row r) {
+        for (String k : r.keys) if (PrefsSplit.consoleOf(k) != r.console) return false;
+        return true;
     }
 }

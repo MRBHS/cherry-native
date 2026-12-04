@@ -12,7 +12,7 @@ REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / 'android/app/src/main/java/dev/nxnative/android/Signer.java'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/SignerJvmTest.java'
 OFFICIAL = 'ad232b1c519e8f14d1f6dbeaa2569847002714306bc93f18924dd3a7e8abe23e'   # the v0.1.0 release APK's certificate (apksigner verify --print-certs)
-TAG = 'Peanuts Native 0.1 · 6a6448d'   # PEANUTS: the fork's name (Signer.buildTag)
+TAG = 'Banana Native 0.1 · 6a6448d'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -20,7 +20,7 @@ class Stamp(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix='signer_'))
-        subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', str(cls.tmp / 'classes'), str(SRC), str(TEST)], check=True, capture_output=True, text=True)
+        subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', str(cls.tmp / 'classes'), str(SRC), str(SRC.parent / 'BuildKind.java'), str(TEST)], check=True, capture_output=True, text=True)
 
     @classmethod
     def tearDownClass(cls): shutil.rmtree(cls.tmp, ignore_errors=True)
@@ -52,9 +52,11 @@ class Stamp(unittest.TestCase):
     def test_build_id(self):
         """Home's build identifier and the overlay's build tag come from one function: the tag is the app's name and the identifier"""
         self.assertEqual(self.java('build', 0, '0.1.1-test', '4a150670aa', '-', 'android-launcher-2'),
-                         'launcher-2@4a15067|Peanuts Native test · launcher-2@4a15067')   # PEANUTS: the fork's name
-        self.assertEqual(self.java('build', 0, '0.1.1', 'unknown', '+dirty', 'int'), 'int@unknown+dirty|Peanuts Native test · int@unknown+dirty')   # PEANUTS: the fork's name
-        self.assertEqual(self.java('build', 1, '0.1-release', '6a6448d123', '-', 'main'), '0.1 · 6a6448d|' + TAG)
+                         'launcher-2@4a15067|Cherry Native launcher-2@4a15067')   # (278: the app is Cherry Native; the launcher adds its version, Prefs.buildTag)
+        self.assertEqual(self.java('build', 0, '0.1.1', 'unknown', '+dirty', 'int'), 'int@unknown+dirty|Cherry Native int@unknown+dirty')
+        self.assertEqual(self.java('build', 1, '0.1-release', '6a6448d123', '-', 'main'), '0.1 · 6a6448d|Cherry Native 0.1 · 6a6448d')
+        self.assertEqual(self.java('build', 1, '0.3.51-preview', 'abc1234def', '-', 'main'), '0.3.51-preview · abc1234|Cherry Native 0.3.51-preview · abc1234')   # a preview keeps its mark
+        self.assertEqual(self.java('build', 1, '0.3.51', 'abc1234def', '-', 'main'), '0.3.51 · abc1234|Cherry Native 0.3.51 · abc1234')               # a hotfix is plain
 
     def test_short_id(self):
         other = hashlib.sha256(b'x').hexdigest()

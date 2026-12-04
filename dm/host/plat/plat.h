@@ -71,11 +71,6 @@ PLAT_FN int plat_mem_write(uint64_t addr, const void *src, size_t len);
 PLAT_FN int plat_mem_region(uint64_t addr, uint64_t *start, uint64_t *size, int *prot);
 // A second mapping of [addr, addr + len) sharing its pages, read-write (cheat writes to code, the probe write watch); NULL when not possible
 PLAT_FN void *plat_mem_alias(void *addr, size_t len);
-// PEANUTS: the same at a fixed address: [at, at + len) becomes a read-write view of [addr, addr + len), replacing what was mapped there (svcMapProcessMemory); 0 = mapped
-PLAT_FN int plat_mem_alias_at(void *at, void *addr, size_t len);
-// size bytes of inaccessible memory a second view can later be made of (Android: a memfd mapped PROT_NONE, the module arena of a run with a hook module,
-// android/PORTING.md step 8; Apple: anonymous memory, which mach_vm_remap aliases as it is); mprotect opens its pages. NULL when it cannot be had
-PLAT_FN void *plat_mem_reserve_shared(size_t size);
 PLAT_FN void plat_icache_invalidate(void *p, size_t len);
 PLAT_FN size_t plat_page_size(void);
 // The guest address block: size bytes of inaccessible address space, no memory (Apple: anywhere; Android: at 0x4000000000 when free, always below 1 << 39); NULL when it cannot be had
@@ -140,6 +135,7 @@ PLAT_FN int plat_thread_get_regs(plat_thread_t t, plat_regs_t *r);   // 0 = read
 PLAT_FN void plat_thread_resume(plat_thread_t t);
 // Scheduler state (TH_STATE_* numbering: 1 running, 3 waiting, …; -1 unknown) and CPU time in µs (user + system; -1 unknown)
 PLAT_FN void plat_thread_stack(uint64_t *top, uint64_t *size);   // this thread's stack: its highest address and its size
+PLAT_FN uint64_t plat_va_limit(void);   // the end of the process's user address space (svcQueryMemory reports a reserved block from there: hle_svc.c)
 PLAT_FN int plat_thread_run_state(plat_thread_t t);
 PLAT_FN int64_t plat_thread_cpu_us(plat_thread_t t);
 PLAT_FN int64_t plat_thread_self_system_ns(void);   // this thread's system CPU time
@@ -199,13 +195,8 @@ uint64_t plat_uc_esr(ucontext_t *uc);
 // ---- Files ----
 PLAT_FN int plat_fd_path(int fd, char *out, size_t n);   // the path an open descriptor names; 0 = found
 PLAT_FN int plat_clone_tree(const char *from, const char *to);   // copy-on-write copy of a tree (clonefile); -1 with errno
-// PEANUTS begin: Apple swaps a and b atomically (RENAME_SWAP; b's old content ends in a). Android brings b to a's content in place under a roll-forward journal and leaves a
-// empty, not holding b's old content. -1 with errno: b unchanged. -2 (Android): failed after the journal marker; keep a, plat_swap_recover finishes it
-PLAT_FN int plat_rename_swap(const char *a, const char *b);
-PLAT_FN void plat_swap_recover(const char *b);                    // at mount or before a commit: finish a plat_rename_swap a crash or failure interrupted (Android); nothing elsewhere
-PLAT_FN int plat_clone_changed(const char *from, const char *base, const char *to);
-PLAT_FN int plat_update_tree(const char *from, const char *to);
-// PEANUTS end
+PLAT_FN int plat_rename_swap(const char *a, const char *b);      // swap two paths atomically (RENAME_SWAP / RENAME_EXCHANGE); -1 with errno
+PLAT_FN void plat_swap_recover(const char *b);                    // at mount: finish a plat_rename_swap a crash interrupted (Android shared storage); nothing elsewhere
 // Extended attributes of the path itself (never followed); an absent one fails with errno PLAT_ENOATTR
 PLAT_FN ssize_t plat_getxattr(const char *path, const char *name, void *buf, size_t n);
 PLAT_FN int plat_setxattr(const char *path, const char *name, const void *buf, size_t n);

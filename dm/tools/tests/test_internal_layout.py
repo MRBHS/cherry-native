@@ -24,7 +24,8 @@ class Layout(unittest.TestCase):
             rel = p.relative_to('internal')
             top = rel.parts[0]
             if len(rel.parts) == 1: self.assertEqual(rel.name, 'README.md', f'{p}: only README.md sits in internal/; use topics/, tools/ or history/')
-            else: self.assertIn(top, ('topics', 'tools', 'history'), f'{p}: not in topics/, tools/ or history/')
+            else: self.assertIn(top, ('topics', 'tools', 'history', 'issues'), f'{p}: not in topics/, tools/, issues/ or history/')
+            if top == 'issues': self.assertRegex(str(rel), r'^issues/(archive/)?\d+\.md$', f'{p}: issues/ holds <N>.md notes and archive/<N>.md only')
 
     def test_no_dates_outside_history(self):
         for p in tracked():
@@ -43,7 +44,7 @@ class Layout(unittest.TestCase):
             if rel.parts[0] == 'topics' and p.suffix == '.md':
                 head = '\n'.join((REPO / p).read_text(encoding='utf-8').split('\n')[:8])
                 self.assertTrue(STATUS.search(head), f'{p}: no "Status: checked against <release>" or "Status: unverified (why)" line in its first lines')
-                self.assertIn(f'topics/{rel.name}', readme, f'{p}: not listed in internal/README.md')
+                self.assertIn('/'.join(rel.parts), readme, f'{p}: not listed in internal/README.md')
 
 
 if __name__ == '__main__':

@@ -1,0 +1,37 @@
+# Banana Native Evolved 275 (0.2.23.19, versionCode 275)
+
+Base: 274 (`f150904`). Target game: Ocarina of Time (`0400486024DEC000`, v131072). **No new Prepare is needed.** The shader identity is unchanged: DMSH 860e912242b5, Vulkan 1a685f0ad1e7, ABI 2059ca1e9d54. The Switch 1 pipeline, the Peanuts interface and Prepare were not touched.
+
+## Items
+
+| Item | What was done | Files | Keys (default) |
+|---|---|---|---|
+| 1a Batched reads | Confirmed that 274 already reads the results with **one `vkGetQueryPoolResults` per contiguous range** of each report's queries, on the completion thread, with no read per query and no GPU wait. No `vkCmdCopyQueryPoolResults` is needed, because the read stays on the CPU after the fence. A counter and a line every 300 frames were added. | `vka_exec.c` | `DM_VK_OQ_BATCH` (1; 0 = the same reads as 274) |
+| 1b Per-object reuse | Swap2-Native's design. The object is identified by the content of its segment's first draw: shaders, counts, base/first, instances, index buffer, first vertex buffer, indirect, and the vertex stage's uniform bytes (up to 256 per slot), excluding the slot at the same address as the previous object's (the scene buffer). A reused object opens no query and its report writes its last count. Exceptions: (a) a visible/hidden flip in the last 2 frames; (b) lights: depth write off with additive blend or no colour written (their fragment shaders are logged); (c) 30 frames with no reuse after a frame where 2+ hidden objects became visible (the cave walls). | `vka_draw.c`, `vka_exec.c`, `vka.h` | `DM_VK_OQ_REUSE` (0; 2 or 3; live) |
+| 1c Prohibited | `DM_VK_OQ_SPLIT_PASS` defaults to 0 for any profile (the `occlusion_split_pass` rule in `vka_auto.h` was removed). The "Keep cave walls (Qualcomm)" option left OoT's `game.tsv`. `DM_VK_OOT_CAVE_VISIBLE` does not exist in this tree, so there was nothing to turn off. | `vka_exec.c`, `vka_auto.h`, `game.tsv` | — |
+| 2 Parts of 200 draws | Defaults changed from 600 to **200**. The split already reopens the pass with loadOp LOAD. The in-pass split only happens with a pass open over the same targets (a pending clear is still in `PC`, outside the pass, and is never split). Dynamic rendering always stores (there is no storeOp NONE on this path; the only `DONT_CARE` is the compatibility render pass). The pace line `pace parts ... parts per frame: N` was added. | `vka_exec.c`, `vka_perf.c` | `DM_VK_CHUNK` / `DM_VK_CHUNK_PASS` (200) |
+| 3 Frames in flight | The present tickets already allow frames to queue at the 30 cap (`vka_present_reserve`). The real limit was the frame step moving to 3 vsyncs because of **one** long frame. With 2 in flight at the 30 cap, a single late frame keeps the hold at 2 vsyncs; two in a row still step up. The 60 cap is unchanged. | `hle_nvn.c` (fstep_tick) | `DM_VK_FRAMES_IN_FLIGHT` (2 at the 30 cap, 1 otherwise; next start) |
+| 4 Parked waits | A GPU wait with no producer is released after **50 ms** (was 200). The release logs the cause: the producer queue (the last queue that signalled the word), recorded, queued, and frames since its last signal. If the producer queue is itself parked with work queued behind it, that queue goes first (once) and the wait stays parked. The CPU gates keep 200 ms; `DM_VK_EVENT_GATE`, `QS_STUCK_NS` and the CPU-wait release were not touched. | `vka_qsched.h`, `vka_worker.c` | `DM_VK_QS_PARK_MAX_MS` (50; next start) |
+| 5 GPU profile on demand | A live trigger: each new value of `DM_VK_GPUPROF_ONCE` profiles **one** frame with the existing profiler. New `gpu prof top` lines: the 10 costliest steps (type, ms, draws, dispatches, attachments, barrier site, occlusion queries yes/no with count) and the totals passes / barriers+uploads+writebacks / mesh compute / other compute. No cost while off. | `vka_gprof.c`, `vka_exec.c` | `DM_VK_GPUPROF_ONCE` (0; live) |
+| 6 Optimize vegetation | `DM_VK_MEMU_PLANE_LUT` is **1 by default on OoT** (row "Otimizar vegetação"). The path is the same as Erick's: the `mesh_plane_store` ladder is replaced by one lookup-table store, done in the runtime mesh→compute converter. No new Prepare and no identity change. Log: `mesh plane lookup: on (N helpers replaced, M kept)`. | `ExperimentalOpts.java`, `vka_memu_spv.c`, `vka_perf.c` | `DM_VK_MEMU_PLANE_LUT` (OoT: 1) |
+| 7 VRS | Options are now Off (default) / Light (2x2 on the hot passes only). Wide left the interface, and a stored Wide reads as Off. The fog is excluded through the existing switch: `DM_VK_VRS_EXCLUDE_FS=5ad65c0eefd09c7f`. Of the hot list, that is the one shader from the AGL technique archive (agl_technique_pfx, volumetric and scattering fog); the other 16 are model and terrain materials (`shader_map.tsv`). The exclusion list is logged. | `GameDisplay.java`, `SidePanel.java`, `vka_pso.c` | `DM_VK_VRS_EXCLUDE_FS` (OoT with VRS: the fog) |
+| 7 Feedback cache | None exists. Only the pipeline creation feedback log exists, and it is not a cache. Nothing to remove. | — | — |
+| 7 `DM_MII_DB` | On the first start of 275, removed from every `env-*.txt`, once, with no `[RED]`. | `GameActivity.java` | — |
+| 7 Draw distance | The range was already the official one: Auto, 300, 150, 80, 40, with fog at the cut Off/Light/Medium/Strong. `far_fix` already caps every projection that passes the camera gates, the `far 1000` one included. The `draw distance 0` line from 274 was the title screen with the distance still on Auto: the log only showed the first 8 projections. It now logs again whenever the distance changes, and says capped, within it, or Auto. | `oot_wide.c` | `DM_OOT_DRAW_DISTANCE`, `DM_OOT_FOG_AT_CUT` (Auto) |
+| 8 Overlay | The measurement line gains the last second's worst frame and p95 (`Frame w/p95`) and occlusion queries per frame (`OQ`). GPU p95, thermals and clocks are unchanged. | `vka_perf.c`, `MeasureText.java`, `nxlaunch.c` | — |
+| 8 Panel | Performance tab, OoT: "Reaproveitar oclusão" (Off/2/3), "Capturar perfil de GPU" (button), Distância de desenho + Névoa no corte, VRS (Off/Light). All are sent live through `ctl.txt`. | `SidePanel.java` | — |
+| 8 Log | Each pace window logs `frame times ...: p50, p95, p99, worst; N of M frames over 33.3 ms, K over 16.7 ms`. | `vka_perf.c` | — |
+
+## Behind a switch, and why
+
+- `DM_VK_OQ_REUSE` stays **off** (as required).
+- The light exception (1b-b) is identified by the draw that counts: depth write off, with additive blend or no colour written. The pipeline whose render condition reads that report is not traced back, because the replay does not link a condition to its report. This is the closest version: it counts more objects, never fewer.
+- VRS Light turns on live only if the session started with VRS. The `VK_KHR_fragment_shading_rate` extension is enabled when the device is created, so otherwise it applies from the next start.
+- `DM_VK_OQ_REUSE` from the panel is live only: there is no row for the next start.
+
+## Tests run
+
+- `t_android_auto` (OK, updated for 1c) and `t_android_qsched` (PASS) in WSL.
+- `t_oot_wide` does not build on this x86 host: a `sigcontext` header conflict from the system headers, before any code of this change.
+- `test_android_profile_options.py` (updated for 1c), `test_advanced_settings.py` (after `dm/tools/advanced_switches.py`), `test_memu_plane_lut.py` (2 skipped: no spirv-val), `test_env_switches.py` (WSL, after `dm/tools/env_switches.py`): OK.
+- `Evolved273Test` (JVM) was updated for the new plane LUT default. No runner exists here (it needs the Android classes), so it did not run.

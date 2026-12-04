@@ -1,0 +1,390 @@
+// 297 S1: the Switch 1 engine of Peanuts Native 0.1.11-1 (source/s1, MIT) inside the Cherry APK. Applied from build.gradle. Its games are the 153 of Peanuts'
+// catalog (s1/android/app/gradle.properties nxGames); their launcher rows (the Peanuts Profile format) go to dev.nxnative.android.s1.S1Config.NX_PROFILES,
+// their runtime profiles to assets/profiles/<title ID>.profile.bin / .seed (GenericProfile), the host to lib/arm64-v8a/libnxhost_s1.so / libnxlaunch_s1.so
+def nxGames = file('../../s1/android/app/gradle.properties').readLines().find { it.startsWith('nxGames=') }.substring(8).split(',').collect { it.trim() }.findAll { it }
+def nxRelease = false
+def repo = file('../../s1')
+nxGames.each { g -> if (!new File(repo, "dm/games/$g/game.tsv").isFile()) throw new GradleException("nxGames: $g has no profile (dm/games/$g/game.tsv)") }
+def tsvRows = { String game, String key -> def t = new File(repo, "dm/games/$game/game.tsv"); t.isFile() ? t.readLines().findAll { it.startsWith(key + '\t') }.collect { it.split('\t') } : [] }
+// PEANUTS begin: game.tsv android_builds <version> ...: the builds of the profile this app builds and plays, when not all of them (Super Mario Bros. Wonder: 1.2.1 only).
+// The launcher then reads the others as any build the profile does not name ("Not one of this build's versions", Build anyway asks first). Without the key: every build row
+def androidBuildsOf = { String game ->
+    def only = tsvRows(game, 'android_builds').collectMany { r -> r.drop(1).collectMany { (it.trim().split(/\s+/) as List) } }.findAll { it }
+    def known = tsvRows(game, 'build').collect { it[1].trim() }
+    only.each { v -> if (!known.contains(v)) throw new GradleException("dm/games/$game/game.tsv: android_builds names $v, which no build row has (${known.join(' ')})") }
+    only
+}
+// PEANUTS end
+def buildsOf = { String game -> def only = androidBuildsOf(game); tsvRows(game, 'build').findAll { c -> only.isEmpty() || only.contains(c[1].trim()) /* PEANUTS: android_builds */ }.collect { c -> def m = (c[1] =~ /\d+/); (m.find() ? m.group() : c[1]) + (c.size() > 2 && c[2] ==~ /\d+(\.\d+)+/ ? ' @' + c[2] : '') + ' ' + c.drop(3).join(' ') }.join(';') }   // "<version> [@<display version>] <module>=<build ID> ..."
+def nameOf = { String game -> tsvRows(game, 'name').collect { it[1] }.find() ?: game }
+def defineOf = { String path, String name -> def f = new File(repo, path); def m = f.isFile() ? (f.text =~ /#define\s+${name}\s+"([^"]*)"/) : null; (m != null && m.find()) ? m.group(1) : 'unknown' }
+// The shaders Prepare builds: every key of the profile's shader_map.tsv, or for a profile with a selected set (shader_seen.tsv; ShaderLibs.selection, android/SHADERS.md
+// "Selected shaders") the set's keys that the map has, with the pixel shaders paired with them (shader_pairs.tsv, pso_pairs.tsv: dmsh_build.py build_keys, the tool's total)
+def shaderKeysOf = { String game ->
+    def f = new File(repo, "dm/games/$game/shader_map.tsv"); if (!f.isFile()) return [] as Set
+    def map = f.readLines().findAll { it && !it.startsWith('#') && !it.startsWith('package\t') }.collect { it.split('\t') }.findAll { it.size() > 3 }.collect { it[3] } as Set
+    def seen = new File(repo, "dm/games/$game/shader_seen.tsv"); if (!seen.isFile()) return map
+    def sel = seen.readLines().findAll { it ==~ /(?s)[0-9a-f]{16}.*/ }.collect { it.substring(0, 16) }.findAll { it in map } as Set
+    def keys = new HashSet(sel)
+    ['shader_pairs.tsv', 'pso_pairs.tsv'].each { t -> def pf = new File(repo, "dm/games/$game/$t"); if (pf.isFile()) pf.eachLine { l -> if (l.trim() && !l.startsWith('#')) { def c = l.trim().split(/\s+/); if (c.size() == 2 && c[0] in sel && c[1] in map) keys << c[1] } } }
+    keys
+}
+def shaderTotalOf = { String game -> shaderKeysOf(game).size() }
+def nxRewriter = { def m = (new File(repo, 'scripts/pack_android.py').text =~ /(?m)^REWRITER = \(([^)]*)\)/); if (!m.find()) throw new GradleException('scripts/pack_android.py has no REWRITER tuple'); (m.group(1) =~ /'([^']+)'/).collect { it[1] }.join(' ') }()
+def shaderInputsOf = { String game ->
+    def banks = tsvRows(game, 'guest_spirv')  // PEANUTS: build-locked guest Vulkan input instead of an NVN shader library
+    if (!banks.isEmpty()) {
+        def c = banks[0].drop(1)
+        if (banks.size() != 1 || c.size() != 4 || !(c[0] ==~ /[0-9a-f]{32}/) || !(c[1] ==~ /[0-9a-f]{1,8}/) || !(c[2] ==~ /[1-9a-f][0-9a-f]{0,7}/) || !(c[3] ==~ /[0-9a-f]{64}/))
+            throw new GradleException("$game: guest_spirv requires main build ID, hex offset and size, SHA-256")
+        return 'spirv:' + c.join(':')
+    }
+    def vk = tsvRows(game, 'guest_vulkan')  // PEANUTS: a guest Vulkan game whose SPIR-V is RomFS files (Hades): locked to its main build
+    if (!vk.isEmpty()) {
+        if (vk.size() != 1 || vk[0].size() != 2 || !(vk[0][1] ==~ /[0-9a-f]{32}/))
+            throw new GradleException("$game: guest_vulkan requires one main build ID")
+        return 'vulkan:' + vk[0][1]
+    }
+    try { def r = providers.exec { commandLine('python3', new File(repo, 'dm/gfx/tools/dmsh_chain.py').path, '--inputs'); environment('DM_GAME', game); ignoreExitValue = true }.standardOutput.asText.get().trim(); r ==~ /[0-9a-f]{12}/ ? r : 'unknown' } catch (Exception e) { 'unknown' }
+}
+// The games' profiles as the launcher reads them (Profile.java): one line per game, tab-separated: title ID, name, the shader count Prepare translates (shaderTotalOf:
+// vk_android_build.py's total), the shader inputs digest (dmsh_chain.py --inputs: a pack's library is current only when its stamp
+// shaders/v-<V>/inputs.tsv names it, as pack_android.py's library_current asks; "unknown" without a Python 3 at build time: the launcher then checks the library's path
+// only), and the profile's builds (game.tsv build rows: version, then module=NSO build ID, ';' between builds), which the on-device job checks a dump against
+// then the readiness check's rows (the profile's readiness.tsv: required / degraded rows as level|fact|min|what, ';' between them; Readiness.java) and the game's status
+// on Android (its status row: playable / bring-up)
+def readinessRows = { String game -> def t = new File(repo, "dm/games/$game/readiness.tsv"); t.isFile() ? t.readLines().findAll { it.trim() && !it.startsWith('#') }.collect { it.split('\t') } : [] }
+def reqText = { String s -> s.replaceAll(/[\t\n\\"]/, ' ').replaceAll(/[;|]/, ',').trim() }
+def reqsOf = { String game -> readinessRows(game).findAll { it.size() >= 4 && it[0] in ['required', 'degraded'] }.collect { c -> (c.take(3) + [c.drop(3).join(' ')]).collect { reqText(it) }.join('|') }.join(';') }
+def statusOf = { String game -> readinessRows(game).find { it.size() >= 2 && it[0] == 'status' }?.getAt(1)?.trim() ?: '' }
+// and last the shader delta rows (the profile's vk_delta.tsv "from" rows when its version is this tree's: "version=shaders to translate", ',' between them; Prepare's
+// estimate for an update, ShaderLibs.toTranslate)
+// Both only when the manifest is of this tree's version and holds exactly the keys Prepare builds (shaderKeysOf): a profile whose selected set changed since the manifest
+// was published counts and restamps nothing from it (a phone's delta still reuses the keys the manifest has, vk_android_delta.py coverage)
+def deltaCurrent = { String game, List<String> ls -> ls.contains("version\t${defineOf('dm/gfx/nvn/dmsh_chain_vk.h', 'DMSH_VK_CHAIN')}".toString()) &&
+    (ls.findAll { it ==~ /[0-9a-f]{16}\t.*/ }.collect { it.substring(0, 16) } as Set) == shaderKeysOf(game) }
+def deltaOf = { String game -> def f = new File(repo, "dm/games/$game/vk_delta.tsv"); if (!f.isFile()) return ''; def ls = f.readLines()
+    deltaCurrent(game, ls) ? ls.findAll { it ==~ /from\t[0-9a-f]{12}\t\d+/ }.collect { def c = it.split('\t'); "${c[1]}=${c[2]}" }.join(',') : '' }
+// and its "stamp" rows (an older library that becomes this version's by its header alone, ShaderLibs.restamp): "version:old SHA-256:new SHA-256", ';' between them
+def stampOf = { String game -> def f = new File(repo, "dm/games/$game/vk_delta.tsv"); if (!f.isFile()) return ''; def ls = f.readLines()
+    deltaCurrent(game, ls) ? ls.findAll { it ==~ /stamp\t[0-9a-f]{12}\t[0-9a-f]{64}\t[0-9a-f]{64}/ }.collect { it.split('\t').drop(1).join(':') }.join(';') : '' }
+// and last what Game resolution sets for it (Profile.resolutionEnv): "window" with window_fn or res_levels rows (DM_WINDOW_SIZE: the window, or a cap on a dynamic
+// resolution), "scale:<choice>=<scale>/<console|handheld>,â€¦" with graphics_scale rows (DM_GRAPHICS_SCALE and DM_OPMODE), empty when it has none (the launcher then offers no
+// Game resolution for it). A game with a render_cfg row gets "render:<min output height>:<original WxH>:<render_cfg max_render WxH>:<rt_pool's own MiB>:<MiB=WxH>/â€¦:<out_h>"
+// instead (the rt_pool fields empty without that row): the Resolution, Upscaling quality and Graphics quality rows (Profile.renderCfg; DM_WINDOW_SIZE, DM_RENDER_PCT, DM_GFX_QUALITY)
+def renderOf = { String game ->
+    def rc = tsvRows(game, 'render_cfg'); if (rc.isEmpty()) return ''
+    def kv = rc[0].drop(8).findAll { it.contains('=') }.collectEntries { def p = it.trim().split('=', 2); [(p[0]): p[1]] }
+    def rp = tsvRows(game, 'rt_pool').collect { r -> r.collect { it.trim() } }
+    def pool = rp.isEmpty() ? '::' : rp[0][5] + ':' + rp[0].drop(6).findAll { it ==~ /\d+=\d+x\d+/ }.join('/') + ':' + (rp[0].find { it.startsWith('out_h=') }?.substring(6) ?: '0')
+    "render:${kv['min'] ?: '720'}:${kv['original'] ?: ''}:${kv['max_render'] ?: ''}:${pool}"
+}
+def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' : tsvRows(game, 'graphics_scale').with { rs -> rs.isEmpty() ? '' : 'scale:' + rs.collect { c -> "${c[1].trim()}=${c[2].trim()}/${c[3].trim()}" }.join(',') } }
+// The RomFS checks (game.tsv romfs_check rows, as "<path>|<line>|<expected or main>", ';' between them: Profile.romfsChecks, RomfsCheck.java)
+def romfsChecksOf = { String game -> tsvRows(game, 'romfs_check').findAll { it.size() >= 4 }.collect { c -> [c[1].trim(), c[2].trim(), c[3].trim().replaceAll(/[\\"]/, ' ')].join('|') }.join(';') }
+// The profile's GPU timestamp mode (game.tsv gpu_timestamps: segment or submission, the host's default when it has no row): Game settings â€º GPU timing names it as "Game default"
+def gpuTsOf = { String game -> tsvRows(game, 'gpu_timestamps').with { rs -> rs.isEmpty() || rs[0].size() < 2 ? 'submission' : rs[0][1].trim() } }
+// The profile's default Game resolution (game.tsv android_window: one of Prefs.WINDOWS; empty without the key: the main screen's default)
+def windowOf = { String game -> tsvRows(game, 'android_window').with { rs -> rs.isEmpty() || rs[0].size() < 2 ? '' : rs[0][1].trim() } }
+// Whether the game's speed follows its measured frame rate (game.tsv fps_decouple rows): "1", or empty. The launcher then offers a frame limit instead of 60 / 30 / 20 (Prefs.paced)
+def decoupleOf = { String game -> tsvRows(game, 'fps_decouple').isEmpty() ? '' : '1' }
+// Whether the host can steer the game's dynamic resolution (game.tsv drs_ctl rows): "1", or empty. The launcher then offers its Dynamic resolution setting (Prefs.drsGame)
+def drsOf = { String game -> tsvRows(game, 'drs_ctl').isEmpty() ? '' : '1' }
+// The profile's default frame limit (game.tsv fps_limit: frames a second, the host's limiter, hle_fpslock.c), or empty without one (0 = none). The launcher then offers a frame limit
+// as for a paced game, the profile's limit its default (Prefs.limited)
+def fpsLimitOf = { String game -> tsvRows(game, 'fps_limit').with { rs -> rs.isEmpty() || rs[0].size() < 2 || rs[0][1].trim() == '0' ? '' : rs[0][1].trim() } }
+def fpsLimitMaxOf = { String game ->
+    def rs = tsvRows(game, 'fps_limit_max')
+    if (rs.isEmpty()) return ''
+    def value = rs[0].size() > 1 ? rs[0][1].trim() : ''
+    if (!(value in ['60', '90', '120'])) throw new GradleException("$game: fps_limit_max must be 60, 90 or 120")
+    value
+}
+// Whether the game's DLSS runs on the host's stand-in upscaler (game.tsv dlss_standin rows): "1", or empty. The launcher's Upscaler row then offers the stand-in's modes, with
+// Motion clarity and Temporal sharpness (Prefs.dlssGame, GameUpscaler, DlssTune: DM_VK_DLSS, DM_VK_GSR2_CLARITY, DM_VK_DLSS_SHARP)
+// Reviewed FPSLocker memory-write rows; executable-code configs are not accepted here.
+// PEANUTS begin: optional device and build pairs for Android thread tuning.
+def androidThreadTuningOf = { String game ->
+    tsvRows(game, 'android_thread_tuning').collect { c ->
+        if (c.size() != 3 || !(c[1] ==~ /[A-Za-z0-9][A-Za-z0-9._ -]*/) || !(c[2] ==~ /[0-9a-f]{32}/))
+            throw new GradleException("$game: invalid android_thread_tuning row")
+        c[1] + '|' + c[2]
+    }.join(';')
+}
+// PEANUTS end
+def fpsLockerOf = { String game ->
+    // PEANUTS: Keep these writes limited to kinds the host parser supports.
+    def kinds = ['zero_i32', 'target_f32', 'frame_ms_f32', 'frame_ms2_f32', 'vsync_u32',
+                 'inverse_f32', 'frame_scaled_f32', 'target_scaled_f32', 'time_ratio_f32',
+                 'flag_cap_u8', 'target_i32', 'zero_u16', 'time_step_pair_f32', 'constant_i32',
+                 'elapsed_fps_f32', 'flag_cap_u32_gt', 'step_ticks_u32', 'target_offset_f32',
+                 'frame_offset_ms_f32', 'vsync_index_u32', 'vsync_floor_u32']
+    // PEANUTS: reviewed typed rows include dynamic elapsed FPS and full-width state caps.
+    (tsvRows(game, 'fpslocker') + tsvRows(game, 'fps_memory')).collect { c ->
+        if (c.size() != 6 || !(c[1] ==~ /[0-9a-f]{32}/) || !(c[2] in kinds)
+                || !(c[3] ==~ /[@%]?0x[0-9a-f]+(\/0x[0-9a-f]+){0,4}/) || !(c[4] in ['1', '2'])) // PEANUTS
+            throw new GradleException("$game: invalid reviewed fpslocker row")
+        c[1..5].join(',')
+    }.join(';')
+}
+def fpsLimitMinOf = { String game ->
+    def rs = tsvRows(game, 'fps_limit_min')
+    if (rs.isEmpty()) return ''
+    def value = rs[0].size() > 1 ? rs[0][1].trim() : ''
+    if (!(value in ['20', '30'])) throw new GradleException("$game: fps_limit_min must be 20 or 30")
+    value
+}
+def fpsModesOf = { String game ->
+    def rows = tsvRows(game, 'fps_modes')
+    if (rows.isEmpty()) return ''
+    def value = rows[0].size() == 2 ? rows[0][1].trim() : ''
+    def modes = value.split(',') as List
+    if (rows.size() != 1 || !modes.contains('60') || modes.unique(false).size() != modes.size() || !modes.every { it in ['20','30','40','45','60','90','120'] } || modes != modes.sort(false) { it as int })
+        throw new GradleException("$game: fps_modes must be unique ascending supported rates including 60")
+    value
+}
+def fpsPlan120Of = { String game ->
+    tsvRows(game, 'fps_plan_120').collect { c ->
+        if (c.size() != 5 || !(c[1] ==~ /[0-9a-f]{32}/)) throw new GradleException("$game: invalid reviewed fps_plan_120")
+        c[1..4].join(',')
+    }.join(';')
+}
+def fpsLockerPlanOf = { String game ->
+    (tsvRows(game,'fpslocker_plan') + tsvRows(game,'fps_plan')).collect { c ->
+        if (c.size() != 5 || !(c[1] ==~ /[0-9a-f]{32}/)) throw new GradleException("$game: invalid reviewed fpslocker_plan")
+        c[1..4].join(',')
+    }.join(';')
+}
+def dlssOf = { String game -> tsvRows(game, 'dlss_standin').isEmpty() ? '' : '1' }
+// Whether the profile's frame limit only paces the presents (game.tsv fps_limit_present 1): the launcher says so beside the cap (Prefs.presentOnly)
+def presentOnlyOf = { String game -> tsvRows(game, 'fps_limit_present').isEmpty() ? '' : '1' }
+// Whether the game's framework runs a whole number of fixed steps a frame that the host can hold (game.tsv fps_steps rows): "1", or empty. The launcher then offers
+// Hold 60 fps (Prefs.steps, Prefs.hold60: DM_FPS_HOLD60), one step a frame, where the game's own mode drops to two steps (30 fps) after a frame its work overran
+// or a host frame step (fps_target with the rewriter's FRAME_STEP stubs in the profile's patches.py: Ocarina of Time), which Hold 60 fps keeps at one vsync, late time paid back
+// PEANUTS: a FRAME_STEP the profile's patches.py defines (a line "FRAME_STEP = ..."), not the word in its header comment (Link's Awakening had a Hold 60 fps row that did nothing: fps cap audit B4)
+def stepsOf = { String game -> def pp = new File(repo, "dm/games/$game/patches.py"); def ft = tsvRows(game, 'fps_target'); (!tsvRows(game, 'fps_steps').isEmpty() || (!ft.isEmpty() && ft[0].size() > 1 && ft[0][1].trim() != '0' && pp.isFile() && pp.text =~ /(?m)^\s*FRAME_STEP\s*=/)) ? '1' : '' }
+// PEANUTS begin: the profile's fps_target (empty without one or at 0): a game without a frame limit starts at it until the player picks a cap (Prefs.fpsCap; fps cap audit B3)
+def fpsTargetOf = { String game -> tsvRows(game, 'fps_target').with { rs -> rs.isEmpty() || rs[0].size() < 2 || !(rs[0][1].trim() ==~ /[1-9][0-9]*/) ? '' : rs[0][1].trim() } }
+// The rates beyond 60, 30, 20 and 15 the host's engine rows hold for the game: "40,45" when every main the app builds has a k_locks row of a rate kind in dm/host/hle_fpslock.c
+// (rate_ok: not the vsync kinds, which hold only divisors of 60; a mode switch does not set a rate). The fps_target list then offers 40 and 45 (FrameRateCaps.targetCaps)
+def lockKinds = [:].withDefault { [] }
+new File(repo, 'dm/host/hle_fpslock.c').eachLine { l -> def m = (l =~ /^\s*\{\s*"([0-9a-f]{32})",\s*"[^"]*",[^,]*,[^,]*,\s*([A-Z0-9_]+)/); if (m.find()) lockKinds[m.group(1)] << m.group(2) }
+def vsyncKinds = ['VSYNCS_I32', 'MIN_VSYNCS_I32', 'STEPS_I32', 'EXTRA_VSYNCS_U8', 'MODE_U32', 'TICKS_U32']   // PEANUTS: TICKS_U32 presents in whole vsyncs (hle_fpslock.c rate_ok)
+def fpsRatesOf = { String game ->
+    def only = androidBuildsOf(game)
+    def mains = tsvRows(game, 'build').findAll { c -> only.isEmpty() || only.contains(c[1].trim()) }.collect { c -> c.drop(3).find { it.startsWith('main=') }?.substring(5) }.findAll { it }
+    !mains.isEmpty() && mains.every { b -> lockKinds[b].any { !(it in vsyncKinds) } } ? '40,45' : ''
+}
+// PEANUTS end
+def variantsOf = { String game -> tsvRows(game, 'variant').findAll { it.size() > 1 && it[1].trim() }.collect { it[1].trim() + '=' + (it.size() > 3 && it[3].trim() ? it[3].trim() : it[1].trim()) }.join(',') }   // game.tsv variant rows: "43=4:3,..." (Game settings > Aspect ratio)
+// Profile-declared opt-in settings (game.tsv option rows: "<env>|<label>|<description>|<restart or live>", ';' between them: Profile.options)
+def optionsOf = { String game ->
+    tsvRows(game, 'option').collect { c ->
+        def env = c.size() > 1 ? c[1].trim() : ''
+        def label = c.size() > 2 ? c[2].trim() : ''
+        def desc = c.size() > 3 ? c[3].trim() : ''
+        def mode = 'restart'
+        def implies = ''
+        def needs = ''
+        def group = ''   // PEANUTS: option groups
+        def patches = tsvRows(game, 'option_patch').findAll { it.size() > 1 && it[1] == env }.collect { patch ->
+            if (patch.size() != 6 || !(patch[2] ==~ /[0-9a-f]{32}/) || !(patch[3] ==~ /0x[0-9a-f]+/) || !(patch[4] ==~ /[0-9a-f]{8}/) || !(patch[5] ==~ /[0-9a-f]{8}/)) throw new GradleException("$game: invalid option_patch")
+            [patch[2], 'm' + patch[3], patch[4], patch[5]].join(',')
+        }.join('~')
+        if (c.size() > 4) {
+            c.drop(4).collectMany { it.trim().split(/\s+/) as List }.each { tok ->
+                if (tok == 'restart' || tok == 'live') mode = tok
+                else if (tok.startsWith('implies=')) implies = tok.substring('implies='.length()).trim()
+                else if (tok.startsWith('needs=')) needs = tok.substring('needs='.length()).trim()
+                else if (tok.startsWith('group=')) group = tok.substring('group='.length()).trim()   // PEANUTS: option groups
+            }
+        }
+        // PEANUTS: fields from the 8th on are <key>=<value> tokens, written only when set (Profile.parseOptions ignores keys it does not know): group=<name>
+        ([env, label, desc, mode, implies, needs, patches] + (group ? ['group=' + group] : [])).collect { it.replaceAll(/[\t\n\\"]/, ' ').replaceAll(/[;|]/, ',').trim() }.join('|')
+    }.join(';')
+}
+// PEANUTS: option groups (game.tsv option_group rows: "<name>|<label>|<description>", ';' between them: Profile.optionGroups, column 44, after thermal_cap; local_play follows as column 45)
+def optionGroupsOf = { String game -> tsvRows(game, 'option_group').findAll { it.size() > 3 }.collect { c -> c[1..3].collect { it.trim().replaceAll(/[\t\n\\"]/, ' ').replaceAll(/[;|]/, ',') }.join('|') }.join(';') }
+// The 3D scene choices for Advanced (or 3D scene): the overlays (game.tsv scene_scale rows, only with a scene_scale_palette row: dm/tools/scene_res.py), "<name>|<label>|<scale>|<mode>",
+// then the game arguments (scene_arg rows: dm/games/game.py scene_args checks them), "<name>|<label>|<scale or ->|arg|<arguments with {s} replaced>"; ';' between them (Profile.scenes, SceneRes)
+def sceneOf = { String game ->
+    def clean = { String s -> s.replaceAll(/[\t\n\\"]/, ' ').replaceAll(/[;|]/, ',').trim() }
+    def label = { c, String name -> (c.size() > 4 ? c.drop(4).join(' ').trim() : name) ?: name }
+    def overlays = tsvRows(game, 'scene_scale_palette').isEmpty() ? [] : tsvRows(game, 'scene_scale').findAll { it.size() >= 4 }.collect { c ->
+        [c[1].trim(), label(c, c[1].trim()), c[2].trim(), c[3].trim()].collect(clean).join('|') }
+    def args = tsvRows(game, 'scene_arg').findAll { it.size() >= 5 }.collect { c ->
+        [c[1].trim(), label(c, c[1].trim()), c[2].trim(), 'arg', c[3].trim().split(/\s+/).collect { it.replace('{s}', c[2].trim()) }.join(' ')].collect(clean).join('|') }
+    (overlays + args).join(';') }
+// The Resolution presets (game.tsv res_preset rows, the first the default; a floor:H / fixed:H scene needs a scene_scale_palette row and the window's scene_output row, else the
+// row is left out; dm/tools/scene_res.py checks the rows): "<id>|<label>|<window>|<default, floor or fixed>|<height>|<output width>|<output height>|<measured or open>", ';' between them (Profile.presets, ResPresets)
+def presetsOf = { String game ->
+    def outs = tsvRows(game, 'scene_output').findAll { it.size() >= 4 && it[2].trim() ==~ /\d+x\d+/ }.collectEntries { c -> [(c[1].trim()): [c[2].trim().split('x'), c[3].trim()]] }
+    def pal = !tsvRows(game, 'scene_scale_palette').isEmpty()
+    tsvRows(game, 'res_preset').findAll { it.size() >= 4 }.collect { c ->
+        def id = c[1].trim(); def win = c[2].trim(); def t = c[3].trim(); def label = c.size() > 4 ? c.drop(4).join(' ').trim() : id
+        def m = t == 'default' ? ['default', '0'] : (t =~ /^(floor|fixed):(\d+)$/).with { it.find() ? [it.group(1), it.group(2)] : null }
+        def o = outs[win]
+        if (m == null || (m[0] != 'default' && (!pal || o == null))) return null
+        [id, label ?: id, win, m[0], m[1], o ? o[0][0] : '0', o ? o[0][1] : '0', o ? o[1] : 'open'].collect { it.replaceAll(/[\t\n\\"]/, ' ').replaceAll(/[;|]/, ',').trim() }.join('|')
+    }.findAll { it != null }.join(';') }
+// The Resolution choices that earlier profiles had (game.tsv res_preset_from rows, "<old id> <id>"): "<old id>=<id>", ';' between them (Profile.presetFrom, ResPresets.mapStored).
+// A row naming an id the profile does not offer, or an old id that is still a preset, is left out (dm/tools/scene_res.py res_presets refuses it)
+def presetFromOf = { String game ->
+    def ids = presetsOf(game).split(';').findAll { it }.collect { it.split('\\|')[0] }
+    tsvRows(game, 'res_preset_from').findAll { it.size() >= 3 && it[1].trim() ==~ /[A-Za-z0-9_-]+/ && it[2].trim() in ids && !(it[1].trim() in ids) }.collect { it[1].trim() + '=' + it[2].trim() }.join(';') }
+// The pixel shaders the game's Speedhack setting drops (game.tsv skip_layers: shader keys, comma separated), or empty. The launcher then offers the toggle (Prefs.skipLayersGame)
+def skipLayersOf = { String game -> tsvRows(game, 'skip_layers').with { rs -> rs.isEmpty() || rs[0].size() < 2 ? '' : rs[0][1].trim().replaceAll(/[^0-9a-fA-F,]/, '') } }
+// The recommended settings per phone (game.tsv recommend rows: "<match> <setting>=<value> â€¦", in order, a later matching row winning; Recommend.java, dm/games/README.md
+// "Recommended settings"): "<match>|<setting>=<value> â€¦", ';' between them (Profile.recommend). A typo fails the build: an unknown setting, a value the setting does not take,
+// a setting this game does not offer, a match on a fact that is not allowed (never a name: driver differences key on what the driver reports) or a driver row that sets
+// more than the driver. The value lists are Recommend.java's (dm/tools/recommend.py checks the same; test_android_recommend.py keeps the three the same)
+def recFacts = ['gpu.vendor', 'gpu.device', 'driver.id', 'driver.version', 'vk.api']
+def recFactPrefixes = ['feature.', 'ext.', 'limit.']
+def recCond = ~/([A-Za-z0-9_.]+)(?:&(0[xX][0-9a-fA-F]+|[0-9]+))?(!=|>=|<=|=|>|<)([0-9A-Za-z_.]+)/
+def recommendOf = { String game ->
+    def rows = tsvRows(game, 'recommend')
+    if (rows.isEmpty()) return ''
+    def fail = { String why -> throw new GradleException("dm/games/$game/game.tsv: recommend: $why (dm/games/README.md \"Recommended settings\")") }
+    def presets = presetsOf(game).split(';').findAll { it }.collect { it.split('\\|')[0] }
+    def opts = optionsOf(game).split(';').findAll { it }.collect { it.split('\\|')[0] }
+    def limited = decoupleOf(game) == '1' || fpsLimitOf(game) != '' || presentOnlyOf(game) == '1'   // PEANUTS: opt-in present pacing too (Profile.optInPresentRate)
+    def dlss = dlssOf(game) == '1'
+    rows.collect { c ->
+        def words = c.drop(1).collectMany { it.trim().split(/\s+/) as List }.findAll { it }
+        if (words.size() < 2) fail("a row takes <match> <setting>=<value> â€¦: ${c.join(' ')}")
+        def match = words[0]
+        if (match != 'any') match.split(',').each { cond ->
+            def m = recCond.matcher(cond)
+            if (!m.matches()) fail("the condition '$cond' is not <fact>[&<mask>]<op><value> (op =, !=, >=, <=, >, <)")
+            def f = m.group(1)
+            if (!(f in recFacts || recFactPrefixes.any { f.startsWith(it) && f.length() > it.length() })) fail("a match reads ${recFacts.join(', ')} and ${recFactPrefixes.collect { it + '*' }.join(', ')} (what the driver reports, never a name), not $f")
+        }
+        def set = words.drop(1)
+        set.each { kv ->
+            def eq = kv.indexOf('=')
+            if (eq <= 0 || eq == kv.length() - 1) fail("'$kv' is not <setting>=<value>")
+            def k = kv.substring(0, eq), v = kv.substring(eq + 1)
+            def take = { List ok, boolean offered -> if (!offered) fail("$k: this game does not offer the setting"); if (!(v in ok)) fail("$k takes ${ok.join(', ')}, not $v") }
+            if (k == 'res_preset') take(presets, !presets.isEmpty())
+            else if (k == 'driver') { if (!(v == 'system' || v ==~ /[1-9][0-9]*/)) fail("driver takes system or a VkDriverId (a number), not $v"); if (set.size() > 1) fail("a driver row sets only the driver: ${set.join(' ')}") }
+            else if (k == 'upscaler') take(dlss ? ['gsr2', 'fsr1', 'bilinear', 'fsr3'] : ['nearest', 'bilinear', 'fsr1', 'native', 'sgsr1'], true)
+            else if (k == 'hold60') take(['on', 'off'], stepsOf(game) == '1')
+            else if (k == 'fps_cap') take(limited ? ['60', '45', '40', '30', '20'] : ['own', '60', '30', '20', '15'], true)
+            else if (k == 'drs') take(['off', '80', '70', '60', '50', '40', '30'], drsOf(game) == '1')
+            else if (k == 'vegetation') take(['on', 'off'], !tsvRows(game, 'mesh_vegetation_cut').isEmpty())
+            else if (k == 'skip_layers') take(['on', 'off'], skipLayersOf(game) != '')
+            else if (k == 'pso_async') take(['on', 'off'], true)   // PEANUTS(upstream-candidate): Background pipelines (DM_VK_PSO_ASYNC)
+            else if (k.startsWith('option.')) take(['on', 'off'], k.substring(7) in opts)
+            else fail("unknown setting $k (res_preset, driver, upscaler, hold60, fps_cap, drs, vegetation, skip_layers, pso_async, option.<ENV>)")   // PEANUTS(upstream-candidate)
+        }
+        match + '|' + set.join(' ')
+    }.join(';') }
+// PEANUTS: game.tsv local_play (Peanuts Local, dev.peanuts.local.LdnGames): its fields after the key, ' ' between them ("0": no Play together; "tested <hints>"; "<hints>":
+// the game's short name, its local mode and where the player's name shows, '|' between them); empty without the row. Profile.localPlay, column 45, after option groups
+def localPlayOf = { String game -> tsvRows(game, 'local_play').with { rs -> rs.isEmpty() || rs[0].size() < 2 ? '' : rs[0].drop(1).collect { it.trim() }.findAll { it }.join(' ').replaceAll(/[\t\n\\"]/, ' ') } }
+def linkPlayOf = { String game -> tsvRows(game, 'link_play').any { it.size() > 1 && it[1].trim() == '1' } ? '1' : '' }   // opt-in join settings only for profiles with checked Link Play
+// PEANUTS: game.tsv aspect_plan rows (dm/host/aspect_plan.h): "<main build>,<kind>,m0x<offset>,<expected word>", ';' between them. The loader makes the game's own
+// 16:9 number the picture's shape for a game that needs no camera code of its own. Such a profile gets Game settings > Display > Fill (GameSettings.fillable); fixed
+// shapes under Aspect ratio are its aspect rows, if it has any (aspectsOf)
+def aspectPlanOf = { String game ->
+    tsvRows(game, 'aspect_plan').collect { c ->
+        if (c.size() != 5 || !(c[1] ==~ /[0-9a-f]{32}/) || !(c[2] in ['ratio_f32', 'width_movz', 'width_u32', 'area_width_u32', 'area_height_u32', 'nop', 'ratio_fmov', 'ratio_movz', 'ratio_movk']) || !(c[3] ==~ /m0x[0-9a-f]+/) || !(c[4] ==~ /[0-9a-f]{8}/))
+            throw new GradleException("$game: invalid aspect_plan row")
+        c[1..4].join(',')
+    }.join(';')
+}
+def aspectsOf = { String game -> tsvRows(game, 'aspect').findAll { it.size() > 1 && it[1].trim() }.collect { it[1].trim() }.join(',') }   // game.tsv aspect rows: the picture shapes whose 3D cameras the host follows, no module variant ("21:9,4:3"); Game settings > Aspect ratio
+def handheldGames = nxGames.findAll { g -> tsvRows(g, 'op_mode').any { it.size() > 1 && it[1].trim() == 'handheld' } }.join(' ')   // PEANUTS: the games whose profile says op_mode handheld (ScreenMode's default for them)
+// Whether the game has cheat files (game.tsv cheats rows: pack_android.py place_cheats copies them into the pack): "1", or empty. The launcher then offers Game settings â€º Cheats (Cheats.java)
+def cheatsOf = { String game -> tsvRows(game, 'cheats').isEmpty() ? '' : '1' }
+def timeOfDayOf = { String game -> tsvRows(game, 'time_of_day').any { it.size() > 1 && it[1].trim() == '1' } ? '1' : '' }   // the Game tab's Time of day row only for profiles whose day/night cycle follows the user clock
+// PEANUTS: include each game's supported options in the launcher profile.
+def nxProfiles = nxGames.collect { g -> [g, nameOf(g).replaceAll(/[\t\n\\"]/, ' '), shaderTotalOf(g), shaderInputsOf(g), buildsOf(g), reqsOf(g), statusOf(g), deltaOf(g), stampOf(g), resolutionOf(g), romfsChecksOf(g), gpuTsOf(g), windowOf(g), decoupleOf(g), drsOf(g), fpsLimitOf(g), dlssOf(g), presentOnlyOf(g), stepsOf(g), tsvRows(g, 'mesh_vegetation_cut').isEmpty() ? '' : '1', optionsOf(g), sceneOf(g), presetsOf(g), skipLayersOf(g), recommendOf(g), variantsOf(g), presetFromOf(g), linkPlayOf(g), aspectsOf(g), timeOfDayOf(g), cheatsOf(g), fpsLimitMaxOf(g), fpsLockerOf(g), fpsLockerPlanOf(g), fpsLimitMinOf(g), fpsModesOf(g), fpsPlan120Of(g), tsvRows(g, 'fps_step_elapsed').isEmpty() ? '' : '1', tsvRows(g, 'fps_owned_default').isEmpty() ? '' : '1', aspectPlanOf(g), tsvRows(g, 'aspect_plan_untested').isEmpty() ? '' : '1', fpsTargetOf(g), fpsRatesOf(g), tsvRows(g, 'thermal_cap').isEmpty() ? '' : '1', optionGroupsOf(g), localPlayOf(g), androidThreadTuningOf(g)].join('\\t') }.join('\\n')   // PEANUTS: fps_owned_default, then aspect_plan and aspect_plan_untested, then fps_target and the engine rows' rates (Profile.fpsTarget, fpsRates), then thermal_cap (Profile.thermalCap), then option groups (Profile.optionGroups), then local_play (Profile.localPlay), then android_thread_tuning (Profile.threadTuning)
+def lockOf = { String key -> def f = new File(repo, 'dm/gfx/tools/dmsh_chain.lock'); f.isFile() ? (f.readLines().find { it.startsWith(key + '\t') }?.split('\t')?.getAt(1) ?: 'unknown') : 'unknown' }
+
+def s1Repo = file('../../s1')
+ext.s1Games = nxGames
+// The rows as a Java class (one literal per game: javac's 65,535-byte limit for one constant)
+def s1Config = tasks.register('nxS1Config') {
+    def out = layout.buildDirectory.dir('generated/s1config/java')
+    inputs.property('rows', nxProfiles)
+    outputs.dir out
+    doLast {
+        def d = new File(out.get().asFile, 'dev/nxnative/android/s1'); project.delete(out.get().asFile); d.mkdirs()
+        def esc = { String s -> s.replace('\\', '\\\\').replace('"', '\\"') }
+        def rows = nxProfiles.split(java.util.regex.Pattern.quote('\\n')).collect { '"' + it + '"' }.join(',\n        ')
+        def chain = { String path, String name -> def f = new File(s1Repo, path); def m = f.isFile() ? (f.text =~ /#define\s+${name}\s+"([^"]*)"/) : null; (m != null && m.find()) ? m.group(1) : 'unknown' }
+        def lock = { String key -> def f = new File(s1Repo, 'dm/gfx/tools/dmsh_chain.lock'); f.isFile() ? (f.readLines().find { it.startsWith(key + '\t') }?.split('\t')?.getAt(1) ?: 'unknown') : 'unknown' }
+        new File(d, 'S1Config.java').text = """package dev.nxnative.android.s1;
+
+/** 297 S1: generated by s1.gradle from source/s1 (Peanuts Native 0.1.11-1): the Switch 1 games' launcher rows and the S1 engine's versions */
+public final class S1Config {
+    private S1Config() {}
+    public static final String NX_PROFILES = String.join("\\n", new String[] {
+        ${rows}});
+    public static final String NX_DMSH_CHAIN = "${chain('dm/gfx/nvn/dmsh_chain.h', 'DMSH_CHAIN')}";
+    public static final String NX_DMSH_VK_CHAIN = "${chain('dm/gfx/nvn/dmsh_chain_vk.h', 'DMSH_VK_CHAIN')}";
+    public static final String NX_DMSH_VK_ABI = "${chain('dm/gfx/nvn/dmsh_chain_vk.h', 'DMSH_VK_ABI')}";
+    public static final String NX_XLATE_SOURCE = "${lock('xlate_source')}";
+    public static final String NX_REWRITER = "${nxRewriter}";
+    public static final String NX_PEANUTS_HANDHELD = "${handheldGames}";
+}
+"""
+    }
+}
+android.sourceSets.main.java.srcDir(layout.buildDirectory.dir('generated/s1config/java'))
+tasks.named('preBuild') { dependsOn s1Config }
+
+// The S1 host: s1/android/app/src/main/cpp built as its own CMake project (android/s1host: the same targets as Cherry's, so not in Cherry's CMake project),
+// outputs renamed with _s1 (libnxhost_s1.so, libnxlaunch_s1.so, libnximport_s1.so). libnxadreno.so, libhook_impl.so and libmain_hook.so are Cherry's: the same sources
+def s1Build = layout.buildDirectory.dir('s1host')
+def s1Jni = layout.buildDirectory.dir('s1jni')
+def s1Host = tasks.register('nxS1Host') {
+    outputs.upToDateWhen { false }   // ninja decides what is out of date
+    outputs.dir s1Jni
+    doLast {
+        def sdk = android.sdkDirectory, ndk = android.ndkDirectory
+        def cmake = new File(sdk, 'cmake/3.22.1/bin/cmake' + (System.getProperty('os.name').startsWith('Windows') ? '.exe' : ''))
+        def ninja = new File(sdk, 'cmake/3.22.1/bin/ninja' + (System.getProperty('os.name').startsWith('Windows') ? '.exe' : ''))
+        def b = s1Build.get().asFile; b.mkdirs()
+        def run = { List a0 -> List<String> a = a0.collect { it.toString() }; def p = new ProcessBuilder(a).directory(b).redirectErrorStream(true).start(); def t = p.inputStream.text; if (p.waitFor() != 0) throw new GradleException("S1 host: ${a.join(' ')} failed:\n" + t.readLines().takeRight(40).join('\n')) }
+        if (!new File(b, 'build.ninja').isFile())
+            run([cmake.path, '-G', 'Ninja', "-DCMAKE_MAKE_PROGRAM=${ninja.path}", "-DCMAKE_TOOLCHAIN_FILE=${new File(ndk, 'build/cmake/android.toolchain.cmake').path}",
+                 '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-31', '-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DNX_GENERIC_HOST=ON', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
+                 '-DNX_LSFG=ON', file('../s1host').path])
+        run([ninja.path, 'nxhost', 'nxlaunch', 'nximport'])
+        def o = new File(s1Jni.get().asFile, 'arm64-v8a'); project.delete(o); o.mkdirs()
+        ['peanuts/host/libnxhost_s1.so', 'peanuts/libnxlaunch_s1.so', 'peanuts/nximport/libnximport_s1.so'].each { f -> java.nio.file.Files.copy(new File(b, f).toPath(), new File(o, new File(f).name).toPath()) }
+    }
+}
+android.sourceSets.main.jniLibs.srcDir(s1Jni)
+tasks.named('preBuild') { dependsOn s1Host }
+
+// Each game's runtime profile and prewarm seed (gen_runtime_profile.py, as Peanuts' -PnxGenericHost=true build): assets/profiles/<title ID>.profile.bin / .seed / .programs
+def genRoot = layout.buildDirectory.dir('generated/s1profiles/assets')
+def s1Profiles = tasks.register('nxS1Profiles') {
+    def script = new File(s1Repo, 'dm/peanuts/profile/gen_runtime_profile.py')
+    inputs.file(script); inputs.file(new File(s1Repo, 'dm/games/game.py'))
+    nxGames.each { inputs.file(new File(s1Repo, "dm/games/$it/game.tsv")) }
+    inputs.files(nxGames.collect { new File(s1Repo, "dm/games/$it/vk_prewarm.bin") }.findAll { it.isFile() })
+    inputs.files(nxGames.collect { new File(s1Repo, "dm/games/$it/vk_programs.bin") }.findAll { it.isFile() })
+    outputs.dir genRoot
+    doLast {
+        def run = { List<String> args ->
+            def p = new ProcessBuilder(['python3', script.path] + args).directory(s1Repo).redirectErrorStream(true).start()
+            def text = p.inputStream.text
+            if (p.waitFor() != 0) throw new GradleException("gen_runtime_profile.py ${args.join(' ')} failed:\n$text")
+            text
+        }
+        logger.lifecycle(run(['check-all']).trim())
+        def o = new File(genRoot.get().asFile, 'profiles'); project.delete(genRoot.get().asFile); o.mkdirs()
+        nxGames.each { g ->
+            run(['profile', g, new File(o, "${g}.profile.bin").path])
+            run(['seed', g, new File(o, "${g}.seed").path])
+            def progs = new File(s1Repo, "dm/games/$g/vk_programs.bin")
+            if (progs.isFile()) new File(o, "${g}.programs").bytes = progs.bytes
+        }
+    }
+}
+android.sourceSets.main.assets.srcDir(genRoot)
+tasks.named('preBuild') { dependsOn s1Profiles }

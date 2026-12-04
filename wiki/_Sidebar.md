@@ -7,6 +7,8 @@
 - [Installation](Installation)
 - [First start and Prepare](First-Start-and-Prepare)
 - [Updates](Updates)
+- [Going back to an older version](Going-Back-to-an-Older-Version)
+- [Live shader building](Live-Shader-Building)
 
 **Playing**
 - [Playing](Playing)
@@ -14,6 +16,7 @@
 - [GPU drivers](GPU-Drivers)
 - [Side panel in game](Side-Panel-In-Game)
 - [Cheats](Cheats)
+- [Mods](Mods)
 
 **Settings and speed**
 - [Settings overview](Settings-Overview)

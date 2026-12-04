@@ -1,1 +1,0 @@
-peanuts/docs/AGENTS.md

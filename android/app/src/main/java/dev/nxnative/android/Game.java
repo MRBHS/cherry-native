@@ -34,6 +34,9 @@ final class Game implements GameList.View {
     }
 
     @Override public String titleId() { return titleId; }
+
+    /** The game's place in Home's order (GameOrder): its title ID and pack, never its position in the list */
+    String orderId() { return GameOrder.id(titleId, packDir); }
     @Override public String gameDir() { return gameDir; }
     @Override public long used() { return used; }
 
@@ -64,8 +67,12 @@ final class Game implements GameList.View {
 
     static void save(Context c, List<Game> games) {
         JSONArray a = new JSONArray();
+        String names = Prefs.gameNames(c);
         try {
-            for (Game g : games) a.put(g.toJson());
+            for (Game g : games) {
+                String n = GameNames.apply(names, g.orderId(), g.name);   // a game added again with its own name keeps the player's name (Rename game)
+                a.put((n.equals(g.name) ? g : new Game(g.titleId, n, g.gameDir, g.packDir, g.used)).toJson());
+            }
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
@@ -73,6 +80,25 @@ final class Game implements GameList.View {
             prefs(c).edit().putString("list", a.toString()).commit();
         }
     }
+
+    /** Renames the game (wanted from GameNames.clean); an empty name, or the game's own, gives its own name back. Every entry of the same title and pack changes */
+    static void rename(Context c, Game g, String wanted) {
+        synchronized (Game.class) {
+            String data = Prefs.gameNames(c), id = g.orderId(), own = GameNames.original(data, id, g.name), w = GameNames.clean(wanted);
+            if (w.isEmpty() || w.equals(own)) { data = GameNames.remove(data, id); w = own; }
+            else data = GameNames.put(data, id, own, w);
+            Prefs.gameNames(c, data);
+            List<Game> list = load(c);
+            for (int i = 0; i < list.size(); i++) {
+                Game x = list.get(i);
+                if (x.orderId().equals(id)) list.set(i, new Game(x.titleId, w, x.gameDir, x.packDir, x.used));
+            }
+            save(c, list);
+        }
+    }
+
+    /** True when the game carries a name the player gave it */
+    static boolean renamed(Context c, Game g) { return GameNames.renamed(Prefs.gameNames(c), g.orderId(), g.name); }
 
     // ---- One entry per game ----
 
@@ -174,7 +200,8 @@ final class Game implements GameList.View {
             if (!p.titleId.equalsIgnoreCase(g.titleId) || p.unfinishedModule() != null) return false;
             if (!BuildCheck.build(p, new File(g.gameDir)).ok()) return false;
             File pd = new File(g.packDir);
-            return Pack.libraryProblem(pd, g.titleId) == null || Pack.playableLibrary(pd, g.titleId) != null || Pack.legacyLibrary(pd, g.titleId) != null;
+            return Pack.libraryProblem(pd, g.titleId) == null || Pack.playableLibrary(pd, g.titleId) != null || Pack.legacyLibrary(pd, g.titleId) != null
+                    || Pack.shadersOnDemand(pd, g.titleId, null);   // (no context here for the player's lines: a layer switched off by them is not seen; only the merge's preference)
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
             return false;
         }

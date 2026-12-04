@@ -51,7 +51,7 @@ module_t *module_of(const void *p) {
     for (int i = 0; i < g_nmod; ++i) {
         uintptr_t b = (uintptr_t)g_mod[i].base;
         if (a >= b && a - b < g_mod[i].size) return &g_mod[i];
-        if (g_mod[i].patch_off < 0 && a >= b + g_mod[i].patch_off && a < b) return &g_mod[i];
+        if (g_mod[i].patch_off < 0 && a >= b + g_mod[i].patch_off && a < b + g_mod[i].patch_off + g_mod[i].patch_len) return &g_mod[i];
     }
     return NULL;
 }
@@ -186,6 +186,45 @@ static void alias_lifecycle(void) {
     assert(pages(1, alias + g_alias_cap - P, 2 * P) == BAD);
 }
 
+// Device-shared memory (an NVN memory pool's storage, hle_nvn.c) is not given back: UnmapPhysicalMemory or a shrinking SetHeapSize over any page of it fails with InvalidCurrentMemory and
+// leaves every page and byte as it was, as on Horizon; once the pool is gone (each registration removed) both work again (PR #1616, Monster Jam Steel Titans 2)
+static void device_shared_refused(void) {
+    assert(!pages(1, alias, 16 * P));
+    memset((void *)alias, 0x6d, 16 * P);
+    int64_t mapped = g_alias_mapped;
+    dm_device_share((void *)(alias + 4 * P), 4 * P, 1); dm_device_share((void *)(alias + 4 * P), 4 * P, 1);   // two pools over the same storage
+    assert(pages(0, alias + 7 * P, 2 * P) == BAD && pages(0, alias, 16 * P) == BAD && pages(0, alias + 4 * P, 4 * P) == BAD);
+    assert(g_alias_mapped == mapped);
+    for (size_t i = 0; i < 16 * P; ++i) assert(((uint8_t *)alias)[i] == 0x6d);
+    assert(!pages(0, alias + 12 * P, 4 * P) && !pages(0, alias, 2 * P));   // beside it: given back
+    assert(!pages(1, alias + 2 * P, 2 * P) && !pages(1, alias + 8 * P, 2 * P));   // touching it on either side: still allowed
+    dm_device_share((void *)(alias + 4 * P), 4 * P, 0);
+    assert(pages(0, alias + 4 * P, P) == BAD);   // the other pool still holds it
+    dm_device_share((void *)(alias + 4 * P), 4 * P, 0);
+    assert(!pages(0, alias, 16 * P) && !g_alias_mapped);
+    assert(!resize(4 * 1024 * 1024));
+    dm_device_share((void *)(heap + 3 * 1024 * 1024), P, 1);
+    assert(resize(2 * 1024 * 1024) == BAD && g_heap_cur == 4 * 1024 * 1024);
+    dm_device_share((void *)(heap + 3 * 1024 * 1024), P, 0);
+    dm_device_share((void *)(heap + 1024 * 1024), P, 1);
+    assert(!resize(2 * 1024 * 1024) && g_heap_cur == 2 * 1024 * 1024);   // below the new end: left alone
+    assert(resize(0) == BAD);
+    dm_device_share((void *)(heap + 1024 * 1024), P, 0);
+    assert(!resize(0));
+    // UnmapMemory over device-shared memory is refused too, and leaves the mapping, its bytes and the source as they were (upstream nxnative 6c50d74e5)
+    assert(!pages(1, alias, 4 * P));
+    memset((void *)alias, 0x5a, 4 * P);
+    assert(!map(stack + P, alias + P, 2 * P));
+    memset((void *)(stack + P), 0x5b, 2 * P);
+    dm_device_share((void *)(stack + 2 * P), P, 1);
+    assert(unmap(stack + P, alias + P, 2 * P) == BAD);
+    for (size_t i = 0; i < 2 * P; ++i) assert(((uint8_t *)(stack + P))[i] == 0x5b);
+    dm_device_share((void *)(stack + 2 * P), P, 0);
+    assert(!unmap(stack + P, alias + P, 2 * P));
+    for (size_t i = 0; i < 2 * P; ++i) assert(((uint8_t *)(alias + P))[i] == 0x5b);
+    assert(!pages(0, alias, 4 * P));
+}
+
 static void ownership(void) {
     assert(!pages(1, alias, 16 * P));
     memset((void *)alias, 0x34, 16 * P);
@@ -205,7 +244,6 @@ static void ownership(void) {
     assert(!pages(1, alias + 15 * P, 2 * P));
     expect(alias + P, alias + P, 2 * P, 5, 1, 0);
     assert(*(uint8_t *)(alias + P) == 0x34);
-    expect(UINTPTR_MAX, UINTPTR_MAX - P + 1, P, 0, 0, 0);
     assert(call(2, alias + P, P, 3) == BAD && call(3, alias + P, P, 0) == BAD);
     assert(unmap(stack + P, alias + P, P) == BAD);
     assert(unmap(stack + P, alias + 4 * P, 2 * P) == BAD);
@@ -269,6 +307,7 @@ static void module_back_patch(void) {
     assert(!mprotect(b + 0x10000, 0x4000, PROT_READ));
     assert(!mprotect(b + 0x20000, 0x8000, PROT_READ));
     expect((uintptr_t)b - 0x8000, (uintptr_t)b - 0x8000, 0x4000, 4, 0, 5);
+    expect((uintptr_t)b - 0x4000, (uintptr_t)b - 0x4000, 0x4000, 0, 0, 0);
     expect((uintptr_t)b + 0x4000, (uintptr_t)b + 0x4000, 0xc000, 4, 0, 3);
     expect((uintptr_t)b + 0x14000, (uintptr_t)b + 0x14000, 0xc000, 4, 0, 3);
     expect((uintptr_t)b + 0x20000, (uintptr_t)b + 0x20000, 0x8000, 4, 0, 5);
@@ -278,6 +317,38 @@ static void module_back_patch(void) {
     assert(!map(stack, (uintptr_t)b + 0x14000, P));
     assert(!unmap(stack, (uintptr_t)b + 0x14000, P));
     g_nmod = 0; memset(g_mod, 0, sizeof test_modules); assert(!munmap(a, 0x30000));
+}
+
+// The SDK's module parser starts at zero and advances to each returned block's end.
+static void process_memory_walk(void) {
+    const uintptr_t nso = 0x10000, nro = 0x30000;
+    g_mod[0] = (module_t){.base = (uint8_t *)nro, .size = 3 * P, .ro_off = P, .data_off = 2 * P, .nro = 1};
+    g_mod[1] = (module_t){.base = (uint8_t *)nso, .size = 3 * P, .ro_off = P, .data_off = 2 * P, .loaded = 1};
+    g_nmod = 2;
+    expect(0, 0, nso, 0, 0, 0);
+    expect(nso, nso, P, 3, 0, 5);
+    expect(nso + P, nso + P, P, 3, 0, 1);
+    assert(query(nro).state == 0);
+    g_mod[0].loaded = 1;
+    expect(nro - 1, nso + 3 * P, nro - (nso + 3 * P), 0, 0, 0);
+    expect(nro, nro, P, 3, 0, 5);
+
+    uintptr_t cursor = 0;
+    unsigned code_blocks = 0;
+    for (unsigned i = 0; i < 20; ++i) {
+        memory_info m = query(cursor);
+        code_blocks += m.state == 3;
+        uintptr_t next = m.base + m.size;
+        if (!next) {
+            assert(m.state == 0x10 && m.perm == 0 && code_blocks == 4);
+            expect(UINTPTR_MAX, m.base, m.size, 0x10, 0, 0);
+            g_nmod = 0; memset(g_mod, 0, sizeof test_modules);
+            return;
+        }
+        assert(next > cursor);
+        cursor = next;
+    }
+    assert(!"whole-process QueryMemory walk did not terminate");
 }
 
 // Apple has no pthread_barrier. The gate makes races deterministic at entry,
@@ -332,6 +403,30 @@ static void concurrency(void) {
         assert(!unmap(stack, m.result ? other.b : m.b, P));
         assert(!pages(0, alias, 2 * P));
     }
+}
+// UnmapMemory gives the destination's whole host pages back (guest_drop_pages): the source has the bytes, the pages of the destination inside the range read zero on Linux
+// (MADV_DONTNEED), the host pages at its edges are untouched, and the range stays readable and writable. Elsewhere (Darwin: a hint that keeps the contents) nothing is dropped
+static void unmap_gives_pages_back(void) {
+    size_t pg = memory_getpagesize(), n = 8 * pg;
+    uintptr_t sa = alias + 64 * pg;
+    uintptr_t d = (stack + 0x80000 + pg - 1) / pg * pg + (pg > P ? P : 0);   // with host pages over 4 KiB the range starts 4 KiB into one and ends 4 KiB into another
+    assert(!pages(1, sa, n));
+    memset((void *)sa, 0x5a, n);
+    assert(!map(d, sa, n));
+    memset((void *)d, 0x77, n);   // the thread's stack in use
+    if (pg > P) { memset((void *)(d - P), 0x33, P); memset((void *)(d + n), 0x44, P); }   // a neighbour's 4 KiB pages in the edge host pages
+    assert(!unmap(d, sa, n));
+    for (size_t i = 0; i < n; i++) assert(((uint8_t *)sa)[i] == 0x77);   // the contents moved back
+    if (pg > P) assert(*(uint8_t *)(d - P) == 0x33 && *(uint8_t *)(d + n) == 0x44);
+#ifdef __linux__
+    uintptr_t lo = (d + pg - 1) / pg * pg, hi = (d + n) / pg * pg;
+    assert(hi - lo >= 6 * pg);
+    for (uintptr_t a = lo; a < hi; a++) assert(*(uint8_t *)a == 0);   // the host pages inside the range are zero again
+    for (uintptr_t a = d; a < lo; a++) assert(*(uint8_t *)a == 0x77);   // an edge host page is kept whole
+    for (uintptr_t a = hi; a < d + n; a++) assert(*(uint8_t *)a == 0x77);
+#endif
+    memset((void *)d, 0x11, n);   // still writable
+    assert(!pages(0, sa, n));
 }
 static void fragmented_queries(void) {
     // Independent byte-sized model checks word boundaries and free runs across
@@ -462,6 +557,107 @@ static void release_fallback(void) {
     assert(!resize(0) && !g_heap_cur);
     fail_mmap = 0;
 }
+typedef struct { uint64_t addr; size_t size, guard; } pending_probe_t;
+static void *pending_probe_worker(void *arg) {
+    pending_probe_t *p = arg;
+    p->addr = dm_stack_alloc(p->size, P, 0, p->guard);
+    return NULL;
+}
+static void assert_stack_guards_free(uint64_t dst, size_t size, size_t guard) {
+    memory_info lo = query(dst - guard), hi = query(dst + size);
+    assert(lo.state == 0 && lo.base <= dst - guard && lo.base + lo.size >= dst);
+    assert(hi.state == 0 && hi.base <= dst + size && hi.base + hi.size >= dst + size + guard);
+}
+static void stack_placement(void) {
+    const size_t G = 0x10000, M = 1024 * 1024;
+    size_t pg = memory_getpagesize();
+    assert(dm_stack_region_matches(stack, stack + DM_GAME_MEM_STACK));
+    assert(!dm_stack_region_matches(stack, stack + DM_GAME_MEM_STACK - P));
+    assert(!dm_stack_region_matches(alias, alias + DM_GAME_MEM_ALIAS));
+    assert(!dm_stack_region_matches(heap, heap + g_heap_cap));
+    assert(!dm_stack_alloc(0, P, 0, G) && !dm_stack_alloc(P, 0, 0, G) && !dm_stack_alloc(P, 0x800, 0, G) && !dm_stack_alloc(DM_GAME_MEM_STACK, P, 0, G));
+
+    // Back 14 MB in the alias region (APP_POOL 16 MB - MEM_USED 2 MB) inside the 20 MB test stack region.
+    assert(!pages(1, alias, 14 * M));
+
+    // Dual-ended packing: small stacks (< 2 MB) pack bottom-up, large stacks (>= 2 MB) top-down,
+    // each host-page aligned with exact guard pages verified through QueryMemory.
+    uint64_t s0 = dm_stack_alloc(M, P, 0, G);
+    assert(s0 == stack + G && !(s0 & (pg - 1)) && !map(s0, alias, M));
+    assert_stack_guards_free(s0, M, G);
+
+    uint64_t big0 = dm_stack_alloc(2 * M, P, 0, G);
+    assert(big0 == stack + DM_GAME_MEM_STACK - G - 2 * M && !(big0 & (pg - 1)) && !map(big0, alias + M, 2 * M));
+    assert_stack_guards_free(big0, 2 * M, G);
+
+    uint64_t s1 = dm_stack_alloc(M, P, 0, G);
+    assert(s1 == s0 + M + G && !(s1 & (pg - 1)) && !map(s1, alias + 3 * M, M));
+    assert_stack_guards_free(s1, M, G);
+
+    uint64_t big1 = dm_stack_alloc(2 * M, P, 0, G);
+    assert(big1 == big0 - G - 2 * M && !(big1 & (pg - 1)) && !map(big1, alias + 4 * M, 2 * M));
+    assert_stack_guards_free(big1, 2 * M, G);
+
+    // Churn small and large stacks across waves: 20 MB region holds 14 MB live (four 2 MB + six 1 MB) without fragmentation failure.
+    uint64_t smalls[6] = {s0, s1}, bigs[4] = {big0, big1};
+    uint64_t ssrc[6] = {alias, alias + 3 * M}, bsrc[4] = {alias + M, alias + 4 * M};
+    for (int i = 2; i < 6; ++i) {
+        ssrc[i] = alias + (6 + (size_t)(i - 2)) * M;
+        smalls[i] = dm_stack_alloc(M, P, 0, G);
+        assert(smalls[i] && !map(smalls[i], ssrc[i], M));
+        assert_stack_guards_free(smalls[i], M, G);
+    }
+    for (int i = 2; i < 4; ++i) {
+        bsrc[i] = alias + (10 + 2 * (size_t)(i - 2)) * M;
+        bigs[i] = dm_stack_alloc(2 * M, P, 0, G);
+        assert(bigs[i] && !map(bigs[i], bsrc[i], 2 * M));
+        assert_stack_guards_free(bigs[i], 2 * M, G);
+    }
+
+    // Exhaustion: 14 MB + 10 guards live in 20 MB leaves ~5.3 MB contiguous, so a 6 MB stack returns 0 cleanly.
+    assert(!dm_stack_alloc(6 * M, P, 0, G));
+
+    // Unmap alternating small/large stacks and reallocate repeatedly: freed gaps are reused cleanly.
+    for (int round = 0; round < 16; ++round) {
+        int si = round % 6, bi = round % 4;
+        assert(!unmap(smalls[si], ssrc[si], M));
+        assert(!unmap(bigs[bi], bsrc[bi], 2 * M));
+        smalls[si] = dm_stack_alloc(M, P, 0, G);
+        bigs[bi] = dm_stack_alloc(2 * M, P, 0, G);
+        assert(smalls[si] && bigs[bi]);
+        assert(!map(smalls[si], ssrc[si], M) && !map(bigs[bi], bsrc[bi], 2 * M));
+        assert_stack_guards_free(smalls[si], M, G);
+        assert_stack_guards_free(bigs[bi], 2 * M, G);
+    }
+    for (int i = 0; i < 6; ++i) assert(!unmap(smalls[i], ssrc[i], M));
+    for (int i = 0; i < 4; ++i) assert(!unmap(bigs[i], bsrc[i], 2 * M));
+
+    // Concurrent in-flight hint: a second thread asking before the first maps gets a disjoint slot,
+    // and both MapMemory calls succeed without collision.
+    pending_probe_t probe = {.size = 2 * M, .guard = G};
+    pthread_t pt; assert(!pthread_create(&pt, NULL, pending_probe_worker, &probe));
+    assert(!pthread_join(pt, NULL));
+    assert(probe.addr != 0);
+    uint64_t second = dm_stack_alloc(2 * M, P, 0, G);
+    assert(second && (second + 2 * M + G <= probe.addr || probe.addr + 2 * M + G <= second));
+    assert(!map(probe.addr, alias, 2 * M) && !map(second, alias + 2 * M, 2 * M));
+    assert(!unmap(probe.addr, alias, 2 * M) && !unmap(second, alias + 2 * M, 2 * M));
+
+    // Pass-2 fallback: a stale pending hint from an exited thread cannot cause false OOM when the region needs that space.
+    pending_probe_t stale = {.size = 11 * M, .guard = G};
+    assert(!pthread_create(&pt, NULL, pending_probe_worker, &stale));
+    assert(!pthread_join(pt, NULL));
+    assert(stale.addr != 0);
+    uint64_t reclaim = dm_stack_alloc(11 * M, P, 0, G);
+    assert(reclaim && !map(reclaim, alias, 11 * M) && !unmap(reclaim, alias, 11 * M));
+
+    // Explicit non-zero align_offset is respected (SDK 12+ AllocateSpace contract).
+    uint64_t aligned = dm_stack_alloc(P, 0x10000, 0x3000, 0x4000);
+    assert(aligned && ((aligned - 0x3000) % 0x10000) == 0 && !map(aligned, alias, P) && !unmap(aligned, alias, P));
+
+    assert(!pages(0, alias, 14 * M));
+    assert(!g_nmap && !g_alias_mapped);
+}
 // Exercise the real host helper through SDK-shaped test entry points. Its stack
 // allocation must reach MapMemory as guest backing and outlive SDK copyback.
 #include "../hle_guestthread.c"
@@ -506,107 +702,6 @@ static void guest_helper(void) {
     dm_guest_thread_join(tt); assert(helper_freed && !g_nmap && !g_heap_cur);
 }
 static void *init_worker(void *arg) { *(uint64_t *)arg = info(I_AliasAddr); return NULL; }
-
-// PEANUTS begin: a run with an exlaunch-style hook module (hle_svc.c process_view, process_perm, host_free_span; hle_hooks.c; loader.c rtld_standin): exlaunch's walk of the address
-// space from 0 ends in a few calls and meets the stand-in rtld first, then main; GetInfo 65001 is the pseudo handle; a view of main is writable and shares its pages; at
-// unmap a one-word hook stays, on a word changed in place too, and a far hook over a rewritten word is written back
-#include "../hle_hooks.c"
-int g_hook_pack; uint8_t *g_rtld;
-static char hook_dir[256];
-const char *dm_main_dir(void) { return hook_dir; }
-static uint64_t call4(unsigned svc, uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3) {
-    uint64_t r[31] = {x0, x1, x2, x3}; svc_dispatch(svc, r, 0); return r[0];
-}
-static void hook_tables(uint8_t *text) {   // main's rewriter tables: a site at 0x200, a moved sequence 0x300..0x30c, a site at 0x404
-    static const uint32_t orig[] = {0xd53bd040 /* 0x200: mrs x0, tpidr_el0 */, 0xd53bd041, 0x91000421, 0xf9000020 /* 0x300.. */, 0xd53bd042 /* 0x404 */};
-    for (unsigned i = 0; i < 0x1000; i += 4) *(uint32_t *)(text + i) = 0xd503201f;   // nop
-    *(uint32_t *)(text + 0x200) = 0x14000100; *(uint32_t *)(text + 0x300) = 0x14000200;   // rewritten in place: branches to a stub and to the copy
-    memcpy(text + 0x304, orig + 2, 8);   // the moved sequence's middle: the file's words, its copy runs
-    *(uint32_t *)(text + 0x404) = 0x14000300;
-    snprintf(hook_dir, sizeof hook_dir, "%s/t_svc_hooks.XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
-    assert(mkdtemp(hook_dir));
-    char p[300]; snprintf(p, sizeof p, "%s/main.changed.tsv", hook_dir);
-    FILE *f = fopen(p, "w"); assert(f);
-    fprintf(f, "# BUILD_ID\t%s\n0x200\t0x4\n0x300\t0xc\n0x404\t0x4\n", g_mod[0].build_id); fclose(f);
-    snprintf(p, sizeof p, "%s/main.orig.bin", hook_dir);
-    assert((f = fopen(p, "wb")) && fwrite(orig, sizeof orig, 1, f) == 1); fclose(f);
-}
-static void hook_run(void) {
-    enum { PG = 0x4000, H = 0xFFFF8001 };
-    g_hook_pack = 0;
-    assert(!info(65001) && !info(65000));                        // without a hook module: unknown, as before
-    { uint64_t r[31] = {0xdead}; svc_dispatch(0x1E, r, 0); assert(!r[0] && r[1]); }   // GetSystemTick: x0 = Result 0, the tick in x1
-    uintptr_t rw = (uintptr_t)g_as + 0x100000, some = 0x10000;   // free ASLR space before the alias region; a host address below every region
-    g_hook_pack = 0;
-    // PEANUTS(upstream-candidate): without a hook module too, host memory is one free span from 0 up to the first region the guest knows (it was a page at a time)
-    { memory_info s = query(some); assert(s.base == 0 && s.size > P && s.size >= some + P && !s.state && !s.perm); }
-    { memory_info w = {0}; uint64_t prev, at = 0; int calls = 0;   // a walk of the whole address space from 0 ends: the last span runs to 2^64, so base + size wraps to 0
-      do { prev = at; w = query(w.base + w.size); at = w.base; calls++; } while (at >= prev && calls < 1000);
-      assert(calls < 1000); }
-    assert(!call4(0x74, rw, H, 0, PG) && !g_npmap);                // and the placeholder answer
-    uint8_t *raw = plat_mem_reserve_shared(3 * RTLD_PAGE + 0x1c000);   // (16 KiB-aligned inside: a 4 KiB phone runs the 16 KiB build too)
-    uint8_t *a = (uint8_t *)(((uintptr_t)raw + 0x3fff) & ~(uintptr_t)0x3fff), *b = a + 3 * RTLD_PAGE;
-    assert(raw && !mprotect(a, 3 * RTLD_PAGE + 0x18000, PROT_READ | PROT_WRITE));
-    g_rtld = a; g_hook_pack = 1;
-    assert(info(65001) == H && !info(65000));
-    { uint64_t r[31] = {0xdead}; svc_dispatch(0x1E, r, 0); assert(r[0] && r[0] == r[1]); }   // in a hook run the tick is in x0 as well
-    g_mod[0] = (module_t){.name="main", .base=b, .size=0x18000, .text_end=0x8000, .ro_off=0x8000, .data_off=0xc000, .patch_off=0x14000,
-                          .key_page_off=0x10000, .key_page_size=0x4000, .build_id="00112233445566778899aabbccddeeff", .loaded=1};
-    g_nmod = 1;
-    hook_tables(b);
-    assert(!mprotect(b, 0x8000, PROT_READ));   // main's text, sealed as the loader seals it (read only here)
-    // exlaunch's FindModules: walk from 0, a code / read-only / data triple is a module
-    memory_info m = {0}; uint64_t at = 0, prev, found[4]; int calls = 0, nfound = 0, st = 0; uint64_t text = 0;
-    do {
-        prev = at; m = query(m.base + m.size); at = m.base; calls++;
-        if (!st) { if (m.state == 3 && m.perm == 5) { text = m.base; st = 1; } }
-        else if (st == 1) st = m.state == 3 && m.perm == 1 ? 2 : 0;
-        else { if (m.state == 4 && m.perm == 3 && nfound < 4) found[nfound++] = text; st = 0; }
-    } while (at >= prev && calls < 1000);
-    assert(calls < 1000 && nfound == 2 && found[0] == (uintptr_t)a && found[1] == (uintptr_t)b);
-    expect(some, 0, query(some).size, 0, 0, 0);
-    // views
-    assert(call4(0x74, rw, 0x1234, (uintptr_t)b, PG) == 0xE401);
-    assert(call4(0x74, rw + 0x800, H, (uintptr_t)b, PG) == 0xCC01);
-    assert(call4(0x74, rw, H, (uintptr_t)b, 0) == 0xCA01);
-    assert(call4(0x74, heap, H, (uintptr_t)b, PG) == 0xDC01);   // the heap region is no space for a view
-    assert(call4(0x74, rw, H, (uintptr_t)a, PG) == BAD);         // the stand-in rtld is no module
-    assert(!call4(0x74, rw, H, (uintptr_t)b, 2 * PG));
-    expect(rw + PG, rw, 2 * PG, 0x0F, 0, 3);
-    assert(call4(0x74, rw + PG, H, (uintptr_t)b + 0x8000, PG) == BAD);   // taken
-    uint32_t *v = (uint32_t *)rw, *t = (uint32_t *)b;
-    v[0x100 / 4] = 0x14001000; assert(t[0x100 / 4] == 0x14001000);   // the same pages
-    v[0x200 / 4] = 0x14001001;                                       // on a site: stays, its stub runs from the trampoline
-    v[0x304 / 4] = 0x14001002;                                       // inside the moved sequence: stays (red line: it does not run)
-    v[0x400 / 4] = 0x58000051; v[0x404 / 4] = 0xd61f0220; v[0x408 / 4] = 0x1000; v[0x40c / 4] = 0;   // a far hook over the site at 0x404: refused
-    svc_hook_views_check();                                          // after a module's init, the view still mapped: the far hook is written back now
-    assert(t[0x400 / 4] == 0xd503201f && t[0x404 / 4] == 0x14000300 && t[0x200 / 4] == 0x14001001);
-    assert(call4(0x75, rw, H, (uintptr_t)b + PG, 2 * PG) == BAD);   // not the view as it was made
-    assert(!call4(0x75, rw, H, (uintptr_t)b, 2 * PG) && !g_npmap);
-    expect(rw, (uintptr_t)g_as, heap - (uintptr_t)g_as, 0, 0, 0);   // free again (nothing is mapped in the alias and stack regions now)
-    assert(t[0x100 / 4] == 0x14001000 && t[0x200 / 4] == 0x14001001 && t[0x304 / 4] == 0x14001002);
-    assert(t[0x400 / 4] == 0xd503201f && t[0x404 / 4] == 0x14000300 && t[0x408 / 4] == 0xd503201f && t[0x40c / 4] == 0xd503201f);
-    assert(!call4(0x74, stack, H, (uintptr_t)b, PG) && !call4(0x75, stack, H, (uintptr_t)b, PG));   // the stack region is ASLR space too
-    // SetProcessMemoryPermission: inside a module only, never writable and executable
-    assert(call4(0x73, H, (uintptr_t)b + 0xc000, PG, 7) == 0xD801);
-    assert(call4(0x73, H, (uintptr_t)a, PG, 5) == BAD);
-    assert(call4(0x73, H, (uintptr_t)b + 0xc000, PG, 5) == BAD && call4(0x73, H, (uintptr_t)b, PG, 3) == BAD);   // main's pages stay as the loader sealed them
-    // the hook module's own pages (exlaunch's JIT pool): rw-, r-x, r-- ; and a view's destination never covers a module
-    uintptr_t hk = (uintptr_t)g_as + 0x200000;
-    assert(mmap((void *)hk, 0x8000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == (void *)hk);
-    g_mod[1] = (module_t){.name="subsdk9", .base=(uint8_t *)hk, .size=0x8000, .text_end=0x4000, .loaded=1, .hook=1}; g_nmod = 2;
-    assert(!call4(0x73, H, hk + 0x4000, PG, 5) && !call4(0x73, H, hk + 0x4000, PG, 3) && !call4(0x73, H, hk + 0x4000, PG, 1));
-    assert(call4(0x74, hk, H, (uintptr_t)b, PG) == BAD && !g_npmap);   // MAP_FIXED over a module's pages
-    assert(call4(0x74, hk - PG, H, (uintptr_t)b, 2 * PG) == BAD && !g_npmap);
-    g_mod[1].hook = 0;
-    assert(call4(0x73, H, hk + 0x4000, PG, 3) == BAD);                  // a module the hook pack did not name
-    g_nmod = 1; memset(&g_mod[1], 0, sizeof g_mod[1]); assert(mmap((void *)hk, 0x8000, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == (void *)hk);
-    g_hook_pack = 0; g_rtld = NULL; g_nmod = 0; memset(g_mod, 0, sizeof test_modules);
-    assert(!munmap(raw, 3 * RTLD_PAGE + 0x1c000));
-    char p[300]; snprintf(p, sizeof p, "%s/main.changed.tsv", hook_dir); unlink(p);
-    snprintf(p, sizeof p, "%s/main.orig.bin", hook_dir); unlink(p); rmdir(hook_dir);
-}
-// PEANUTS end
 // Host reads of guest storage (dm_guest_read_mapped, the Vulkan replay's uploads): a page whose bitmap bit still says mapped but that is already inaccessible (the guest unmapping
 // it during the copy: Mario Kart World 1.8.0 docked, SEGV_ACCERR on vk-replay) reads as zeros without a fault, and after Unmap the pages read as zeros from the bitmap
 static void read_mapped_race(void) {
@@ -650,8 +745,8 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 8; ++i) assert(!pthread_create(&threads[i], NULL, init_worker, &addresses[i]));
     for (unsigned i = 0; i < 8; ++i) { assert(!pthread_join(threads[i], NULL)); assert(addresses[i] == addresses[0]); }
     alias = addresses[0]; stack = info(I_StackAddr); heap = info(I_HeapAddr);
-    lazy_commit(); alias_lifecycle(); ownership(); module_sources(); module_back_patch(); failures(); release_fallback(); concurrency(); fragmented_queries();
-    guest_helper(); read_mapped_race(); hook_run();   // PEANUTS: hook_run
+    lazy_commit(); alias_lifecycle(); device_shared_refused(); ownership(); unmap_gives_pages_back(); module_sources(); module_back_patch(); failures(); release_fallback(); concurrency(); fragmented_queries();
+    guest_helper(); process_memory_walk(); read_mapped_race();
     if (!DM_GAME_MEM_MAP_LIMIT) metadata_limit();
     else reported_lower();
 #ifdef TEST_REAL_DIRTY

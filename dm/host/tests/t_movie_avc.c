@@ -185,26 +185,6 @@ static void drain(int nout) {
     md_job(&d, MDJ_QUIT); pthread_join(d.wk, NULL);
     for (int i = 0; i < MD_NOUT; i++) free(d.out[i].frm);
 }
-// PEANUTS(upstream-candidate): pictures the decoder holds beyond its reorder depth leave with no packet waiting (md_pump), one a free slot, without a flag; the
-// depth stays back, and after an end-of-stream packet the drain hands them out instead
-static void ahead(void) {
-    static mdec_t d; d = (mdec_t){ .type = MD_TYPE_AVC, .fmt = MD_FMT_NV12, .nout = MD_NOUT_VIDEO, .started = 1, .fmt_sent = 1, .w = 16, .h = 16 };
-    pthread_mutex_init(&d.mu, NULL); pthread_mutex_init(&d.dmu, NULL); pthread_mutex_init(&d.wmu, NULL); pthread_cond_init(&d.wcv, NULL);
-    assert(!pthread_create(&d.wk, NULL, md_worker, &d));
-    md_avc_open(&d); writer w; size_t n = sps(&w, 100, 0, 1, 0); keep_ps(d.avc, w.p, n);   // POC type 0: reorder depth 4
-    for (int i = 0; i < 6; i++) queue_picture(d.avc);
-    md_pump(&d);
-    assert(d.noutq == 2 && d.avc_ahead == 2 && mavc_queued(d.avc) == 4);
-    for (int k = 0; k < 2; k++) assert(d.out[d.outq[k]].pic && !d.out[d.outq[k]].flags);
-    md_pump(&d);   // nothing more until the decoder has more than its depth
-    assert(d.noutq == 2 && d.avc_ahead == 2);
-    queue_picture(d.avc); d.in_eos = 1;
-    md_pump(&d);   // after an end-of-stream packet only its drain hands pictures out
-    assert(d.noutq == 2 && d.avc_ahead == 2 && mavc_queued(d.avc) == 5);
-    md_defer_drop(&d);
-    md_job(&d, MDJ_QUIT); pthread_join(d.wk, NULL);
-    for (int i = 0; i < MD_NOUT; i++) free(d.out[i].frm);
-}
 // No output slots: submissions remain queued, so input ownership and the EOS commit can be checked independently of decode scheduling.
 static void terminal_inputs(void) {
     mdec_t d = { .type = MD_TYPE_AVC, .fmt_sent = 1, .started = 1, .ninfree = MD_NIN };
@@ -256,11 +236,43 @@ static void tex_slots(void) {
     assert(md_rel(&d, 2) && md_rel(&d, 3) && !md_rel(&d, 3));   // a second release changes nothing
     take(&d, 1); md_reset(&d, 0); assert(!d.out[1].used && !d.out[1].rnd && d.tex_rel);
 }
+// Native output buffers describe an opaque NVN object, not a byte allocation.
+static int native_texture, native_copies;
+typedef struct { void *object; size_t capacity; } native_buffer;
+static void *native_data(const void *b) { return ((const native_buffer *)b)->object; }
+static size_t native_capacity(const void *b) { return ((const native_buffer *)b)->capacity; }
+void *guest_sym(const char *name) { (void)name; return NULL; }
+int nvn_host_signal_sync(void *sync) { (void)sync; return 0; }
+int nvn_host_write_texture(const void *tex, const void *src, int w, int h, size_t row, int *tw, int *th) {
+    if (tex != &native_texture) return -1;
+    if (tw) *tw = 2;
+    if (th) *th = 2;
+    if (src) { assert(w == 2 && h == 2 && row == 8); native_copies++; }
+    return 0x25;
+}
+static void native_buffers(void) {
+    mdec_t d = { .type = MD_TYPE_AVC, .mode = MD_MODE_TEX, .nout = 1, .w = 2, .h = 2 };
+    uint8_t pixels[16] = {0};
+    pthread_mutex_init(&d.mu, NULL);
+    d.out[0].pic = 1; d.out[0].frm = pixels;
+    G.data = native_data; G.cap = native_capacity;
+    native_buffer b = { &native_texture, 0 };
+    assert(!md_out_tex(&d, 0, &b) && native_copies == 1); // MK11
+    b.capacity = 8;
+    assert(!md_out_tex(&d, 0, &b) && native_copies == 2); // Dread
+    b.object = NULL;
+    assert(md_out_tex(&d, 0, &b) == 0x100b && native_copies == 2);
+    b.object = pixels;
+    assert(md_out_tex(&d, 0, &b) == 0x100b && native_copies == 2);
+    pthread_mutex_destroy(&d.mu);
+}
 int main(void) {
     loop_order(1); loop_order(0);
     puts("AVC loops: all 36 pictures ordered through packet parsing and callback refcons, with both NAL prefix formats");
     sequence_boundaries();
     puts("AVC boundaries: short sequences drain, non-IDR timestamps and SEI retain lookahead, Flush discards, zero-depth output stays immediate");
+    native_buffers();
+    puts("native texture buffers: zero and eight capacity accepted; null and invalid objects rejected");
     tex_slots();
     puts("native texture: a rendered slot waits for the client's release, or for its next GetOutputBuffer while it has never released one");
     writer w;
@@ -291,8 +303,6 @@ int main(void) {
     puts("AVC: POC type 2 returns the final picture without EOS; other POC modes retain reordering and EOS drain");
     drain(MD_NOUT_VIDEO); drain(2);
     puts("AVC end of stream: every queued picture leaves without the flag, then an output without a picture carries it, also when the client holds the slots");
-    ahead();   // PEANUTS(upstream-candidate)
-    puts("AVC ahead: pictures past the reorder depth leave with no packet waiting, none after end of stream");   // PEANUTS(upstream-candidate)
     terminal_inputs();
     puts("movie inputs: already-held inputs after EOS are returned once without another output; rejected sends keep the stream open, Flush accepts a new stream");
 }

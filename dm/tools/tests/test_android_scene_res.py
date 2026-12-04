@@ -5,9 +5,14 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))   # the tests folder, for javatext (unittest by file name does not add it)
+import javatext  # noqa: E402
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
+WORDS = REPO / 'android/app/src/main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
 SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/SceneResJvmTest.java'
 GRADLE = REPO / 'android/app/build.gradle'
@@ -15,16 +20,13 @@ STUB = '''package dev.nxnative.android;
 public final class BuildConfig {
     public static final String NX_PROFILES = "";
     public static final String NX_DMSH_VK_CHAIN = "c0ffee000001", NX_DMSH_VK_ABI = "abc123abc123", NX_DMSH_VK_ABI_COMPAT = "";
+    public static final String NX_DMSH_VK_ABI_SAME = "";
 }
 '''
 
 
-FIX = REPO / 'peanuts/tests/fixtures/profiles'   # PEANUTS: Ocarina of Time's and Star Fox's rows, fixtures (their Switch 2 profiles are not carried); no Switch 1
-OOT, STARFOX = str(FIX / 'ocarina'), str(FIX / 'star-fox')   # profile has scene_scale or scene_arg rows (PEANUTS)
-
-
 def rows(game, key):
-    t = (Path(game) if Path(game).is_absolute() else REPO / 'dm/games' / game) / 'game.tsv'   # PEANUTS: or a profile folder's path
+    t = REPO / 'dm/games' / game / 'game.tsv'
     return [line.split('\t') for line in t.read_text(encoding='utf-8').splitlines() if line.startswith(key + '\t')]
 
 
@@ -45,28 +47,29 @@ class Wiring(unittest.TestCase):
         self.assertIn('p.scenes = c.length > 21 ? c[21] : "";', (SRC / 'Profile.java').read_text(encoding='utf-8'))
 
     def test_oot_presets(self):
-        s = scene_of(OOT)   # PEANUTS: the fixture
-        self.assertEqual([p.split('|')[0] for p in s.split(';')], ['720p', '720p-min', '540p', '480p', '360p'])
+        s = scene_of('0400486024DEC000')
+        fx = ['fixed_025', 'fixed_050', 'fixed_067', 'fixed_075', 'fixed_100']   # EVOLVED: 272 / 273 — the Resolution factors' overlays (GameDisplay), handheld and Dock
+        self.assertEqual([p.split('|')[0] for p in s.split(';')], ['720p', '720p-min', '540p', '480p', '360p', *fx, *[x + '_dock' for x in fx]])
         self.assertTrue(all('|' in p and p.split('|')[1] for p in s.split(';')), s)
-        self.assertEqual([tuple(p.split('|')[2:]) for p in s.split(';')], [('0.6133', 'fixed'), ('0.6133', 'floor'), ('0.46875', 'fixed'), ('0.4166667', 'fixed'), ('0.3125', 'fixed')],
+        self.assertEqual([tuple(p.split('|')[2:]) for p in s.split(';')][:5], [('0.6133', 'fixed'), ('0.6133', 'floor'), ('0.46875', 'fixed'), ('0.4166667', 'fixed'), ('0.3125', 'fixed')],
                          'each row\'s scale and mode, for the migration to presets (ResPresets.current)')
+        self.assertEqual([tuple(p.split('|')[2:]) for p in s.split(';')][5:10], [('0.25', 'fixed'), ('0.5', 'fixed'), ('0.666667', 'fixed'), ('0.75', 'fixed'), ('1.0', 'fixed')])
 
     def test_starfox_args(self):
-        s = scene_of(STARFOX)   # PEANUTS: the fixture
+        s = scene_of('0400E88025B1A000')
         self.assertEqual([p.split('|')[0] for p in s.split(';')], ['s060', 's075', 's100', 'nodynres'])
         self.assertTrue(all(p.split('|')[3] == 'arg' for p in s.split(';')), s)
         self.assertEqual(s.split(';')[1].split('|')[4], '-render_resolution_scale_console=0.75 -render_resolution_scale_handheld=0.75', 'the scale in both of the engine\'s settings')
         self.assertEqual(s.split(';')[3].split('|')[2:], ['-', 'arg', '-no_render_dynres_enabled'], "a bool setting: the engine's -no_<name>")
         import sys; sys.path.insert(0, str(REPO / 'dm/games')); import game
-        self.assertEqual([(n, a) for n, _, a, _ in game.scene_args(game.load(STARFOX))], [tuple(p.split('|')[0::4]) for p in s.split(';')], "game.py's reading and build.gradle's agree")   # PEANUTS: the fixture
+        self.assertEqual([(n, a) for n, _, a, _ in game.scene_args(game.load('0400E88025B1A000'))], [tuple(p.split('|')[0::4]) for p in s.split(';')], "game.py's reading and build.gradle's agree")
         g = GRADLE.read_text(encoding='utf-8')
         self.assertIn("tsvRows(game, 'scene_arg')", g); self.assertIn("it.replace('{s}', c[2].trim())", g)
         act = (SRC / 'GameActivity.java').read_text(encoding='utf-8')
         self.assertLess(act.index('SceneRes.argLine(scenes, sceneName)'), act.index('env.addAll(user);'), "the player's own DM_GAME_ARGS_ADD line comes later and wins")
 
     def test_games_without_the_palette_have_none(self):
-        # PEANUTS: upstream's two (Donkey Kong Bananza, Mario Kart World) are Switch 2 profiles Peanuts does not carry; every Switch 1 profile has neither
-        for game in sorted(p.parent.name for p in (REPO / 'dm/games').glob('*/game.tsv')):   # PEANUTS
+        for game in ('040074A01BF12000', '0400C3F00006E000'):   # checked on their RomFS: neither has a ResolutionReduceScale palette (nor scene_arg rows)
             self.assertEqual(scene_of(game), '', game)
 
     def test_start_and_settings(self):
@@ -87,12 +90,20 @@ class SceneResJvm(unittest.TestCase):
             (d / 'stub').mkdir(); (d / 'run').mkdir()
             (d / 'stub/BuildConfig.java').write_text(STUB)
             srcs = [SRC / f'{n}.java' for n in ('SceneRes', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Nup', 'Nsp', 'Zstd', 'Profile', 'ShaderLibs')]
-            r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'classes'), *map(str, srcs), str(TEST), str(d / 'stub/BuildConfig.java')],
+            r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'classes'), str(WORDS), *map(str, srcs), str(TEST), str(d / 'stub/BuildConfig.java')],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             r = subprocess.run(['java', '-cp', str(d / 'classes'), 'dev.nxnative.android.SceneResJvmTest', str(d / 'run')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')
+
+
+def setUpModule():
+    javatext.install()   # the launcher text is in strings.xml: this module reads the Java source with its English
+
+
+def tearDownModule():
+    javatext.uninstall()
 
 
 if __name__ == '__main__':

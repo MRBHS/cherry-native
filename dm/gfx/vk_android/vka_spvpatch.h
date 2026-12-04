@@ -22,10 +22,6 @@ uint32_t *vka_spv_spec_freeze(const uint32_t *w, size_t nw, uint32_t spec_id, ui
 // The module's float storage images of unknown format at set 0 bindings base + n (n in umask / smask) as images of uint / int sampled type, each read and written texel
 // bit-cast, for integer textures bound to them (a formatted surface access moves register bits the texture's format reads): malloc'd (*out_nw words), NULL with the reason in err
 uint32_t *vka_spv_img_retype(const uint32_t *w, size_t nw, uint32_t base, uint64_t umask, uint64_t smask, size_t *out_nw, char *err, size_t errn);
-// PEANUTS: the module's integer storage images at set 0 bindings base + n (n in fmask) as float images of unknown format, for float textures bound to them: each read gives the
-// shader the bits a Switch surface access does (raw R32G32 on RGBA16F, h4mask, or R32 on RG16F, h2mask: the texel's halves packed; else the floats bit-cast), writes the
-// other way: malloc'd (*out_nw words), NULL with the reason in err (vka_spvpatch.c)
-uint32_t *vka_spv_img_floatize(const uint32_t *w, size_t nw, uint32_t base, uint64_t fmask, uint64_t h4mask, uint64_t h2mask, size_t *out_nw, char *err, size_t errn);
 // An instanced variant of a vertex or pixel shader: reads of the uniform block at `binding` moved by a per-instance offset (a uint vertex input at `loc`, passed flat to
 // the pixel shader), malloc'd (*out_nw words), NULL with the reason in err (vka_spvpatch.c)
 uint32_t *vka_spv_instance(const uint32_t *w, size_t nw, uint32_t binding, uint32_t loc, size_t *out_nw, char *err, size_t errn);
@@ -50,21 +46,20 @@ uint32_t *vka_spv_pool_fb(const uint32_t *w, size_t nw, uint32_t set, uint32_t t
 // L < 16 moves to nibble L of map, or with nibble 0xf becomes a Private (0, 0, 0, 1). A malloc'd copy (*out_nw words; *moved / *consts the original locations of each kind);
 // NULL with err empty when nothing changes, NULL with the reason in err when it cannot be made
 uint32_t *vka_spv_input_remap(const uint32_t *w, size_t nw, uint64_t map, size_t *out_nw, uint32_t *moved, uint32_t *consts, char *err, size_t errn);
-// PEANUTS begin: arrays of sampled images over a table of handles in a uniform buffer, read through the texture pool instead (vka_spvpatch.c vka_spv_table_pool): per table
-// its array's set 0 binding, the uniform buffer's set 0 binding and the byte offset of the table's entry 0 in it. The array's variable becomes one sampler; each read
-// loads entry k's handle from the buffer and takes its texture ID's element of the pool's sampled images (set pool_set, binding pool_binding, IDs clamped to max_id).
-// A malloc'd copy (*out_nw words; *sites the element loads rewritten); NULL with err empty when the module reads none of the arrays, NULL with the reason in err when it
-// cannot be rewritten
-// sampler_binding: 0 keeps the fixed sampler; otherwise read each handle's sampler ID through this binding of pool_set.
-typedef struct { uint32_t binding, ubo_binding, off, sampler_binding; } vka_tabpool;
-uint32_t *vka_spv_table_pool(const uint32_t *w, size_t nw, const vka_tabpool *t, int nt, uint32_t pool_set, uint32_t pool_binding, uint32_t max_id, size_t *out_nw, int *sites, char *err, size_t errn);
-// PEANUTS end
+// EVOLVED: 273 — DM_VK_OOT_CS_RETILE (vka_spvpatch.c, erickmendes22/Swap2-Native@dbdc11c): an 8x4x4 compute with only GlobalInvocationId as 8x4x2 in place (1: done);
+// or a copy whose WorkgroupId / LocalInvocationId / NumWorkgroups loads give the 8x4x4 values back from an 8x4x2 launch with Z doubled (NULL: refused, why says why)
+int vka_spv_oot_cs_retile(uint32_t *w, size_t nw, char *why, size_t whylen);
+uint32_t *vka_spv_oot_cs_virtual_retile(const uint32_t *w, size_t nw, size_t *out_nw, char *why, size_t whylen);
 
-// PEANUTS(upstream-candidate): preserve the rounding of arithmetic feeding a translated FragDepth store. NULL if no decorations are needed.
+// preserve the rounding of arithmetic feeding a translated FragDepth store. NULL if no decorations are needed.
 uint32_t *vka_spv_precise_depth(const uint32_t *words, size_t count, size_t *out_count);
-
-// PEANUTS begin: a pixel shader's warp shuffles inside a quad (the translator's ShuffleXor helper with index 1, 2 or 3, or its Shuffle helper, under a mask that keeps
-// every source lane in its quad) made quad swaps and broadcasts, which keep helper invocations (vka_spvpatch.c vka_spv_quad_shfl). A malloc'd copy (*out_nw words; *sites
-// the calls replaced); NULL with err empty when there is none, NULL with the reason in err when it cannot be rewritten
-uint32_t *vka_spv_quad_shfl(const uint32_t *w, size_t nw, size_t *out_nw, int *sites, char *err, size_t errn);
-// PEANUTS end
+// A module whose only 64-bit integers make physical-storage-buffer pointers from two 32-bit words, rewritten without them for a device that has no shaderInt64 (SPIR-V 1.5:
+// OpBitcast from the vector to the pointer). NULL with *changed 0: nothing to do or not this case (the module as it is)
+uint32_t *vka_spv_no_int64(const uint32_t *w, size_t nw, size_t *out_nw, int *changed, char *err, size_t errn);
+int vka_spv_declares_int64(const uint32_t *w, size_t nw);   // 1 = the module declares the Int64 capability
+// NonUniform on a module's dynamically indexed sampled-image arrays outside the texture pool (set pool_set bindings pool_tex / pool_smp), for the game profile's
+// nonuniform_texture_arrays (vka_spvpatch.c vka_spv_nonuniform): only decorations, capabilities and the extension added. A malloc'd copy (*out_nw words), NULL with
+// err empty when there is nothing to add, NULL with the reason in err when refused (c->refused). c: sites taken, decorations / capabilities / extension added, dynamic
+// chains into the pool and into other arrays left alone
+typedef struct { int sites, decorated, caps, ext, pool, skipped, refused; } vka_nu_count;
+uint32_t *vka_spv_nonuniform(const uint32_t *w, size_t nw, uint32_t pool_set, uint32_t pool_tex, uint32_t pool_smp, size_t *out_nw, vka_nu_count *c, char *err, size_t errn);

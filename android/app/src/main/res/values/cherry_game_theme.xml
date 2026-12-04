@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 298 item 4: the game's screen (GameActivity): the in-game menu's radio buttons, switches and sliders in Cherry's red instead of the phone's own accent -->
+    <style name="Theme.Cherry.Game" parent="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+        <item name="android:colorAccent">@color/cherry_accent</item>
+        <item name="android:colorControlActivated">@color/cherry_accent</item>
+        <item name="android:colorPrimary">@color/cherry_accent</item>
+    </style>
+</resources>

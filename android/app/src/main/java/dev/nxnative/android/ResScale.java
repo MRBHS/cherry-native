@@ -57,15 +57,15 @@ final class ResScale {
     static Ui.Setting row(MainActivity a, Game g, Runnable done) {
         String id = g.titleId;
         if (hidden(id)) return null;
-        Ui.Setting s = new Ui.Setting(a, "🔍", "Resolution scale", v -> {
+        Ui.Setting s = new Ui.Setting(a, "🔍", Tx.s(R.string.ui_resolution_scale), v -> {
             String[] labels = new String[NAMES.length + 1];
             labels[0] = "Default (Settings: " + SHORT[index(global(a))] + ")";
             System.arraycopy(NAMES, 0, labels, 1, NAMES.length);
-            new PadFocus.Builder(a).setTitle("Resolution scale · " + g.name).setSingleChoiceItems(labels, own(a, id) ? index(quarters(a, id)) + 1 : 0, (x, w) -> {
+            new PadFocus.Builder(a).setTitle(Tx.s(R.string.ui_resolution_scale_2) + g.name).setSingleChoiceItems(labels, own(a, id) ? index(quarters(a, id)) + 1 : 0, (x, w) -> {
                 set(a, id, w == 0 ? null : QUARTERS[w - 1]);
                 x.dismiss();
                 done.run();
-            }).setNegativeButton("Cancel", null).show();
+            }).setNegativeButton(Tx.s(R.string.ui_cancel), null).show();
         }).value(SHORT[index(quarters(a, id))] + (own(a, id) ? "" : " (default)")).chevron(a);
         return s.note(NOTE);
     }
@@ -73,12 +73,17 @@ final class ResScale {
     /** Settings › Performance and picture */
     static Ui.Setting defaultRow(MainActivity a) {
         Ui.Setting[] s = new Ui.Setting[1];
-        s[0] = new Ui.Setting(a, "🔍", "Resolution scale", v -> new PadFocus.Builder(a).setTitle("Resolution scale")
+        s[0] = new Ui.Setting(a, "🔍", Tx.s(R.string.ui_resolution_scale), v -> new PadFocus.Builder(a).setTitle(Tx.s(R.string.ui_resolution_scale))
                 .setSingleChoiceItems(NAMES, index(global(a)), (d, w) -> {
                     global(a, QUARTERS[w]);
                     s[0].value(NAMES[index(global(a))]);
                     d.dismiss();
-                }).setNegativeButton("Cancel", null).show()).chevron(a);
+                }).setNegativeButton(Tx.s(R.string.ui_cancel), null).show()).chevron(a);
         return s[0].value(NAMES[index(global(a))]).note(NOTE);
     }
+    // EVOLVED: 272 — GameDisplay's factor line
+    static final String ENV = "DM_RES_SCALE";
+    static final String[] VALUES = {"0.25", "0.5", "0.75", "1", "1.25", "1.5", "2"};
+    static boolean scaled(String factor) { for (String v : VALUES) if (v.equals(factor)) return !"1".equals(v); return false; }   // EVOLVED: 272 (GameDisplay)
+    static String line(String factor) { return scaled(factor) ? ENV + "=" + factor : null; }   // EVOLVED: 272 (GameDisplay)
 }
