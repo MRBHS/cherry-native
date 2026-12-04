@@ -584,7 +584,7 @@ final class Job {
         boolean[] done = new boolean[n], present = new boolean[n];
         for (int i = 0; i < n; i++) { done[i] = "done".equals(stepState(STEPS[i])); present[i] = true; }
         present[REWRITE] = Outputs.codeComplete(pack(), codeModules());
-        present[SHADERS] = codeOnly() || Outputs.libraryComplete(shaderCache(), dev.nxnative.android.Chains.VK());   // a code-only job has no library to lose
+        present[SHADERS] = codeOnly() || Outputs.libraryComplete(shaderCache(), dev.nxnative.android.Chains.VK(titleId()));   // a code-only job has no library to lose
         boolean[] r = Outputs.redo(done, present, USES);
         java.util.List<String> out = new java.util.ArrayList<>();
         try {

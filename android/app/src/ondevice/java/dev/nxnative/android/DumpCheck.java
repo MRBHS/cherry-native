@@ -93,6 +93,10 @@ final class DumpCheck {
         File dump = r.dump;
         r.work = workOf(dump, r.titleId);
         File probe = r.work.isDirectory() ? r.work : r.work.getParentFile();
+        // The per-console build folder (SWITCH1/SWITCH2) may not exist yet: make it, else probe the nearest existing parent
+        if (probe != null && !probe.isDirectory()) probe.mkdirs();
+        while (probe != null && !probe.isDirectory()) probe = probe.getParentFile();
+        if (probe == null) probe = dump.isDirectory() ? dump : dump.getParentFile();
         try {
             r.free = new StatFs(probe.getPath()).getAvailableBytes();
         } catch (IllegalArgumentException e) {

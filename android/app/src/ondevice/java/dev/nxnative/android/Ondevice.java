@@ -179,6 +179,9 @@ final class Ondevice {
     static boolean sampledKeep(Context c, File dump, File packDir, String titleId, boolean isDump) {
         Profile p = Profile.of(titleId);
         if (p == null || !isDump) return false;
+        // 309: the chain is the title's own, never the one a Switch 1 game left behind in this process (that moved a Switch 2 library into the Switch 1 version folder)
+        dev.nxnative.android.Chains.use(titleId);
+        if (dev.nxnative.android.Chains.s1()) return false;
         if (new File(packDir, "shaders/" + ShaderLibs.KNOWN_DIR + dev.nxnative.android.Chains.VK()).isDirectory())   // a known-transition move a crash left half done: finished, or put back
             android.util.Log.i("nxnative", "sampled keep: known transition: " + (ShaderLibs.knownRecover(packDir, dev.nxnative.android.Chains.VK(), System.currentTimeMillis()) ? "a move left by a stop is finished" : ShaderLibs.knownWhy));
         File old = Pack.sampledKeepCandidate(packDir, titleId, Prefs.layerEnv(c, titleId));
