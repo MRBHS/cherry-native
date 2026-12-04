@@ -206,10 +206,6 @@ static int init_once(void) {
     if (x_vin) dext[ndext++] = VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME;
     if (x_rob) dext[ndext++] = x_rob;
     if (x_i8) dext[ndext++] = x_i8;
-    // DM_VK_VRS (restart, off by default; the launcher's VRS): VK_KHR_fragment_shading_rate, the pipeline rate as dynamic state, set per pass (vka_draw.c vrs_pass)
-    int want_vrs = VKA_ENV("DM_VK_VRS", 0) != 0, x_vrs = want_vrs && has_ext(de, nde, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
-    if (want_vrs && !x_vrs) VRED("DM_VK_VRS: the device has no VK_KHR_fragment_shading_rate: every pass shades each pixel");
-    if (x_vrs) dext[ndext++] = VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME;
     if (x_div) dext[ndext++] = x_div;
     int x_gpl = has_ext(de, nde, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) && has_ext(de, nde, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
     if (x_gpl) { dext[ndext++] = VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME; dext[ndext++] = VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME; }
@@ -267,14 +263,13 @@ static int init_once(void) {
     VkPhysicalDeviceAttachmentFeedbackLoopDynamicStateFeaturesEXT ffbd = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_DYNAMIC_STATE_FEATURES_EXT};
     VkPhysicalDeviceImageCompressionControlFeaturesEXT ficc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT};   // PEANUTS: raw views without UBWC
     void *chain = placed ? &fmp : NULL;
-VkPhysicalDeviceFragmentShadingRateFeaturesKHR fvrs = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};   // DM_VK_VRS
     #define LINK(on, st) if (on) { (st).pNext = chain; chain = &(st); }
     struct { VkStructureType sType; void *pNext; VkBool32 queuePerfHint; } fph = {(VkStructureType)1000302001};   // VkPhysicalDeviceQueuePerfHintFeaturesQCOM (not in the NDK's headers yet)
     LINK(x_vin, fvin) LINK(x_rob, frob) LINK(x_i8, fi8) LINK(x_div, fdiv) LINK(x_ph, fph) LINK(x_gpl, fgpl) LINK(x_mesh, fmesh) LINK(x_fault, ffault)
     LINK(core_m5 || x_m5, fm5)   // PEANUTS: bounded draw ranges
     LINK(x_xfb, fxfb)   // PEANUTS: transform feedback (vka_tf.c)
     LINK(x_fbl, ffbl) LINK(x_fbl, ffbd)   // PEANUTS: feedback loops (vka_draw.c)
-    LINK(x_vrs, fvrs) LINK(x_icc, ficc)   // PEANUTS: raw views without UBWC (vka_tex.c)
+    LINK(x_icc, ficc)   // PEANUTS: raw views without UBWC (vka_tex.c)
 #undef LINK
     VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = chain};
     VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &f13};
@@ -299,7 +294,6 @@ VkPhysicalDeviceFragmentShadingRateFeaturesKHR fvrs = {VK_STRUCTURE_TYPE_PHYSICA
     V.multi_vp = f2.features.multiViewport; V.a2c = 1; V.vstores = f2.features.vertexPipelineStoresAndAtomics; V.fstores = f2.features.fragmentStoresAndAtomics; V.mesh = x_mesh && fmesh.meshShader; V.task = V.mesh && fmesh.taskShader;
     if (!f12.timelineSemaphore || !f13.dynamicRendering) { VRED("the device lacks timeline semaphores (%d) or dynamic rendering (%d)", f12.timelineSemaphore, f13.dynamicRendering); return 0; }
     fxfb.geometryStreams = VK_FALSE; V.xfb = x_xfb && fxfb.transformFeedback;   // PEANUTS: transform feedback (vka_tf.c): captures of stream 0 only
-    fvrs.primitiveFragmentShadingRate = fvrs.attachmentFragmentShadingRate = VK_FALSE; V.vrs = x_vrs && fvrs.pipelineFragmentShadingRate;   // the pipeline's rate only (DM_VK_VRS)
     V.fb_loop = x_fbl && ffbl.attachmentFeedbackLoopLayout && ffbd.attachmentFeedbackLoopDynamicState;   // PEANUTS: feedback loops (vka_draw.c)
     V.comp_ctl = x_icc && ficc.imageCompressionControl;   // PEANUTS: raw views without UBWC (vka_tex.c)
     V.imageless = f12.imagelessFramebuffer;   // (enabled with the rest of f12)
@@ -320,28 +314,6 @@ VkPhysicalDeviceFragmentShadingRateFeaturesKHR fvrs = {VK_STRUCTURE_TYPE_PHYSICA
     VLOG("bounded index buffer bindings: %s", vk.vkCmdBindIndexBuffer2KHR ? (core_m5 ? "core 1.4" : "KHR_maintenance5") : "unavailable");
     if (V.xfb && !(vk.vkCmdBindTransformFeedbackBuffersEXT && vk.vkCmdBeginTransformFeedbackEXT && vk.vkCmdEndTransformFeedbackEXT)) V.xfb = 0;   // PEANUTS: transform feedback (vka_tf.c)
     if (V.fb_loop && !vk.vkCmdSetAttachmentFeedbackLoopEnableEXT) V.fb_loop = 0;
-    if (V.vrs) {
-        V.cmd_fsr = (PFN_vkCmdSetFragmentShadingRateKHR)vk.vkGetDeviceProcAddr(V.dev, "vkCmdSetFragmentShadingRateKHR");
-        VkPhysicalDeviceFragmentShadingRatePropertiesKHR pv = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR};
-        VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &pv}; vk.vkGetPhysicalDeviceProperties2(V.pd, &p2);
-        V.vrs_max = pv.maxFragmentSize.width < pv.maxFragmentSize.height ? pv.maxFragmentSize.width : pv.maxFragmentSize.height;
-        if (!V.cmd_fsr || V.vrs_max < 2) { VRED("DM_VK_VRS: no vkCmdSetFragmentShadingRateKHR or no fragment larger than a pixel (%u): off", V.vrs_max); V.vrs = 0; }
-        else VLOG("DM_VK_VRS: fragment shading rate per pass, fragments up to %ux%u (DM_VK_VRS_RATE, DM_VK_VRS_PASSES wide / light / all)", pv.maxFragmentSize.width, pv.maxFragmentSize.height);
-    }   // PEANUTS: feedback loops
-    VLOG("attachment feedback loops (VK_EXT_attachment_feedback_loop_layout + _dynamic_state): %s", V.fb_loop ? "on: a draw sampling its own attachment says so (DM_VK_FB_LOOP=0: off)" :
-         x_fbl ? "extensions without the features" : fbl_env && !strcmp(fbl_env, "0") ? "off (DM_VK_FB_LOOP=0)" : "not on this device");
-    fp_wrap_compiles();
-    vka_shader_pfb_hook();   // (over the FPCR wrapper: the module it makes is the rewritten one)
-    if (!vk.vkMapMemory2KHR) vk.vkMapMemory2KHR = (PFN_vkMapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkMapMemory2");   // core in 1.4
-    if (!vk.vkUnmapMemory2KHR) vk.vkUnmapMemory2KHR = (PFN_vkUnmapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkUnmapMemory2");
-    if (!vk.vkMapMemory2KHR || !vk.vkUnmapMemory2KHR) V.placed = V.placed_range = 0;
-    // A driver that has the placed map but does not advertise it (Qualcomm 512.863 on the Adreno 740: the strings and vkMapMemory2 are in the driver, the extension is
-    // not reported and cannot be enabled): try one placed map of a small allocation at a reserved address; when it lands there, use placed maps without enabling the
-    // extension (whole allocations only, no unmap-reserve). DM_VK_PLACED_PROBE=0 turns the try off
-    if (!V.placed && vk.vkMapMemory2KHR && vk.vkUnmapMemory2KHR) {
-        const char *e = getenv("DM_VK_PLACED_PROBE");
-        if (!e || strcmp(e, "0")) V.placed = vka_placed_probe();
-    }
     if (!V.placed && x_fd && vka_fd_enabled()) {
         char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why);
         VLOG("exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);

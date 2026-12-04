@@ -105,7 +105,8 @@ final class GameDisplay {
     static final String S1 = "s1_";
     static String s1Str(SharedPreferences sp, String key, String id, String dflt) { return sp.getString(gk(key, id), sp.getString(S1 + key, dflt)); }
     static String s1Mode(SharedPreferences sp, String id) { String m = s1Str(sp, K_MODE, id, HANDHELD); return DOCK.equals(m) ? DOCK : HANDHELD; }
-    static int s1Vrs(SharedPreferences sp, String id) {   // 0 or 2 (275 item 7)
+    static int s1Vrs(SharedPreferences sp, String id) {   // 0 or 2 (275 item 7); 316: always 0, the per-pass VRS broke the picture of every game (no VRS row for these games)
+        if (id != null) return 0;
         if ("wide".equals(s1Str(sp, K_COVER, id, "light"))) return 0;
         return sp.getInt(gk(K_VRS, id), sp.getInt(S1 + K_VRS, 0)) > 0 ? 2 : 0;
     }
@@ -392,7 +393,7 @@ final class GameDisplay {
                 w -> { sp.edit().putString(p + K_UPSCALER, ups[w]).apply(); show.run(); }));
         r[3] = new Ui.Setting(a, "🧩", tVrs, v -> choose(a, tVrs, VRS_NAMES, vrsIdx(sp.getInt(p + K_VRS, 0)), w -> { sp.edit().putInt(p + K_VRS, vrsStore(w)).apply(); show.run(); }));
         if (s1) r[3].note(Tx.s(R.string.ui_off_by_default) + s1VrsWarn() + ".");
-        for (Ui.Setting s : r) { s.chevron(a); into.addView(s.view); }
+        for (Ui.Setting s : r) { if (s1 && s == r[3]) continue; s.chevron(a); into.addView(s.view); }   // 316: no VRS for Switch 1 (s1Vrs)
         show.run();
     }
 
@@ -412,6 +413,7 @@ final class GameDisplay {
         picture.accept(new Ui.Setting(a, "🔍", titleUpscaler(), v -> choose(a, titleUpscaler(), S1_UPSCALER_NAMES, ui, w -> { sp.edit().putString(gk(K_UPSCALER, id), S1_UPSCALERS[w]).putBoolean(gk(K_UPSCALER_MANUAL, id), true).commit(); done.run(); }))
                 .value(S1_UPSCALER_NAMES[ui]).note(Tx.s(R.string.ui_from_the_reduced_picture_to_the)).chevron(a));
         int vr = s1Vrs(sp, id);
+        if (vr >= 0) return;   // 316: no VRS row (s1Vrs)
         picture.accept(new Ui.Setting(a, "🧩", titleVrs(), v -> choose(a, titleVrs(), VRS_NAMES, vrsIdx(vr), w -> { sp.edit().putInt(gk(K_VRS, id), vrsStore(w)).putString(gk(K_COVER, id), "light").commit(); done.run(); }))
                 .value(VRS_NAMES[vrsIdx(vr)]).note(Tx.s(R.string.ui_variable_rate_shading_by_pass_generic) + s1VrsWarn() + ".").chevron(a));
     }
