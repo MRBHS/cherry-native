@@ -1442,7 +1442,7 @@
     <string name="about_licenses">Licenças</string>
     <string name="about_all_notices">Todos os avisos</string>
     <string name="about_notices_missing">Os avisos de licença não estão nesta versão.</string>
-    <string name="gd_fid30_note">Dock 0.5x FSR1, VRS Leve, mesh ligado, 30 FPS, oclusão Precisa, distância 120, plantas reduzidas.</string>
+    <string name="gd_fid30_note">Handheld 0.75x FSR1, VRS Leve, mesh ligado, 30 FPS, oclusão Precisa, distância 120, plantas reduzidas.</string>
     <string name="gd_fid30_warn">Oclusão precisa: uma imagem mais fiel; pode ficar entre 26 e 28 FPS nas áreas mais pesadas.</string>
     <string name="gd_low30_line">Para celulares mais fracos ou com 8 GB de RAM. 30 FPS com o menor custo.</string>
     <string name="gd_low30_note">Portátil 0.5x FSR1, mesh desligado, 30 FPS, distância 80 (automática), folhagem 25%, piso de clock automático, memória Low End.</string>
@@ -1451,7 +1451,7 @@
     <string name="gs_experimental_info">Desligadas por padrão. Valem na próxima abertura; cada linha é uma chave do host (DM_VK_*).</string>
     <string name="gs_rec_default">Recomendado: Fidelity 30 (Portátil, 1.0x, SGSR1, mesh Auto, 30 FPS)</string>
     <string name="gs_rec_driver">"\nRecomendado: driver Qualcomm 891.14"</string>
-    <string name="gs_rec_fid30">Fidelity 30: 30 FPS, mesh ligado, Dock 0.5x (960x540) FSR1, oclusão Precisa, distância 120.</string>
+    <string name="gs_rec_fid30">Fidelity 30: 30 FPS, mesh ligado, Handheld 0.75x (960x540) FSR1, oclusão Precisa, distância 120.</string>
     <string name="gs_rec_low30">Low End 30: Portátil 0.5x FSR1, mesh desligado, distância automática 80, memória Low End.</string>
     <string name="gs_rec_perf60">"Performance 60: 60 FPS, mesh desligado, Portátil 0.5x (640x360) FSR1, distância 100, folhagem 25%, plantas reduzidas, dois quadros em voo.\n"</string>
     <string name="gs_zelda_reset">Restaurar padrões do Zelda</string>

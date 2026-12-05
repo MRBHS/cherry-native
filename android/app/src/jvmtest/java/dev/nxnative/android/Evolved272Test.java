@@ -69,7 +69,7 @@ public final class Evolved272Test {
         check(p.env.contains("DM_VK_VRS=1") && p.env.contains("DM_VK_VRS_RATE=2") && p.env.contains("DM_VK_VRS_PATH=khr607"), "VRS 2x2 on the #607 path");
         check(GameDisplay.plan(hh, "0.5", "fsr1", 1, "khr607", true, true).env.contains("DM_VK_VRS_RATE=21"), "VRS 2x1 on the #607 path");
         p = GameDisplay.plan(hh, "0.5", "bilinear", 0, "erick", false, true);
-        check(p.overlay == null && p.env.contains("DM_RES_SCALE=0.5") && p.env.contains("DM_VK_NDSR=1"), "a game without a palette: DM_RES_SCALE at every factor");
+        check(p.overlay == null && !p.env.contains("DM_RES_SCALE=0.5") && p.env.contains("DM_VK_NDSR=1"), "326: a game without a palette: no host scale below 1x");
         check(!GameDisplay.plan(hh, "1", "fsr1", 0, "erick", false, true).env.toString().contains("DM_RES_SCALE"), "1.0x without a palette: no scale line");
 
         // migration of the old presets (the 272 table) and of the old Upscaler; nothing lost, done once

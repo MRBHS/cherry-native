@@ -1,7 +1,7 @@
 # preset	mode	factor	upscaler	vrs	cover	meshOff	cap	hold60	vegetation	ramSaver
 # BUILD-A: the Zelda presets (GameDisplay). meshOff=false in Fidelity (mesh on, as up to 291), true in Performance and Low End (env DM_VK_MESH=0 + DM_VK_MESH_EMU=0). Change on purpose only.
 PERFORMANCE_60	HANDHELD	0.5	fsr1	2	light	true	60	true	false	false
-FIDELITY_30	DOCK	0.5	fsr1	2	light	false	30	false	true	false
+FIDELITY_30	HANDHELD	0.75	fsr1	2	light	false	30	false	true	false
 LOW_END_30	HANDHELD	0.5	fsr1	2	light	true	30	false	false	true
 # engine	file	literal that must be in the file (the host's default for the key)
 @engine	dm/gfx/vk_android/vka_present.c	"DM_VK_PACE30_RESERVE", 0)

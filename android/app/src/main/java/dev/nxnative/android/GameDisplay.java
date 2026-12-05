@@ -131,7 +131,7 @@ final class GameDisplay {
     static List<String> s1Env(SharedPreferences sp, String id) {
         List<String> out = new ArrayList<>();
         out.add("DM_OPMODE=" + (DOCK.equals(s1Mode(sp, id)) ? 1 : 0));
-        String line = ResScale.line(s1Factor(sp, id)); if (line != null) out.add(line);
+        String line = ResScale.line(s1Factor(sp, id)); if (line != null && !(id != null && id.startsWith("04") && GameDisplay.factorValue(s1Factor(sp, id)) < 1.0)) out.add(line);   // 326: no host scale below 1x on Switch 2 (plan(): it cost more than it saved)
         // 317: each engine its own upscaler lines. Switch 1 (Peanuts' host) reads DM_VK_FSR / DM_VK_PRESENT_SGSR and never DM_VK_PRESENT_SCALE (its FSR choice was lost
         // and the picture only stretched); Switch 2 reads DM_VK_PRESENT_SCALE. Both: DM_VK_FSR_SHARP (the FSR sharpness row), and the game's own upscaler as FSR 1 (NDSR 2)
         String up = s1Upscaler(sp, id); float sh = sp.getFloat(gk("ndsr_sharp", id), sp.getFloat("ndsr_sharp", 0.25f));
@@ -205,7 +205,11 @@ final class GameDisplay {
         String rs = ResScale.line(factor);   // (null at 1x and at 0.67x, which the host's scale does not take: only a palette game offers it)
         // 324: a palette game takes the host's render-target scale at every factor it accepts (0.25x to 2x, as every other game, HUD included once the window scales),
         // over its 1.0x overlay; the overlay alone stays only for 0.67x, which the host's quarter steps do not take
-        if (palette) { p.overlay = overlayName("1") + (DOCK.equals(m.name) ? "_dock" : ""); if (rs != null) p.env.add(rs); }   // 324: Mode gives the window (720p / 1080p), the factor scales it all through the host   // EVOLVED: 273 — Dock: its own overlays (the console ResolutionParam raised: 1920x1080)
+        // 326: below 1x the host's render-target scale is not used on Switch 2: it scaled a handful of passes per frame and left ~90 at 1x, and its per-draw checks
+        // raised recording time (Poco F5 Ocarina 0.5x: 26.8 -> 18.5 fps, replay 31 -> 42 ms; Mario Kart World alike). A game with scene overlays draws its 3D scene
+        // smaller itself (fixed_025 .. fixed_075, HUD at full size); above 1x the host scale stays (no overlay goes above 1.0x)
+        if (rs != null && v < 1.0) rs = null;
+        if (palette) { p.overlay = overlayName(v < 1.0 ? factor : "1") + (DOCK.equals(m.name) ? "_dock" : ""); if (rs != null) p.env.add(rs); }   // 324: Mode gives the window (720p / 1080p), the factor scales it all through the host   // EVOLVED: 273 — Dock: its own overlays (the console ResolutionParam raised: 1920x1080)
         else if (rs != null) p.env.add(rs);
         int u = upscalerIndex(upscaler);
         p.env.add("DM_VK_NDSR=" + NDSR[u]);
@@ -314,7 +318,7 @@ final class GameDisplay {
     // EVOLVED: 279 item 2 — Performance 60: Handheld 720p, 0.75x, FSR1, VRS Light, mesh off, 60 fps; Fidelity 30: Dock, 0.75x, FSR1, VRS Light, mesh on, 30 fps. The rest
     // of each (occlusion, draw distance and fog, foliage, LOD, shadows, ground plants and stones, the compute merge) is ZeldaDefaults.extras
     static final Preset PERFORMANCE_60 = new Preset(HANDHELD, "0.5", "fsr1", 2, "light", true, 60, true, false, false);
-    static final Preset FIDELITY_30 = new Preset(DOCK, "0.5", "fsr1", 2, "light", false, 30, false, true, false);   // BUILD-A item 6: mesh on in Fidelity again, as up to 291 (the grass needs it); off in Performance and Low End
+    static final Preset FIDELITY_30 = new Preset(HANDHELD, "0.75", "fsr1", 2, "light", false, 30, false, true, false);   // BUILD-A item 6: mesh on in Fidelity again, as up to 291 (the grass needs it); off in Performance and Low End
     // EVOLVED: 281 item 5 — Low End 30: Handheld 0.5x FSR1, VRS Light, mesh off, 30 fps, RAM saver Strong (with the memory level Low End: ZeldaDefaults.extras)
     static final Preset LOW_END_30 = new Preset(HANDHELD, "0.5", "fsr1", 2, "light", true, 30, false, false, true);
     static final String LOW30 = "Low End 30", LOW30_LINE = Words.s("gd_low30_line", "For weaker phones or phones with 8 GB of RAM. 30 FPS at the lowest cost."),
@@ -498,7 +502,7 @@ final class GameDisplay {
         s2Rows(a, id, picture, done);   // 298 item 4: the same four rows in the in-game menu (SidePanel)
         picture.accept(new Ui.Setting(a, "⚡", PERF60, v -> new AlertDialog.Builder(a).setTitle(PERF60).setMessage(Words.s("gd_perf60_msg", "Handheld 0.5x FSR1, VRS Light, mesh off, 60 fps, distance 100, foliage 25%, reduced plants, two frames in flight.\n\n") + PERF60_WARN)
                 .setPositiveButton(android.R.string.ok, (d, w) -> { apply(sp, id, PERFORMANCE_60); done.run(); }).setNegativeButton(Tx.s(R.string.common_cancel), null).show()).note(PERF60_WARN));
-        picture.accept(new Ui.Setting(a, "🌿", FID30, v -> { apply(sp, id, FIDELITY_30); done.run(); }).note(Words.s("gd_fid30_note", "Dock 0.5x FSR1, VRS Light, mesh on, 30 fps, Precise occlusion, distance 120, reduced plants.") + " " + FID30_WARN));
+        picture.accept(new Ui.Setting(a, "🌿", FID30, v -> { apply(sp, id, FIDELITY_30); done.run(); }).note(Words.s("gd_fid30_note", "Handheld 0.75x FSR1, VRS Light, mesh on, 30 fps, Precise occlusion, distance 120, reduced plants.") + " " + FID30_WARN));
         if (ExperimentalOpts.OOT.equals(id))   // EVOLVED: 281 item 5
             picture.accept(new Ui.Setting(a, "🔋", LOW30, v -> { apply(sp, id, LOW_END_30); done.run(); }).note(Words.s("gd_low30_note", "Handheld 0.5x FSR1, mesh off, 30 fps, distance 80 (automatic), foliage 25%, clock floor automatic, Low End memory.") + " " + LOW30_LINE));
     }
