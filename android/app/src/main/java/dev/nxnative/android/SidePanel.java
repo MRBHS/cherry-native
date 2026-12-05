@@ -404,11 +404,13 @@ final class SidePanel extends FrameLayout {
             head("Console mode");
             RadioGroup cm = new RadioGroup(act);
             for (int k = 0; k < 2; k++) { RadioButton b = new RadioButton(act); b.setId(ID_CONSOLE + k); b.setText(ScreenMode.NAMES[k]); cm.addView(b); }
-            cm.check(ID_CONSOLE + ScreenMode.mode(act, game()));
+            Profile cp = Profile.of(game()); boolean ours = !GameDisplay.on(cp);   // 317: a game on Mode / Resolution / Upscaler (GameDisplay.s1Rows): one Console mode, live, kept as its Mode
+            cm.check(ID_CONSOLE + (ours ? (GameDisplay.s1Dock(act, game()) ? 0 : 1) : ScreenMode.mode(act, game())));
             cm.setOnCheckedChangeListener((gr, id) -> {
                 int m = id - ID_CONSOLE;
                 ScreenMode.set(act, game(), m);
-                if (act instanceof GameActivity && !Native.graphicsModeSet(-1, 1 - m)) Native.note("Console mode: this host cannot change it while the game runs; it applies at the next start");
+                if (ours) GameDisplay.s1SetMode(act, game(), m == 0);
+                else if (act instanceof GameActivity && !Native.graphicsModeSet(-1, 1 - m)) Native.note("Console mode: this host cannot change it while the game runs; it applies at the next start");
                 restyle(id);
             });
             box.addView(cm);
@@ -621,7 +623,7 @@ final class SidePanel extends FrameLayout {
         }
         if (game().startsWith("01") || game().startsWith("04")) {   // 315: every other game (Switch 1, and Switch 2 without Mode rows): the same Mode, Resolution, Upscaler and VRS rows (GameDisplay.s1Rows, s1Env at the start)
             head(Tx.s(R.string.common_resolution));
-            GameDisplay.s1Rows(act, game(), s -> box.addView(s.view), this::build);
+            GameDisplay.s1Rows(act, game(), s -> box.addView(s.view), this::build, false);   // 317: Mode is the live Console mode under Performance
             return;
         }
         if (p != null && p.renderCfg()) { renderRows(p); return; }

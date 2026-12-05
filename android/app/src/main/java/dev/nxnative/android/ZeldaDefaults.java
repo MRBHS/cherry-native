@@ -35,7 +35,7 @@ final class ZeldaDefaults {
         AdvancedSettings.put(e, "DM_DETAIL", id, preset ? "reduced" : null);            // every preset: Reduzidas; no preset: full
         AdvancedSettings.put(e, "DM_VK_GMEM_MERGE", id, null);                         // the code's default (0 since 280 item 5)
         AdvancedSettings.put(e, "DM_VK_GPU_FLOOR_MODE", id, null);   // every preset: Automático (the floor on at a cap of 30; 290 item 2: Low End too, it was Sempre desligado)
-        AdvancedSettings.put(e, "DM_VK_FRAMES_IN_FLIGHT", id, preset ? "2" : null);    // every preset: two frames in flight (at 60 too)
+        AdvancedSettings.put(e, "DM_VK_FRAMES_IN_FLIGHT", id, null);   // 317: one frame in flight (latency)    // every preset: two frames in flight (at 60 too)
         AdvancedSettings.put(e, "DM_OOT_AUTO_DISTANCE", id, which == LOW30 ? "1" : null);
         AdvancedSettings.put(e, "DM_VK_MEM_LEVEL", id, which == LOW30 ? "1" : null);
         AdvancedSettings.put(e, "DM_VK_FAST_CORES", id, null);

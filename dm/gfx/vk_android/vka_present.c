@@ -913,14 +913,14 @@ static _Atomic uint64_t g_pb_last_shown, g_pb_in_last;
 static uint64_t g_pb_act, g_pb_act_asked, g_pb_twant[256], g_pb_leads[512], g_pb_lead_p90, g_pb_slack, g_pb_pairs, g_pb_missed_w; static int g_pb_nleads, g_pb_calm;
 static uint64_t g_pc_prev_sub, g_pc_prev_asked;   // 290 item 3: the last timed image's handover to the present and the time asked for it   // (the gate reads them on the game's thread)
 static uint64_t g_pb_lastact, g_pb_lastid, g_pb_piv, g_pb_hist[5], g_pb_burst, g_pb_n, g_pb_qsum, g_pb_qmax, g_pb_qn; static uint32_t g_pb_lat[512]; static int g_pb_latn, g_pb_lat_est;
-static int pacing_on(void) { return !atomic_load_explicit(&g_pb_dead, memory_order_relaxed) && VKA_ENV("DM_VK_PACING", 1); }
+static int pacing_on(void) { return !atomic_load_explicit(&g_pb_dead, memory_order_relaxed) && VKA_ENV("DM_VK_PACING", 0); }
 static uint64_t pb_refresh(void) { return g_refresh_ns ? g_refresh_ns : 16666667ull; }
 void vka_input_note(void) { atomic_store_explicit(&g_pb_in_last, now_ns(), memory_order_relaxed); }   // hle_hid.c: the game read the controller
 void vka_pacing_gate(void) {   // hle_nvn.c: the game's acquire, its frame start
     if (!pacing_on()) return;
     int dm_fps_cap_get(void); int cap = dm_fps_cap_get(); uint64_t r = pb_refresh(), period = cap > 0 ? 1000000000ull / (uint64_t)cap : r, hold = period > r * 3 / 2 ? period : r;
     uint64_t sl = (uint64_t)VKA_ENV("DM_VK_PACE30_SLACK_MS", 0) * 1000000ull; if (sl && g_pb_slack < sl) g_pb_slack = sl;
-    double vka_gpu_p90_ms(void); uint64_t gh = pb_hold_reserve(hold, period, r, vka_gpu_p90_ms(), (int)VKA_ENV("DM_VK_PACE30_RESERVE", 1));   // BUILD-A item 1
+    double vka_gpu_p90_ms(void); uint64_t gh = pb_hold_reserve(hold, period, r, vka_gpu_p90_ms(), (int)VKA_ENV("DM_VK_PACE30_RESERVE", 0));   // BUILD-A item 1
     uint64_t now = now_ns(), u = !gh ? 0 : pb_gate(now, atomic_load(&g_pb_last_shown), gh, g_pb_lead, g_pb_lead_p90, r, sl ? g_pb_slack : 0);   // (289 B: at 30; 60 is 288's pb_gate_until)
     if (u && u - now <= 2 * hold) { struct timespec ts = {(time_t)(u / 1000000000ull), (long)(u % 1000000000ull)}; while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {} }   // (never longer than two holds: a stale prediction does not stall the game)
     g_pb_start_cur = now_ns();
@@ -937,7 +937,7 @@ void vka_m_latency_line(char *b, size_t n) {
         if (m >= 8) g_pb_lead_p90 = l[(m * 9) / 10 < m ? (m * 9) / 10 : m - 1];
         uint64_t base = (uint64_t)VKA_ENV("DM_VK_PACE30_SLACK_MS", 0) * 1000000ull; if (base) g_pb_slack = pb_slack_step(g_pb_slack < base ? base : g_pb_slack, base, pb_refresh(), miss > 0, &g_pb_calm); }
     snprintf(b, n, "controller read -> on screen p50 %.1f p90 %.1f ms (%d frames%s); DM_VK_PACING=%d%s; 30 cap: slack %.1f ms (DM_VK_PACE30_SLACK_MS=%d), lead p90 %.1f ms, DM_VK_PACE30_REANCHOR=%d",
-             k ? a[k / 2] / 1e3 : 0.0, k ? a[(k * 9) / 10 < k ? (k * 9) / 10 : k - 1] / 1e3 : 0.0, k, est ? ", estimated: present + 1 refresh, no display timing" : "", (int)VKA_ENV("DM_VK_PACING", 1),
+             k ? a[k / 2] / 1e3 : 0.0, k ? a[(k * 9) / 10 < k ? (k * 9) / 10 : k - 1] / 1e3 : 0.0, k, est ? ", estimated: present + 1 refresh, no display timing" : "", (int)VKA_ENV("DM_VK_PACING", 0),
              atomic_load(&g_pb_dead) ? " (off this run)" : "", g_pb_slack / 1e6, (int)VKA_ENV("DM_VK_PACE30_SLACK_MS", 0), g_pb_lead_p90 / 1e6, (int)VKA_ENV("DM_VK_PACE30_REANCHOR", 0));
 }
 void vka_m_frames_line(char *b, size_t n) {
@@ -1247,7 +1247,7 @@ static int present_one(const pq_item *it) {
         if (g_fg_on && g_refresh_ns && period < g_refresh_ns) period = g_refresh_ns;
         if (g_refresh_ns && (period > g_refresh_ns * 3 / 2 || g_fg_on)) {   // hold each image for its present period: the panel refreshes faster than the game presents
             uint64_t now = now_ns(); want = g_last_desired ? g_last_desired + period : now;
-            if (!g_fg_on && VKA_ENV("DM_VK_PACE30_REANCHOR", 0) && VKA_ENV("DM_VK_PACING", 1)) {   // 289 A: after a late image, from its actual time (display timing; else the prediction)
+            if (!g_fg_on && VKA_ENV("DM_VK_PACE30_REANCHOR", 0) && VKA_ENV("DM_VK_PACING", 0)) {   // 289 A: after a late image, from its actual time (display timing; else the prediction)
                 uint64_t act = V.display_timing ? g_pb_act : atomic_load(&g_pb_last_shown), asked = V.display_timing ? g_pb_act_asked : act;
                 want = pc30_want(g_last_desired, now, period, 1, act, asked, &g_pb);
                 want = pc30_sub(want, g_pc_prev_sub, g_pc_prev_asked, period, &g_pb); }   // 290 item 3: the previous handover, known now

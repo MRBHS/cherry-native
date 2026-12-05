@@ -941,6 +941,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (Chains.s1(id)) {   // 307: a Switch 1 game on Peanuts' timing: its FPSLocker plan counts one guest vsync as 1/60 s, so the vsync event and the present tick stay at 60
             env.removeIf(s -> s.startsWith("DM_VSYNC_HZ=") || s.startsWith("DM_PRESENT_HZ=") || s.startsWith("DM_PRESENT_INTERVAL="));
             env.add("DM_VSYNC_HZ=60"); env.add("DM_PRESENT_HZ=60");
+            // 317: the game's own present interval unless an FPSLocker plan or a frame-rate variant drives the frame (BotW): with "display" a game that sets interval 2
+            // (Pokémon Sword's menus, EA FC 27) had each frame shown for one tick, its animation at twice the speed and its frames queued ahead of the screen
+            boolean locked = fpsVariantAtStart != null || env.stream().anyMatch(s -> s.startsWith("DM_FPSLOCKER=") && s.length() > "DM_FPSLOCKER=".length());
+            env.add("DM_PRESENT_INTERVAL=" + (locked ? "display" : "game"));
         }
         if (Prefs.steps(id) && Prefs.hold60(this, id)) env.add("DM_FPS_HOLD60=1");   // Hold 60 fps: one step a frame at the cap of 60 (the in-game panel changes it live)
         String gpuNote = GpuDriver.env(this, id, env);   // the game's GPU driver, else the main screen's (DM_VK_DRIVER)
@@ -966,7 +970,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String padMap = Prefs.padMap(this, id);   // Button mapping (Game settings, Settings): wins over the label swap's A/B for the buttons it names
         if (!padMap.isEmpty()) env.add("DM_PAD_MAP=" + padMap);
         env.add("DM_MOTION_SENS=" + Prefs.motionFactor(this, id));   // Game settings › Controls › Motion sensitivity (the phone's gyro, 50 % unless the player chose; env.txt lines come later and win)
-        if (Prefs.stretch(this, id)) env.add("DM_VK_STRETCH=1");   // Game settings › Display › Stretch to screen (or the in-game panel's Picture rows)
+        if (Prefs.stretch(this, id)) env.add("DM_VK_STRETCH=1");
+        { Profile ap = Profile.of(id); if (Chains.s1(id) && Prefs.stretch(this, id) && ap != null && !ap.aspectPlan.isEmpty()) env.add("DM_ASPECT_PLAN=" + ap.aspectPlan); }   // 317: as Peanuts: the game draws for the stretched screen's shape (EA SPORTS FC 27)   // Game settings › Display › Stretch to screen (or the in-game panel's Picture rows)
         String aspect = Prefs.aspect(this, id), variant = aspect == null || Profile.of(id) == null || Profile.of(id).s1 && fpsVariantAtStart != null ? null : Profile.of(id).aspectVariant(aspect);   // 297 S7: the FPS variant wins (one main a run)
         if (variant != null && ScreenShape.CHOICE.equals(aspect)) {   // Screen shape on a native-aspect variant that follows the shape (game.tsv variant label "screen", loader.c shape_apply): the window's shape, 1:1 to 16:9
             android.graphics.Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();
@@ -1362,7 +1367,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             dev.peanuts.build.ShaderCapture.environment(this, env);   // PEANUTS: isolated silent capture, after user overrides
             // EVOLVED: 276 item 7 — DM_MII_DB is the Switch 1 host's (hle_mii.c): a Switch 2 game's start never passes it, from any source (env.txt, the game's lines, env-<id>.txt)
             if (!id.startsWith("01")) env.removeIf(s -> s.startsWith("DM_MII_DB="));
-            for (String k : Readiness.unknownSwitches(user, KNOWN_SWITCHES)) unknownNotes.add(Readiness.unknownLine(k, switchFrom(k, files, id), KNOWN_SWITCHES));
+            for (String k : Readiness.unknownSwitches(user, KNOWN_SWITCHES)) if (!k.startsWith("DM_MII_")) unknownNotes.add(Readiness.unknownLine(k, switchFrom(k, files, id), KNOWN_SWITCHES));   // 317: the Switch 1 host's Mii keys are known to it (no notice at every start)
             boolean stretch = false;
             String testCrash = null;
             int picSize = PictureFit.SIZE_MAX;

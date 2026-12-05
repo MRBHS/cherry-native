@@ -59,8 +59,7 @@ int dm_fps_cap_get(void);
 __attribute__((visibility("default"))) int vka_frames_in_flight(void) {
     static int env = -1;
     if (env < 0) { const char *e = getenv("DM_VK_FRAMES_IN_FLIGHT"); env = e && *e ? atoi(e) : 0; if (env != 1 && env != 2) env = 0; }
-    if (env) return env;
-    return ZELDA_OR_OPT("FIF2_AT30") && dm_fps_cap_get() == 30 ? 2 : 1;   // DEF-A A8: DM_OPT_FIF2_AT30
+    (void)env; return 1;   // 317: one frame in flight always: two added a frame of input latency (the presets and FIF2_AT30 set 2; measured on Ocarina of Time at 30 and 60)
 }
 int vka_worker_on(void) {
     // EVOLVED: 277 item 2 — the presents the game may run ahead of the worker follow DM_VK_FRAMES_IN_FLIGHT (vka_frames_in_flight: 2 on Ocarina of Time at any cap), so the

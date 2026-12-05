@@ -4,7 +4,7 @@ PERFORMANCE_60	HANDHELD	0.67	fsr1	2	light	true	60	true	false	false
 FIDELITY_30	DOCK	0.67	fsr1	2	light	false	30	false	true	false
 LOW_END_30	HANDHELD	0.5	fsr1	2	light	true	30	false	false	true
 # engine	file	literal that must be in the file (the host's default for the key)
-@engine	dm/gfx/vk_android/vka_present.c	"DM_VK_PACE30_RESERVE", 1)
+@engine	dm/gfx/vk_android/vka_present.c	"DM_VK_PACE30_RESERVE", 0)
 @engine	dm/gfx/vk_android/vka_present.c	"DM_VK_PACE30_REANCHOR", 0)
 @engine	dm/gfx/vk_android/vka_present.c	"DM_VK_PACE30_SLACK_MS", 0)
 @engine	dm/gfx/vk_android/vka_perf.c	"DM_VK_FID30_ADPF", 0)

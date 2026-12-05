@@ -104,7 +104,7 @@ final class GameDisplay {
     // A Switch 1 game's choice, else Settings › Switch 1's default (keys "s1_<key>"), else the app's; Switch 2's defaults are the plain keys (str)
     static final String S1 = "s1_";
     static String s1Str(SharedPreferences sp, String key, String id, String dflt) { return sp.getString(gk(key, id), sp.getString(S1 + key, dflt)); }
-    static String s1Mode(SharedPreferences sp, String id) { String m = s1Str(sp, K_MODE, id, HANDHELD); return DOCK.equals(m) ? DOCK : HANDHELD; }
+    static String s1Mode(SharedPreferences sp, String id) { String m = s1Str(sp, K_MODE, id, DOCK); return HANDHELD.equals(m) ? HANDHELD : DOCK; }   // 317: Docked by default, as Peanuts and the console in its dock
     static int s1Vrs(SharedPreferences sp, String id) {   // 0 or 2 (275 item 7); 316: always 0, the per-pass VRS broke the picture of every game (no VRS row for these games)
         if (id != null) return 0;
         if ("wide".equals(s1Str(sp, K_COVER, id, "light"))) return 0;
@@ -113,16 +113,18 @@ final class GameDisplay {
     static String s1Cover(SharedPreferences sp, String id) { return "light"; }
     static String s1Upscaler(SharedPreferences sp, String id) { String u = s1Str(sp, K_UPSCALER, id, "sgsr1"); for (String x : S1_UPSCALERS) if (x.equals(u)) return u; return "sgsr1"; }
     static String s1Factor(SharedPreferences sp, String id) { String f = s1Str(sp, K_FACTOR, id, "1"); for (String x : S1_FACTORS) if (x.equals(f)) return f; return "1"; }
-    static String s1Label(SharedPreferences sp, String id, String mode, String f) {
-        String meas = sp.getString(measureKey(id, mode, f), null);   // "<w>x<h>" of the scene the game drew (observe)
-        return f + "x" + (meas != null && meas.matches("\\d+x\\d+") ? " · " + meas : " (estimated: measured after the first start)");
-    }
+    static String s1Label(SharedPreferences sp, String id, String mode, String f) { return f + "x"; }   // 317: the factor alone
     /** The start's lines of a Switch 1 game (GameActivity, through env): every line of Mode, Resolution, Upscaler and VRS from this one place */
     static List<String> s1Env(SharedPreferences sp, String id) {
         List<String> out = new ArrayList<>();
         out.add("DM_OPMODE=" + (DOCK.equals(s1Mode(sp, id)) ? 1 : 0));
         String line = ResScale.line(s1Factor(sp, id)); if (line != null) out.add(line);
-        out.add("DM_VK_PRESENT_SCALE=" + s1Upscaler(sp, id));
+        // 317: each engine its own upscaler lines. Switch 1 (Peanuts' host) reads DM_VK_FSR / DM_VK_PRESENT_SGSR and never DM_VK_PRESENT_SCALE (its FSR choice was lost
+        // and the picture only stretched); Switch 2 reads DM_VK_PRESENT_SCALE. Both: DM_VK_FSR_SHARP (the FSR sharpness row), and the game's own upscaler as FSR 1 (NDSR 2)
+        String up = s1Upscaler(sp, id); float sh = sp.getFloat(gk("ndsr_sharp", id), sp.getFloat("ndsr_sharp", 0.25f));
+        if (id != null && id.startsWith("01")) { out.add("DM_VK_FSR=" + ("fsr1".equals(up) ? 1 : 0)); out.add("DM_VK_PRESENT_SGSR=" + ("sgsr1".equals(up) ? 1 : 0)); }
+        else out.add("DM_VK_PRESENT_SCALE=" + up);
+        out.add("DM_VK_FSR_SHARP=" + sh); out.add("DM_VK_NDSR=2"); out.add("DM_VK_NDSR_SHARP=" + sh);
         int vr = s1Vrs(sp, id);
         if (vr > 0) { out.add("DM_VK_VRS=1"); out.add("DM_VK_VRS_RATE=" + (vr == 1 ? 21 : 2)); out.add("DM_VK_VRS_PASSES=" + s1Cover(sp, id)); }
         return out;
@@ -155,7 +157,7 @@ final class GameDisplay {
     static String measureKey(String id, String mode, String factor) { return "disp_meas@" + id + ":" + mode + ":" + factor; }
     /** The label: the measured crop and scene after a run in this mode and factor ("0.5x · 640x360 (measured, window 1280x720)"), else the computed one, "(estimated)" */
     static String label(Mode m, String f, String measured) {
-        String n = "1".equals(f) ? "1.0x (original)" : f + "x";
+        String n = f + "x"; if (n.length() > 0) return n;   // 317: the factor alone
         int[] v = measured == null ? null : parseStatus(measured);
         if (v != null) return n + " \u00b7 " + v[2] + "x" + v[3] + " (measured, window " + v[0] + "x" + v[1] + ")";
         int[] s = scene(m, f); return n + " \u00b7 " + s[0] + "x" + s[1] + " (estimated)";
@@ -321,7 +323,8 @@ final class GameDisplay {
         Profile prof = Profile.of(id);
         SharedPreferences sp = Prefs.of(c);
         if (!on(prof)) {   // EVOLVED: 274 §4 — Switch 1 (or a Switch 2 title without Mode rows): the one place its picture lines come from
-            env.removeIf(l -> l.startsWith("DM_OPMODE=") || l.startsWith("DM_RES_SCALE=") || l.startsWith("DM_VK_PRESENT_SCALE=") || l.startsWith("DM_VK_VRS"));
+            env.removeIf(l -> l.startsWith("DM_OPMODE=") || l.startsWith("DM_RES_SCALE=") || l.startsWith("DM_VK_PRESENT_SCALE=") || l.startsWith("DM_VK_VRS")
+                    || l.startsWith("DM_VK_FSR=") || l.startsWith("DM_VK_FSR_SHARP=") || l.startsWith("DM_VK_NDSR=") || l.startsWith("DM_VK_NDSR_SHARP=") || l.startsWith("DM_VK_PRESENT_SGSR=") || l.startsWith("DM_VK_PRESENT_NEAREST="));   // 317: one upscaler (s1Env), not GameUpscaler's lines as well
             env.addAll(s1Env(sp, id));
             return null;
         }
@@ -400,24 +403,39 @@ final class GameDisplay {
     /** EVOLVED: 274 §4 — Game settings › Picture of a Switch 1 game: the same four selectors on its implementation (s1Env); no one-tap profiles */
     static void s1Rows(MainActivity a, Game g, java.util.function.Consumer<Ui.Setting> picture, Runnable done) { s1Rows((Context) a, g.titleId, picture, done); }
     /** 315: also the in-game menu's Screen tab of a Switch 1 game, or of a Switch 2 game without Mode rows (SidePanel) */
-    static void s1Rows(Context a, String id, java.util.function.Consumer<Ui.Setting> picture, Runnable done) {
+    static void s1Rows(Context a, String id, java.util.function.Consumer<Ui.Setting> picture, Runnable done) { s1Rows(a, id, picture, done, true); }
+    /** 317: the Switch 1 console mode chosen while the game runs (SidePanel, Performance): kept as this game's Mode and posted to the host now (as Peanuts' Console mode) */
+    static void s1SetMode(Context a, String id, boolean dock) {
+        Prefs.of(a).edit().putString(gk(K_MODE, id), dock ? DOCK : HANDHELD).commit();
+        if (a instanceof GameActivity && !Native.graphicsModeSet(-1, dock ? 1 : 0)) Native.note("Console mode: this host cannot change it while the game runs; it applies at the next start");
+    }
+    static boolean s1Dock(Context a, String id) { return DOCK.equals(s1Mode(Prefs.of(a), id)); }
+    static void s1Rows(Context a, String id, java.util.function.Consumer<Ui.Setting> picture, Runnable done, boolean withMode) {
         SharedPreferences sp = Prefs.of(a);
         int mi = DOCK.equals(s1Mode(sp, id)) ? 1 : 0; String mo = S1_MODES[mi];
-        picture.accept(new Ui.Setting(a, "🎮", titleMode(), v -> choose(a, titleMode(), s1ModeNames(), mi, w -> { sp.edit().putString(gk(K_MODE, id), S1_MODES[w]).commit(); done.run(); }))
+        if (withMode) picture.accept(new Ui.Setting(a, "🎮", titleMode(), v -> choose(a, titleMode(), s1ModeNames(), mi, w -> { s1SetMode(a, id, w == 1); done.run(); }))
                 .value(s1ModeNames()[mi]).note(Tx.s(R.string.ui_the_console_mode_the_game_sees)).chevron(a));
         picture.accept(new Ui.Setting(a, "🖼️", titleRes(), v -> {
             String[] l = new String[S1_FACTORS.length]; for (int i = 0; i < l.length; i++) l[i] = s1Label(sp, id, mo, S1_FACTORS[i]);
             choose(a, titleRes(), l, java.util.Arrays.asList(S1_FACTORS).indexOf(s1Factor(sp, id)), w -> { sp.edit().putString(gk(K_FACTOR, id), S1_FACTORS[w]).commit(); done.run(); });
-        }).value(s1Label(sp, id, mo, s1Factor(sp, id))).note(Tx.s(R.string.ui_the_picture_as_a_factor_of)).chevron(a));
+        }).value(s1Label(sp, id, mo, s1Factor(sp, id))).chevron(a));
         int ui = java.util.Arrays.asList(S1_UPSCALERS).indexOf(s1Upscaler(sp, id));
         picture.accept(new Ui.Setting(a, "🔍", titleUpscaler(), v -> choose(a, titleUpscaler(), S1_UPSCALER_NAMES, ui, w -> { sp.edit().putString(gk(K_UPSCALER, id), S1_UPSCALERS[w]).putBoolean(gk(K_UPSCALER_MANUAL, id), true).commit(); done.run(); }))
-                .value(S1_UPSCALER_NAMES[ui]).note(Tx.s(R.string.ui_from_the_reduced_picture_to_the)).chevron(a));
+                .value(S1_UPSCALER_NAMES[ui]).chevron(a));
+        sharpRow(a, id, picture, done);   // 317
         int vr = s1Vrs(sp, id);
         if (vr >= 0) return;   // 316: no VRS row (s1Vrs)
         picture.accept(new Ui.Setting(a, "🧩", titleVrs(), v -> choose(a, titleVrs(), VRS_NAMES, vrsIdx(vr), w -> { sp.edit().putInt(gk(K_VRS, id), vrsStore(w)).putString(gk(K_COVER, id), "light").commit(); done.run(); }))
                 .value(VRS_NAMES[vrsIdx(vr)]).note(Tx.s(R.string.ui_variable_rate_shading_by_pass_generic) + s1VrsWarn() + ".").chevron(a));
     }
 
+    /** 317: FSR sharpness (RCAS stops, GameUpscaler.SHARPS), the game's own: DM_VK_FSR_SHARP and DM_VK_NDSR_SHARP at the next start, on both consoles */
+    static void sharpRow(Context a, String id, java.util.function.Consumer<Ui.Setting> picture, Runnable done) {
+        SharedPreferences sp = Prefs.of(a); float cur = sp.getFloat(gk("ndsr_sharp", id), sp.getFloat("ndsr_sharp", 0.25f));
+        int ci = 0; for (int i = 0; i < GameUpscaler.SHARPS.length; i++) if (GameUpscaler.SHARPS[i] == cur) ci = i; final int sel = ci;
+        picture.accept(new Ui.Setting(a, "🔆", Tx.s(R.string.common_fsr_sharpness), v -> choose(a, Tx.s(R.string.common_fsr_sharpness), GameUpscaler.SHARP_NAMES, sel, w -> { sp.edit().putFloat(gk("ndsr_sharp", id), GameUpscaler.SHARPS[w]).commit(); done.run(); }))
+                .value(GameUpscaler.SHARP_NAMES[sel]).chevron(a));
+    }
     /** 298 item 4: a Switch 2 game's Mode, Resolution factor, Upscaler and VRS rows (GameSettings › Picture and the in-game menu's Screen tab); done: redraw */
     static void s2Rows(Context a, String id, java.util.function.Consumer<Ui.Setting> picture, Runnable done) {
         Profile prof = Profile.of(id); SharedPreferences sp = Prefs.of(a);
@@ -436,10 +454,11 @@ final class GameDisplay {
             String[] labels = new String[fs.size()];
             for (int i = 0; i < labels.length; i++) labels[i] = label(cur, fs.get(i), sp.getString(measureKey(id, cur.name, fs.get(i)), null)) + (factorValue(fs.get(i)) > 1.0 && !up ? " (" + NOTE_ABOVE + ")" : "");
             choose(a, titleRes(), labels, fs.indexOf(factor(sp, id)), w -> { sp.edit().putString(gk(K_FACTOR, id), fs.get(w)).commit(); done.run(); });
-        }).value(label(cur, factor(sp, id), sp.getString(measureKey(id, cur.name, factor(sp, id)), null))).note(NOTE_RES + (up ? "" : " " + NOTE_ABOVE + ".")).chevron(a));
+        }).value(label(cur, factor(sp, id), sp.getString(measureKey(id, cur.name, factor(sp, id)), null))).chevron(a));
         picture.accept(new Ui.Setting(a, "🔍", titleUpscaler(), v ->
             choose(a, titleUpscaler(), UPSCALER_NAMES, upscalerIndex(upscaler(sp, id)), w -> { sp.edit().putString(gk(K_UPSCALER, id), UPSCALERS[w]).putBoolean(gk(K_UPSCALER_MANUAL, id), true).commit(); done.run(); })
-        ).value(UPSCALER_NAMES[upscalerIndex(upscaler(sp, id))]).note(Tx.s(R.string.ui_from_the_scene_to_the_window)).chevron(a));
+        ).value(UPSCALER_NAMES[upscalerIndex(upscaler(sp, id))]).chevron(a));
+        sharpRow(a, id, picture, done);   // 317
         picture.accept(new Ui.Setting(a, "🧩", titleVrs(), v ->
             choose(a, titleVrs(), VRS_NAMES, vrsIdx(vrs(sp, id)), w -> { sp.edit().putInt(gk(K_VRS, id), vrsStore(w)).putString(gk(K_COVER, id), "light").commit(); done.run(); })
         ).value(VRS_NAMES[vrsIdx(vrs(sp, id))]).note(Tx.s(R.string.ui_variable_rate_shading_light_shades_the) + vrsPath(id) + " path). From the next start; without driver support the log says so and every pixel is shaded.").chevron(a));
