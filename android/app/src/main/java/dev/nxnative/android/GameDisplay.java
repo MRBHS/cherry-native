@@ -128,10 +128,13 @@ final class GameDisplay {
         return sMemTotal = v;
     }
     /** The start's lines of a Switch 1 game (GameActivity, through env): every line of Mode, Resolution, Upscaler and VRS from this one place */
+    /** 327: whether a game offers the Resolution factor: every Switch 1 game; on Switch 2 only a game that really draws smaller by it (its window size: window_fn,
+     *  Donkey Kong Bananza). Zelda (scene overlays) has Mode rows and its own rows (s2Rows); the others get Mode alone (the graphics scale follows it) */
+    static boolean s2Factor(String id) { if (id == null || !id.startsWith("04")) return true; Profile p = Profile.of(id); return p != null && "window".equals(p.resolution); }
     static List<String> s1Env(SharedPreferences sp, String id) {
         List<String> out = new ArrayList<>();
         out.add("DM_OPMODE=" + (DOCK.equals(s1Mode(sp, id)) ? 1 : 0));
-        String line = ResScale.line(s1Factor(sp, id)); if (line != null && !(id != null && id.startsWith("04") && GameDisplay.factorValue(s1Factor(sp, id)) < 1.0)) out.add(line);   // 326: no host scale below 1x on Switch 2 (plan(): it cost more than it saved)
+        String line = ResScale.line(s1Factor(sp, id)); if (line != null && !(id != null && id.startsWith("04"))) out.add(line);   // 327: no host scale on Switch 2 (it cost more than it saved below 1x; the factor is the window size there, env())   // 326: no host scale below 1x on Switch 2 (plan(): it cost more than it saved)
         // 317: each engine its own upscaler lines. Switch 1 (Peanuts' host) reads DM_VK_FSR / DM_VK_PRESENT_SGSR and never DM_VK_PRESENT_SCALE (its FSR choice was lost
         // and the picture only stretched); Switch 2 reads DM_VK_PRESENT_SCALE. Both: DM_VK_FSR_SHARP (the FSR sharpness row), and the game's own upscaler as FSR 1 (NDSR 2)
         String up = s1Upscaler(sp, id); float sh = sp.getFloat(gk("ndsr_sharp", id), sp.getFloat("ndsr_sharp", 0.25f));
@@ -349,6 +352,21 @@ final class GameDisplay {
             env.removeIf(l -> l.startsWith("DM_OPMODE=") || l.startsWith("DM_RES_SCALE=") || l.startsWith("DM_VK_PRESENT_SCALE=") || l.startsWith("DM_VK_VRS")
                     || l.startsWith("DM_VK_FSR=") || l.startsWith("DM_VK_FSR_SHARP=") || l.startsWith("DM_VK_NDSR=") || l.startsWith("DM_VK_NDSR_SHARP=") || l.startsWith("DM_VK_PRESENT_SGSR=") || l.startsWith("DM_VK_PRESENT_FXAA=") || l.startsWith("DM_VK_PRESENT_NEAREST="));   // 317: one upscaler (s1Env), not GameUpscaler's lines as well
             env.addAll(s1Env(sp, id));
+            // 327: a Switch 2 game that sizes its 3D scenes by the graphics scale (graphics_scale rows: Mario Kart World), below 1x: the row for the mode's window times
+            // the factor (the largest that fits, else the smallest: MKW handheld scale 2, 1280x720), as Banana Native's Game resolution; the game draws smaller itself
+            double fv = s2Factor(id) ? factorValue(s1Factor(sp, id)) : 1.0;
+            if (id != null && id.startsWith("04") && prof != null && "window".equals(prof.resolution)) {   // 327: Donkey Kong Bananza: the game's window at the mode's size times the factor
+                boolean dock = DOCK.equals(s1Mode(sp, id));
+                env.removeIf(l -> l.startsWith("DM_WINDOW_SIZE="));
+                env.addAll(prof.resolutionEnv((int) Math.round((dock ? 1920 : 1280) * fv) + "x" + (int) Math.round((dock ? 1080 : 720) * fv)));
+            } else if (id != null && id.startsWith("04") && fv <= 1.0 && prof != null) {   // (at 1x too: Mode alone set only DM_OPMODE, and MKW's handheld at scale 0 still drew 1920x1080)
+                boolean dock = DOCK.equals(s1Mode(sp, id));
+                List<String> gs = prof.resolutionEnv((int) Math.round((dock ? 1920 : 1280) * fv) + "x" + (int) Math.round((dock ? 1080 : 720) * fv));
+                if (gs.stream().anyMatch(l -> l.startsWith("DM_GRAPHICS_SCALE="))) {
+                    env.removeIf(l -> l.startsWith("DM_OPMODE=") || l.startsWith("DM_GRAPHICS_SCALE=") || l.startsWith("DM_GRAPHICS_SIZE="));
+                    env.addAll(gs);
+                }
+            }
             return null;
         }
         migrate(sp, id);
@@ -438,7 +456,7 @@ final class GameDisplay {
         int mi = DOCK.equals(s1Mode(sp, id)) ? 1 : 0; String mo = S1_MODES[mi];
         if (withMode) picture.accept(new Ui.Setting(a, "🎮", titleMode(), v -> choose(a, titleMode(), s1ModeNames(), mi, w -> { s1SetMode(a, id, w == 1); done.run(); }))
                 .value(s1ModeNames()[mi]).chevron(a));   // 319: no note (it changes live; the old text said otherwise)
-        if (!(a instanceof GameActivity)) picture.accept(new Ui.Setting(a, "🖼️", titleRes(), v -> {   // 324: the scale only in the game settings, not in the in-game panel
+        if (!(a instanceof GameActivity) && s2Factor(id)) picture.accept(new Ui.Setting(a, "🖼️", titleRes(), v -> {   // 324: the scale only in the game settings; 327: on Switch 2 only where it really scales
             String[] l = new String[S1_FACTORS.length]; for (int i = 0; i < l.length; i++) l[i] = s1Label(sp, id, mo, S1_FACTORS[i]);
             choose(a, titleRes(), l, java.util.Arrays.asList(S1_FACTORS).indexOf(s1Factor(sp, id)), w -> { sp.edit().putString(gk(K_FACTOR, id), S1_FACTORS[w]).commit(); done.run(); });
         }).value(s1Label(sp, id, mo, s1Factor(sp, id))).chevron(a));
