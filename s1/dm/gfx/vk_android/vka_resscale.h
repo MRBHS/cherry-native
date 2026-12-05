@@ -16,7 +16,7 @@ static inline uint32_t vkrs_parse(const char *s) {
     char *e = NULL; double v = strtod(s, &e);
     if (e == s || !(v > 0.0 && v < 16.0)) return VKRS_ONE;
     uint32_t q = (uint32_t)(v * 4.0 + 0.5); double d = v * 4.0 - q;
-    return d > -0.01 && d < 0.01 && (q == 2 || q == 3 || q == 5 || q == 6 || q == 8) ? q : VKRS_ONE;   // (1.4 is not 1.5)
+    return d > -0.01 && d < 0.01 && q >= 1 && q <= 12 ? q : VKRS_ONE;   // (1.4 is not 1.5) 322: any quarter from 0.25x to 3x (vkrs_dim works in quarters), not only the six offered before
 }
 // An image side of a texture side v: rounded down, at least 1
 static inline uint32_t vkrs_dim(uint32_t v, uint32_t q) { uint64_t r = (uint64_t)v * q >> 2; return r ? (uint32_t)r : 1; }

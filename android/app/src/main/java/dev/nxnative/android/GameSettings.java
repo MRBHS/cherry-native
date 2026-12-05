@@ -343,8 +343,8 @@ final class GameSettings {
             }), 10);
             // EVOLVED: 274 §4 — Switch 2: the Fidelity 30 profile is the recommendation (Recommended applies it); Switch 1: the Peanuts profile's own line
             if (GameDisplay.kind(id) == GameDisplay.KIND_S2) Ui.add(card, Ui.body(a, ExperimentalOpts.OOT.equals(id)   // EVOLVED: 279 item 2 — one line per preset
-                    ? Words.s("gs_rec_perf60", "Performance 60: 60 fps, mesh off, Handheld 0.67x (853x480) FSR1, distance 100, foliage 25%, reduced plants, two frames in flight.\n")
-                      + Words.s("gs_rec_fid30", "Fidelity 30: 30 fps, mesh on, Dock 0.67x (1280x720) FSR1, Precise occlusion, distance 120.") + " " + GameDisplay.FID30_WARN + "\n"
+                    ? Words.s("gs_rec_perf60", "Performance 60: 60 fps, mesh off, Handheld 0.5x (640x360) FSR1, distance 100, foliage 25%, reduced plants, two frames in flight.\n")
+                      + Words.s("gs_rec_fid30", "Fidelity 30: 30 fps, mesh on, Dock 0.5x (960x540) FSR1, Precise occlusion, distance 120.") + " " + GameDisplay.FID30_WARN + "\n"
                       + Words.s("gs_rec_low30", "Low End 30: Handheld 0.5x FSR1, mesh off, automatic distance 80, Low End memory.") + " " + GameDisplay.LOW30_LINE
                       + (driverNot891(a, id) ? Words.s("gs_rec_driver", "\nRecommended: Qualcomm driver 891.14") : "")   // EVOLVED: 280 item 12
                     : Words.s("gs_rec_default", "Recommended: Fidelity 30 (Handheld, 1.0x, SGSR1, mesh Auto, 30 fps)")), 8);

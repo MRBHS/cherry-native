@@ -50,27 +50,36 @@ void vka_rs_init(void) {
     }
     VLOG("res scale: depth and stencil formats of this device: %s (a scaled depth target keeps its content across a change of scale only with a blit)", b);
     const char *e = getenv("DM_RES_SCALE"); uint32_t q = vkrs_parse(e);
-    if (e && *e && q == VKRS_ONE && strtod(e, NULL) != 1.0) VRED("res scale: DM_RES_SCALE=%s is not one of 0.5, 0.75, 1, 1.25, 1.5, 2: off", e);
+    if (e && *e && q == VKRS_ONE && strtod(e, NULL) != 1.0) VRED("res scale: DM_RES_SCALE=%s is not a multiple of 0.25 from 0.25 to 3: off", e);
     if (q == VKRS_ONE) return;
     vka_rs_q = q;
     VLOG("res scale: x%.2f (DM_RES_SCALE=%s): render targets are made at %u/4 of the size the game asks for (a 1920x1080 target: %ux%u), from their first use as a target; restart only",
          q / 4.0, e, q, vkrs_dim(1920, q), vkrs_dim(1080, q));
 }
 // im may be scaled: what it is and how it is filled, and its shape is not denied. Caller holds g_tmu
+// 322: why an image stays at 1x, counted and the first of each kind logged (the rules below were silent: a game could show no scaled image and no reason)
+static const char *const g_rs_no_why[] = {"", "not GPU content alone (CPU-tracked, from memory, video, pool, soft or a view of another)", "not a plain 2D single-level image (or compressed / depth kind)",
+    "linear, storage, sparse or video flags", "a power-of-two square", "too large at this scale", "a colour format without blits", "a shape denied earlier", "storage use"};
+static _Atomic uint32_t g_rs_no_n[9];
+static void rs_no_note(const vka_img *im, int why) {
+    if (why < 1 || why > 8) return;
+    uint32_t n = atomic_fetch_add(&g_rs_no_n[why], 1);
+    if (n < 4 || n == 100 || n == 1000) VLOG("res scale: texture serial %llu %ux%u NVN format %#x stays at 1x: %s (%u of this kind so far)", (unsigned long long)im->serial, im->d.width, im->d.height, im->d.format, g_rs_no_why[why], n + 1);
+}
 static int rs_can_locked(vka_img *im) {
     if (im->rs_no || !im->inited) return 0;
     const nvn_texdesc *d = &im->d; int no = 0;
     static int pot = -1; if (pot < 0) { const char *e = getenv("DM_RES_SCALE_POT"); pot = e && atoi(e) != 0; }
     uint32_t lim = V.props.limits.maxImageDimension2D;
     if (im->mode != ST_ZERO || im->from_mem || im->track || im->vtrack || im->wt || im->is_video || im->rs || im->vpool || im->soft || im->base) no = 1;   // not GPU content alone
-    else if (d->target != NVN_TEXTURE_TARGET_2D || im->layers != 1 || im->levels != 1 || im->samples != 1 || im->depth != 1 || compressed(&im->f) || im->f.kind == 1 || im->f.kind == 2) no = 1;
-    else if (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) no = 1;
-    else if (!pot && d->width == d->height && !(d->width & (d->width - 1))) no = 1;                      // a power-of-two square
-    else if (vkrs_dim((uint32_t)d->width, vka_rs_q) > lim || vkrs_dim((uint32_t)d->height, vka_rs_q) > lim) no = 1;
-    else if (im->f.kind == 0 && !rs_blit_ok(im->f.vk)) no = 1;                                           // a colour format without blits: no scaled copy into or out of it
-    else if (vkrs_deny_find(&g_rs_deny, (uint32_t)d->width, (uint32_t)d->height, (uint32_t)im->f.vk, (uint32_t)d->flags) >= 0) no = 1;
-    if (!no && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) no = 1;   // (remade with storage use since: a shader writes it in the texture's pixels; every swap keeps the use, so it is not asked again either)
-    if (no) { im->rs_no = 1; return 0; }   // (none of these changes for an image; a shape denied later is found at the next question)
+    else if (d->target != NVN_TEXTURE_TARGET_2D || im->layers != 1 || im->levels != 1 || im->samples != 1 || im->depth != 1 || compressed(&im->f)) no = 2;   // 323: depth and stencil targets scale too, as on Switch 1 (a 3D pass needs colour and depth at one size)
+    else if (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) no = 3;   // 323: image intent alone no longer refuses (as Eden): a real shader write makes it 1x first (vka_tex.c RS_WHY_STORAGE)
+    else if (!pot && d->height <= 288 && im->f.kind == 0) no = 4;   // 323: a small colour target (Eden's height threshold) instead of every power-of-two square                      // a power-of-two square
+    else if (vkrs_dim((uint32_t)d->width, vka_rs_q) > lim || vkrs_dim((uint32_t)d->height, vka_rs_q) > lim) no = 5;
+    else if (im->f.kind <= 2 && !rs_blit_ok(im->f.vk)) no = 6;                                           // a colour format without blits: no scaled copy into or out of it
+    else if (vkrs_deny_find(&g_rs_deny, (uint32_t)d->width, (uint32_t)d->height, (uint32_t)im->f.vk, (uint32_t)d->flags) >= 0) no = 7;
+    if (0 && !no && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) no = 8;   // 323: storage use alone no longer refuses (see no = 3)   // (remade with storage use since: a shader writes it in the texture's pixels; every swap keeps the use, so it is not asked again either)
+    if (no) { rs_no_note(im, no); im->rs_no = 1; return 0; }   // (none of these changes for an image; a shape denied later is found at the next question)
     return 1;
 }
 static void rs_event(const vka_img *im, int up, int why, uint32_t ow, uint32_t oh, const char *content) {

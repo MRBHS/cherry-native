@@ -26,7 +26,7 @@ public class Evolved280Test {
         }
         check(ZeldaOptions.OCCLUSION.vals.length == 2 && "1".equals(ZeldaOptions.OCCLUSION.vals[1]), "occlusion: Desligada and Precisa only (no mode 2)");
         check(ZeldaOptions.FLOOR.vals.length == 3, "GPU floor: Automático, Sempre ligado, Sempre desligado");
-        check(GameDisplay.PERFORMANCE_60.factor.equals("0.67") && GameDisplay.FIDELITY_30.factor.equals("0.67"), "both presets at 0.67x");
+        check(GameDisplay.PERFORMANCE_60.factor.equals("0.5") && GameDisplay.FIDELITY_30.factor.equals("0.5"), "324: both presets at 0.5x");
         check(GameDisplay.overlayName("0.67").equals("fixed_067"), "0.67x uses fixed_067");
         // (281 item 5: Low End 30, Handheld 0.5x, mesh off, 30 fps, RAM saver; item 6: the Uso de memória option)
         check(GameDisplay.LOW_END_30.factor.equals("0.5") && GameDisplay.LOW_END_30.cap == 30 && GameDisplay.LOW_END_30.meshOff && GameDisplay.LOW_END_30.ramSaver, "Low End 30");

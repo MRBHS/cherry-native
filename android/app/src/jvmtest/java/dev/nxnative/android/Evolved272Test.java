@@ -44,7 +44,7 @@ public final class Evolved272Test {
         }
         check(GameDisplay.factorLabel(hh, "1").startsWith("1.0x (original)"), "1.0x is named the original");
         // (280 item 4: 0.67x is one of the factors now, offered once whatever the choice)
-        check(GameDisplay.factorChoices("0.5").contains("0.67") && GameDisplay.factorChoices("0.67").stream().filter("0.67"::equals).count() == 1, "0.67x offered once");
+        check(!GameDisplay.factorChoices("0.5").contains("0.67") && GameDisplay.factorChoices("0.5").contains("1.25"), "324: no 0.67x; quarter steps");
         check(GameDisplay.overlayName("0.25").equals("fixed_025") && GameDisplay.overlayName("0.67").equals("fixed_067") && GameDisplay.overlayName("2").equals("fixed_100"), "overlay names");
 
         // the environment of every Mode x factor x Upscaler (palette game, above 1.0x allowed)
@@ -73,7 +73,7 @@ public final class Evolved272Test {
         check(!GameDisplay.plan(hh, "1", "fsr1", 0, "erick", false, true).env.toString().contains("DM_RES_SCALE"), "1.0x without a palette: no scale line");
 
         // migration of the old presets (the 272 table) and of the old Upscaler; nothing lost, done once
-        String[][] table = {{"quality", "dock", "0.75"}, {"medium", "dock", "0.67"}, {"performance", "handheld", "0.75"}, {"fixed360", "handheld", "0.5"}, {"fixed480", "handheld", "0.67"},
+        String[][] table = {{"quality", "dock", "0.75"}, {"medium", "dock", "0.5"}, {"performance", "handheld", "0.75"}, {"fixed360", "handheld", "0.5"}, {"fixed480", "handheld", "0.5"},
                             {"fixed540", "handheld", "0.75"}, {"fixed1080", "dock", "1"}, {"direct720", "handheld", "1"}};
         for (String[] r : table) {
             var d = new HashMap<String, Object>(); d.put("res_preset" + s, r[0]); d.put("ndsr_choice2" + s, 4); d.put("fps_cap" + s, 30);

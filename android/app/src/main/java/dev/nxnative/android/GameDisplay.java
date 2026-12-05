@@ -42,7 +42,7 @@ final class GameDisplay {
     static final String HANDHELD = "handheld", DOCK = "dock";
     /** A game's own key, as Prefs.gameKey (not called: Prefs' statics need the app's resources, and the JVM test has none) */
     static String gk(String key, String id) { return key + "@" + id; }
-    static final String[] FACTORS = {"0.25", "0.5", "0.67", "0.75", "1", "1.5", "2"};   // (280 item 4: 0.67x, the profile's fixed_067 / fixed_067_dock: 853x480 handheld, 1280x720 Dock)
+    static final String[] FACTORS = {"0.25", "0.5", "0.75", "1", "1.25", "1.5", "2"};   // 324: the host's quarter steps (DM_RES_SCALE), as Switch 1; 0.67x is gone (a stored 0.67 reads as 0.5, factor())   // (280 item 4: 0.67x, the profile's fixed_067 / fixed_067_dock: 853x480 handheld, 1280x720 Dock)
     static final String MIGRATED_FACTOR = "0.67";   // offered only while a migrated choice holds it
     static final String[] UPSCALERS = {"fsr1", "sgsr1", "native", "bilinear"};
     static final int[] NDSR = {2, 4, 0, 1};   // DM_VK_NDSR of each (vka_draw.c: 2 FSR 1, 4 SGSR 1, 0 the network, 1 bilinear)
@@ -97,7 +97,7 @@ final class GameDisplay {
     static final int KIND_S1 = 1, KIND_S2 = 2;
     static int kind(String id) { return on(Profile.of(id)) ? KIND_S2 : KIND_S1; }
     static final String[] S1_FACTORS = {"0.25", "0.5", "0.75", "1", "1.25", "1.5", "2"};   // ResScale.VALUES: the host's vkrs_parse
-    static final String[] S1_UPSCALERS = {"sgsr1", "fsr1", "bilinear"}, S1_UPSCALER_NAMES = {"SGSR1", "FSR1", "Bilinear"};
+    static final String[] S1_UPSCALERS = {"sgsr1", "fsr1", "fxaa", "bilinear"}, S1_UPSCALER_NAMES = {"SGSR1", "FSR1", "FXAA", "Bilinear"};
     static final String[] S1_MODES = {HANDHELD, DOCK}, S1_MODE_NAMES_UNUSED = {};   // DEF-B B7: s1ModeNames()
     static String[] s1ModeNames() { return new String[] {Tx.s(R.string.game_handheld), Tx.s(R.string.defb_dock)}; }
     static String s1VrsWarn() { return Tx.s(R.string.defb_s1_vrs_warn); }   // DEF-B B7
@@ -135,11 +135,11 @@ final class GameDisplay {
         // 317: each engine its own upscaler lines. Switch 1 (Peanuts' host) reads DM_VK_FSR / DM_VK_PRESENT_SGSR and never DM_VK_PRESENT_SCALE (its FSR choice was lost
         // and the picture only stretched); Switch 2 reads DM_VK_PRESENT_SCALE. Both: DM_VK_FSR_SHARP (the FSR sharpness row), and the game's own upscaler as FSR 1 (NDSR 2)
         String up = s1Upscaler(sp, id); float sh = sp.getFloat(gk("ndsr_sharp", id), sp.getFloat("ndsr_sharp", 0.25f));
-        if (id != null && id.startsWith("01")) { out.add("DM_VK_FSR=" + ("fsr1".equals(up) ? 1 : 0)); out.add("DM_VK_PRESENT_SGSR=" + ("sgsr1".equals(up) ? 1 : 0)); }
+        if (id != null && id.startsWith("01")) { out.add("DM_VK_FSR=" + ("fsr1".equals(up) ? 1 : 0)); out.add("DM_VK_PRESENT_SGSR=" + ("sgsr1".equals(up) ? 1 : 0)); out.add("DM_VK_PRESENT_FXAA=" + ("fxaa".equals(up) ? 1 : 0)); }   // 324: FXAA, the cheap present pass
         else out.add("DM_VK_PRESENT_SCALE=" + up);
         out.add("DM_VK_FSR_SHARP=" + sh); out.add("DM_VK_NDSR=2"); out.add("DM_VK_NDSR_SHARP=" + sh);
         if (id != null && id.startsWith("01") && s1LowRamOn(sp, id)) {   // 318: Low RAM mode (Switch 1 only): bilinear stretch, no FSR / SGSR pass, the texture cache held small
-            out.removeIf(l -> l.startsWith("DM_VK_FSR=") || l.startsWith("DM_VK_PRESENT_SGSR=") || l.startsWith("DM_VK_NDSR="));
+            out.removeIf(l -> l.startsWith("DM_VK_FSR=") || l.startsWith("DM_VK_PRESENT_SGSR=") || l.startsWith("DM_VK_NDSR="));   // 324: FXAA stays on in Low RAM mode (no extra image)
             out.add("DM_VK_FSR=0"); out.add("DM_VK_PRESENT_SGSR=0"); out.add("DM_VK_NDSR=1"); out.add("DM_VK_LOW_RAM=1"); out.add("DM_VK_IMG_LIMIT_MB=768");
         }
         int vr = s1Vrs(sp, id);
@@ -188,7 +188,7 @@ final class GameDisplay {
     /** The factors offered: FACTORS, and 0.67x while the stored choice is the migrated one */
     static List<String> factorChoices(String current) {
         List<String> l = new ArrayList<>(Arrays.asList(FACTORS));
-        if (MIGRATED_FACTOR.equals(current) && !l.contains(MIGRATED_FACTOR)) l.add(2, MIGRATED_FACTOR);   // (280: 0.67x is in FACTORS now)
+        // 324: no 0.67x (factor() reads a stored one as 0.5)
         return l;
     }
     static int upscalerIndex(String u) { for (int i = 0; i < UPSCALERS.length; i++) if (UPSCALERS[i].equals(u)) return i; return 0; }
@@ -203,7 +203,9 @@ final class GameDisplay {
         double v = factorValue(factor);
         if (v > 1.0 && !above1Ok) { factor = "1"; v = 1.0; }
         String rs = ResScale.line(factor);   // (null at 1x and at 0.67x, which the host's scale does not take: only a palette game offers it)
-        if (palette) { p.overlay = overlayName(factor) + (DOCK.equals(m.name) ? "_dock" : ""); if (v > 1.0 && rs != null) p.env.add(rs); }   // EVOLVED: 273 — Dock: its own overlays (the console ResolutionParam raised: 1920x1080)
+        // 324: a palette game takes the host's render-target scale at every factor it accepts (0.25x to 2x, as every other game, HUD included once the window scales),
+        // over its 1.0x overlay; the overlay alone stays only for 0.67x, which the host's quarter steps do not take
+        if (palette) { p.overlay = overlayName("1") + (DOCK.equals(m.name) ? "_dock" : ""); if (rs != null) p.env.add(rs); }   // 324: Mode gives the window (720p / 1080p), the factor scales it all through the host   // EVOLVED: 273 — Dock: its own overlays (the console ResolutionParam raised: 1920x1080)
         else if (rs != null) p.env.add(rs);
         int u = upscalerIndex(upscaler);
         p.env.add("DM_VK_NDSR=" + NDSR[u]);
@@ -218,7 +220,7 @@ final class GameDisplay {
         }
         int[] s = scene(m, factor); p.crop = new int[]{m.w, m.h}; p.scene = s;
         p.note = "[nxlaunch] display: mode " + m.name + " (DM_OPMODE=" + m.op + " DM_GRAPHICS_SCALE=" + m.scale + ", window " + m.w + "x" + m.h + "), resolution " + factor + "x (scene "
-                + s[0] + "x" + s[1] + (palette ? ", overlay " + p.overlay : "") + (v > 1.0 ? ", DM_RES_SCALE=" + factor : "") + "), upscaler " + UPSCALER_NAMES[u] + " (DM_VK_NDSR=" + NDSR[u] + ", DM_VK_FSR=0), VRS "
+                + s[0] + "x" + s[1] + (palette ? ", overlay " + p.overlay : "") + (v != 1.0 ? ", DM_RES_SCALE=" + factor : "") + "), upscaler " + UPSCALER_NAMES[u] + " (DM_VK_NDSR=" + NDSR[u] + ", DM_VK_FSR=0), VRS "
                 + VRS_NAMES[vrsIdx(vrs)] + (vrs > 0 ?" (" + vrsPath + ", coverage " + cover + ")" : "");
         return p;
     }
@@ -226,7 +228,7 @@ final class GameDisplay {
     // ---- Stored choices (pure on SharedPreferences, for the JVM test) ----
     static String str(SharedPreferences sp, String key, String id, String dflt) { return sp.getString(gk(key, id), sp.getString(key, dflt)); }
     static String mode(SharedPreferences sp, String id) { return str(sp, K_MODE, id, defaultMode(id)); }
-    static String factor(SharedPreferences sp, String id) { return str(sp, K_FACTOR, id, defaultFactor(id)); }
+    static String factor(SharedPreferences sp, String id) { String f = str(sp, K_FACTOR, id, defaultFactor(id)); return "0.67".equals(f) ? "0.5" : f; }   // 324: no 0.67x any more
     static String upscaler(SharedPreferences sp, String id) { return str(sp, K_UPSCALER, id, "sgsr1"); }   // EVOLVED: 273 — SGSR 1 by default, as the official build
     static String cover(SharedPreferences sp, String id) { return "light"; }   // EVOLVED: 275 item 7 — Light only
     static int vrs(SharedPreferences sp, String id) {   // 0 or 2 (275 item 7: an old Wide choice is Off)
@@ -311,8 +313,8 @@ final class GameDisplay {
     // pavelgajdo/Hokkaido@949a461 on Ocarina of Time; the player may still turn it on)
     // EVOLVED: 279 item 2 — Performance 60: Handheld 720p, 0.75x, FSR1, VRS Light, mesh off, 60 fps; Fidelity 30: Dock, 0.75x, FSR1, VRS Light, mesh on, 30 fps. The rest
     // of each (occlusion, draw distance and fog, foliage, LOD, shadows, ground plants and stones, the compute merge) is ZeldaDefaults.extras
-    static final Preset PERFORMANCE_60 = new Preset(HANDHELD, "0.67", "fsr1", 2, "light", true, 60, true, false, false);
-    static final Preset FIDELITY_30 = new Preset(DOCK, "0.67", "fsr1", 2, "light", false, 30, false, true, false);   // BUILD-A item 6: mesh on in Fidelity again, as up to 291 (the grass needs it); off in Performance and Low End
+    static final Preset PERFORMANCE_60 = new Preset(HANDHELD, "0.5", "fsr1", 2, "light", true, 60, true, false, false);
+    static final Preset FIDELITY_30 = new Preset(DOCK, "0.5", "fsr1", 2, "light", false, 30, false, true, false);   // BUILD-A item 6: mesh on in Fidelity again, as up to 291 (the grass needs it); off in Performance and Low End
     // EVOLVED: 281 item 5 — Low End 30: Handheld 0.5x FSR1, VRS Light, mesh off, 30 fps, RAM saver Strong (with the memory level Low End: ZeldaDefaults.extras)
     static final Preset LOW_END_30 = new Preset(HANDHELD, "0.5", "fsr1", 2, "light", true, 30, false, false, true);
     static final String LOW30 = "Low End 30", LOW30_LINE = Words.s("gd_low30_line", "For weaker phones or phones with 8 GB of RAM. 30 FPS at the lowest cost."),
@@ -341,7 +343,7 @@ final class GameDisplay {
         SharedPreferences sp = Prefs.of(c);
         if (!on(prof)) {   // EVOLVED: 274 §4 — Switch 1 (or a Switch 2 title without Mode rows): the one place its picture lines come from
             env.removeIf(l -> l.startsWith("DM_OPMODE=") || l.startsWith("DM_RES_SCALE=") || l.startsWith("DM_VK_PRESENT_SCALE=") || l.startsWith("DM_VK_VRS")
-                    || l.startsWith("DM_VK_FSR=") || l.startsWith("DM_VK_FSR_SHARP=") || l.startsWith("DM_VK_NDSR=") || l.startsWith("DM_VK_NDSR_SHARP=") || l.startsWith("DM_VK_PRESENT_SGSR=") || l.startsWith("DM_VK_PRESENT_NEAREST="));   // 317: one upscaler (s1Env), not GameUpscaler's lines as well
+                    || l.startsWith("DM_VK_FSR=") || l.startsWith("DM_VK_FSR_SHARP=") || l.startsWith("DM_VK_NDSR=") || l.startsWith("DM_VK_NDSR_SHARP=") || l.startsWith("DM_VK_PRESENT_SGSR=") || l.startsWith("DM_VK_PRESENT_FXAA=") || l.startsWith("DM_VK_PRESENT_NEAREST="));   // 317: one upscaler (s1Env), not GameUpscaler's lines as well
             env.addAll(s1Env(sp, id));
             return null;
         }
@@ -432,7 +434,7 @@ final class GameDisplay {
         int mi = DOCK.equals(s1Mode(sp, id)) ? 1 : 0; String mo = S1_MODES[mi];
         if (withMode) picture.accept(new Ui.Setting(a, "🎮", titleMode(), v -> choose(a, titleMode(), s1ModeNames(), mi, w -> { s1SetMode(a, id, w == 1); done.run(); }))
                 .value(s1ModeNames()[mi]).chevron(a));   // 319: no note (it changes live; the old text said otherwise)
-        picture.accept(new Ui.Setting(a, "🖼️", titleRes(), v -> {
+        if (!(a instanceof GameActivity)) picture.accept(new Ui.Setting(a, "🖼️", titleRes(), v -> {   // 324: the scale only in the game settings, not in the in-game panel
             String[] l = new String[S1_FACTORS.length]; for (int i = 0; i < l.length; i++) l[i] = s1Label(sp, id, mo, S1_FACTORS[i]);
             choose(a, titleRes(), l, java.util.Arrays.asList(S1_FACTORS).indexOf(s1Factor(sp, id)), w -> { sp.edit().putString(gk(K_FACTOR, id), S1_FACTORS[w]).commit(); done.run(); });
         }).value(s1Label(sp, id, mo, s1Factor(sp, id))).chevron(a));
@@ -475,7 +477,7 @@ final class GameDisplay {
         }).value(cur.label()).note(NOTE_MODE).chevron(a));
         List<String> fs = factorChoices(factor(sp, id));
         boolean up = above1(a, id);
-        picture.accept(new Ui.Setting(a, "🖼️", titleRes(), v -> {
+        if (!(a instanceof GameActivity)) picture.accept(new Ui.Setting(a, "🖼️", titleRes(), v -> {   // 324: the scale only in the game settings
             String[] labels = new String[fs.size()];
             for (int i = 0; i < labels.length; i++) labels[i] = label(cur, fs.get(i), sp.getString(measureKey(id, cur.name, fs.get(i)), null)) + (factorValue(fs.get(i)) > 1.0 && !up ? " (" + NOTE_ABOVE + ")" : "");
             choose(a, titleRes(), labels, fs.indexOf(factor(sp, id)), w -> { sp.edit().putString(gk(K_FACTOR, id), fs.get(w)).commit(); done.run(); });
@@ -494,9 +496,9 @@ final class GameDisplay {
         String id = g.titleId; Profile prof = Profile.of(id); SharedPreferences sp = Prefs.of(a);
         if (!on(prof)) { s1Rows(a, g, picture, done); return; }   // EVOLVED: 274 §4
         s2Rows(a, id, picture, done);   // 298 item 4: the same four rows in the in-game menu (SidePanel)
-        picture.accept(new Ui.Setting(a, "⚡", PERF60, v -> new AlertDialog.Builder(a).setTitle(PERF60).setMessage(Words.s("gd_perf60_msg", "Handheld 0.67x FSR1, VRS Light, mesh off, 60 fps, distance 100, foliage 25%, reduced plants, two frames in flight.\n\n") + PERF60_WARN)
+        picture.accept(new Ui.Setting(a, "⚡", PERF60, v -> new AlertDialog.Builder(a).setTitle(PERF60).setMessage(Words.s("gd_perf60_msg", "Handheld 0.5x FSR1, VRS Light, mesh off, 60 fps, distance 100, foliage 25%, reduced plants, two frames in flight.\n\n") + PERF60_WARN)
                 .setPositiveButton(android.R.string.ok, (d, w) -> { apply(sp, id, PERFORMANCE_60); done.run(); }).setNegativeButton(Tx.s(R.string.common_cancel), null).show()).note(PERF60_WARN));
-        picture.accept(new Ui.Setting(a, "🌿", FID30, v -> { apply(sp, id, FIDELITY_30); done.run(); }).note(Words.s("gd_fid30_note", "Dock 0.67x FSR1, VRS Light, mesh on, 30 fps, Precise occlusion, distance 120, reduced plants.") + " " + FID30_WARN));
+        picture.accept(new Ui.Setting(a, "🌿", FID30, v -> { apply(sp, id, FIDELITY_30); done.run(); }).note(Words.s("gd_fid30_note", "Dock 0.5x FSR1, VRS Light, mesh on, 30 fps, Precise occlusion, distance 120, reduced plants.") + " " + FID30_WARN));
         if (ExperimentalOpts.OOT.equals(id))   // EVOLVED: 281 item 5
             picture.accept(new Ui.Setting(a, "🔋", LOW30, v -> { apply(sp, id, LOW_END_30); done.run(); }).note(Words.s("gd_low30_note", "Handheld 0.5x FSR1, mesh off, 30 fps, distance 80 (automatic), foliage 25%, clock floor automatic, Low End memory.") + " " + LOW30_LINE));
     }
