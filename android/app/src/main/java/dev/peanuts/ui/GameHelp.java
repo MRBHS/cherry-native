@@ -29,6 +29,7 @@ public final class GameHelp {
         m.put("Screen scaling", "How the finished picture is scaled to the screen.");
         m.put("Screen sharpness", "How much the scaling to the screen sharpens the picture.");
         m.put("Picture size", "How much of the screen the picture fills.");
+        m.put("Low RAM mode", "For phones with 6 GB or less. Uses a simple scaler and keeps the texture cache small so the game is not closed for memory.");
         m.put("Overlay", "The numbers drawn over the game: frame rate, temperature and more.");
         m.put("Building shaders label", "Whether the game shows a small label while it builds shaders.");
         m.put("Automatic mesh shaders", "Turns the game's mesh shaders on or off by the preset in use.");

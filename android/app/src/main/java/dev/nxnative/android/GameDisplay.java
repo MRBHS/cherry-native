@@ -114,6 +114,19 @@ final class GameDisplay {
     static String s1Upscaler(SharedPreferences sp, String id) { String u = s1Str(sp, K_UPSCALER, id, "sgsr1"); for (String x : S1_UPSCALERS) if (x.equals(u)) return u; return "sgsr1"; }
     static String s1Factor(SharedPreferences sp, String id) { String f = s1Str(sp, K_FACTOR, id, "1"); for (String x : S1_FACTORS) if (x.equals(f)) return f; return "1"; }
     static String s1Label(SharedPreferences sp, String id, String mode, String f) { return f + "x"; }   // 317: the factor alone
+    /** 318: Low RAM mode of a Switch 1 game: 0 Auto (MemTotal 6.5 GiB or less), 1 On, 2 Off */
+    static int s1LowRam(SharedPreferences sp, String id) { return sp.getInt(gk("s1_low_ram", id), 0); }
+    static boolean s1LowRamOn(SharedPreferences sp, String id) { int m = s1LowRam(sp, id); return m == 1 || (m == 0 && memTotalMib() > 0 && memTotalMib() <= 6656); }
+    private static long sMemTotal = -1;
+    /** MemTotal in MiB from /proc/meminfo (0 when it cannot be read) */
+    static long memTotalMib() {
+        if (sMemTotal >= 0) return sMemTotal;
+        long v = 0;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/proc/meminfo"))) {
+            for (String l; (l = r.readLine()) != null; ) if (l.startsWith("MemTotal:")) { v = Long.parseLong(l.replaceAll("[^0-9]", "")) / 1024; break; }
+        } catch (Exception ignored) { }
+        return sMemTotal = v;
+    }
     /** The start's lines of a Switch 1 game (GameActivity, through env): every line of Mode, Resolution, Upscaler and VRS from this one place */
     static List<String> s1Env(SharedPreferences sp, String id) {
         List<String> out = new ArrayList<>();
@@ -125,6 +138,10 @@ final class GameDisplay {
         if (id != null && id.startsWith("01")) { out.add("DM_VK_FSR=" + ("fsr1".equals(up) ? 1 : 0)); out.add("DM_VK_PRESENT_SGSR=" + ("sgsr1".equals(up) ? 1 : 0)); }
         else out.add("DM_VK_PRESENT_SCALE=" + up);
         out.add("DM_VK_FSR_SHARP=" + sh); out.add("DM_VK_NDSR=2"); out.add("DM_VK_NDSR_SHARP=" + sh);
+        if (id != null && id.startsWith("01") && s1LowRamOn(sp, id)) {   // 318: Low RAM mode (Switch 1 only): bilinear stretch, no FSR / SGSR pass, the texture cache held small
+            out.removeIf(l -> l.startsWith("DM_VK_FSR=") || l.startsWith("DM_VK_PRESENT_SGSR=") || l.startsWith("DM_VK_NDSR="));
+            out.add("DM_VK_FSR=0"); out.add("DM_VK_PRESENT_SGSR=0"); out.add("DM_VK_NDSR=1"); out.add("DM_VK_LOW_RAM=1"); out.add("DM_VK_IMG_LIMIT_MB=768");
+        }
         int vr = s1Vrs(sp, id);
         if (vr > 0) { out.add("DM_VK_VRS=1"); out.add("DM_VK_VRS_RATE=" + (vr == 1 ? 21 : 2)); out.add("DM_VK_VRS_PASSES=" + s1Cover(sp, id)); }
         return out;
@@ -414,7 +431,7 @@ final class GameDisplay {
         SharedPreferences sp = Prefs.of(a);
         int mi = DOCK.equals(s1Mode(sp, id)) ? 1 : 0; String mo = S1_MODES[mi];
         if (withMode) picture.accept(new Ui.Setting(a, "🎮", titleMode(), v -> choose(a, titleMode(), s1ModeNames(), mi, w -> { s1SetMode(a, id, w == 1); done.run(); }))
-                .value(s1ModeNames()[mi]).note(Tx.s(R.string.ui_the_console_mode_the_game_sees)).chevron(a));
+                .value(s1ModeNames()[mi]).chevron(a));   // 319: no note (it changes live; the old text said otherwise)
         picture.accept(new Ui.Setting(a, "🖼️", titleRes(), v -> {
             String[] l = new String[S1_FACTORS.length]; for (int i = 0; i < l.length; i++) l[i] = s1Label(sp, id, mo, S1_FACTORS[i]);
             choose(a, titleRes(), l, java.util.Arrays.asList(S1_FACTORS).indexOf(s1Factor(sp, id)), w -> { sp.edit().putString(gk(K_FACTOR, id), S1_FACTORS[w]).commit(); done.run(); });
@@ -423,6 +440,11 @@ final class GameDisplay {
         picture.accept(new Ui.Setting(a, "🔍", titleUpscaler(), v -> choose(a, titleUpscaler(), S1_UPSCALER_NAMES, ui, w -> { sp.edit().putString(gk(K_UPSCALER, id), S1_UPSCALERS[w]).putBoolean(gk(K_UPSCALER_MANUAL, id), true).commit(); done.run(); }))
                 .value(S1_UPSCALER_NAMES[ui]).chevron(a));
         sharpRow(a, id, picture, done);   // 317
+        if (id != null && id.startsWith("01")) {   // 318: Low RAM mode, Switch 1 only (at the next start)
+            String[] ln = { Tx.s(R.string.s1_low_ram_auto), Tx.s(R.string.s1_low_ram_on), Tx.s(R.string.s1_low_ram_off) }; int lm = s1LowRam(sp, id);
+            picture.accept(new Ui.Setting(a, "💾", Tx.s(R.string.s1_low_ram_mode), v -> choose(a, Tx.s(R.string.s1_low_ram_mode), ln, lm, w -> { sp.edit().putInt(gk("s1_low_ram", id), w).commit(); done.run(); }))
+                    .value(ln[lm]).chevron(a));
+        }
         int vr = s1Vrs(sp, id);
         if (vr >= 0) return;   // 316: no VRS row (s1Vrs)
         picture.accept(new Ui.Setting(a, "🧩", titleVrs(), v -> choose(a, titleVrs(), VRS_NAMES, vrsIdx(vr), w -> { sp.edit().putInt(gk(K_VRS, id), vrsStore(w)).putString(gk(K_COVER, id), "light").commit(); done.run(); }))
@@ -446,7 +468,10 @@ final class GameDisplay {
         List<String> modeNames = new ArrayList<>(ms.keySet());
         picture.accept(new Ui.Setting(a, "🎮", titleMode(), v -> {
             String[] labels = new String[modeNames.size()]; for (int i = 0; i < labels.length; i++) labels[i] = ms.get(modeNames.get(i)).label();
-            choose(a, titleMode(), labels, modeNames.indexOf(cur.name), w -> { sp.edit().putString(gk(K_MODE, id), modeNames.get(w)).commit(); done.run(); });
+            choose(a, titleMode(), labels, modeNames.indexOf(cur.name), w -> { sp.edit().putString(gk(K_MODE, id), modeNames.get(w)).commit();
+                // 318: the console's mode changes now (hle_oe nxhost_graphics_mode_set posts the dock notification); the 3D scene size follows at the next start (RomFS overlay)
+                if (a instanceof GameActivity) Native.graphicsModeSet(-1, ms.get(modeNames.get(w)).op);
+                done.run(); });
         }).value(cur.label()).note(NOTE_MODE).chevron(a));
         List<String> fs = factorChoices(factor(sp, id));
         boolean up = above1(a, id);

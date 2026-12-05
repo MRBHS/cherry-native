@@ -400,7 +400,7 @@ final class SidePanel extends FrameLayout {
         // PEANUTS begin: Console mode (Docked / Handheld) while the game runs, for a game whose Resolution does not set the mode (ScreenMode): the host changes the
         // operation mode and posts the console's change notifications, as when a Switch is taken out of its dock (Native.graphicsModeSet with the scale following the
         // mode, hle_oe.c nxhost_graphics_mode_set); the choice is kept for the game
-        if (ScreenMode.fixed(game()) == null) {
+        if (ScreenMode.fixed(game()) == null && !game().startsWith("01") && !game().startsWith("04")) {   // 318: a game with the Resolution block (GameDisplay) has its Mode row there, live: no second mode row here
             head("Console mode");
             RadioGroup cm = new RadioGroup(act);
             for (int k = 0; k < 2; k++) { RadioButton b = new RadioButton(act); b.setId(ID_CONSOLE + k); b.setText(ScreenMode.NAMES[k]); cm.addView(b); }
@@ -614,16 +614,27 @@ final class SidePanel extends FrameLayout {
      * A game with Resolution presets (ResPresets) gets them instead: the preset's window changes now, its 3D scene at the next start (the RomFS overlay is read at boot);
      * under Advanced the window row follows as before.
      */
+    /** 320: a GameDisplay row in the panel's own colours (the app's tile and accent tints showed pink here): titles as the panel's rows, values and notes light grey */
+    private static android.view.View plain(android.view.View v) {
+        if (v instanceof TextView) {
+            TextView t = (TextView) v;
+            boolean emoji = t.getText().length() <= 2;
+            if (emoji) t.setBackground(null);
+            else t.setTextColor(t.getTextSize() >= 14 * t.getResources().getDisplayMetrics().scaledDensity - 0.5f ? 0xFFE8EAED : Color.LTGRAY);
+        } else if (v instanceof android.widget.ImageView) ((android.widget.ImageView) v).setColorFilter(Color.LTGRAY);
+        if (v instanceof android.view.ViewGroup) { android.view.ViewGroup g = (android.view.ViewGroup) v; for (int i = 0; i < g.getChildCount(); i++) plain(g.getChildAt(i)); }
+        return v;
+    }
     private void resolutionRow() {
         Profile p = Profile.of(game());
         if (p != null && !p.s1 && game().startsWith("04") && GameDisplay.on(p)) {   // 298 item 4: a Switch 2 game: Cherry's Mode, Resolution factor, Upscaler and VRS (GameDisplay), the presets write them
             head(Tx.s(R.string.common_resolution));
-            GameDisplay.s2Rows(act, game(), s -> box.addView(s.view), this::build);
+            GameDisplay.s2Rows(act, game(), s -> box.addView(plain(s.view)), () -> restyle(0));
             return;
         }
         if (game().startsWith("01") || game().startsWith("04")) {   // 315: every other game (Switch 1, and Switch 2 without Mode rows): the same Mode, Resolution, Upscaler and VRS rows (GameDisplay.s1Rows, s1Env at the start)
             head(Tx.s(R.string.common_resolution));
-            GameDisplay.s1Rows(act, game(), s -> box.addView(s.view), this::build, false);   // 317: Mode is the live Console mode under Performance
+            GameDisplay.s1Rows(act, game(), s -> box.addView(plain(s.view)), () -> restyle(0), true);   // 318: Mode back in this block, live (GameDisplay.s1SetMode)
             return;
         }
         if (p != null && p.renderCfg()) { renderRows(p); return; }

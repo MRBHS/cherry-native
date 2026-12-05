@@ -561,7 +561,7 @@ final class Ui {
     /** The banana with a face in a leaf-green circle (Home's header) */
     static ImageView badge(Context c, int sizeDp) {
         ImageView v = new ImageView(c);
-        v.setImageDrawable(new android.graphics.drawable.InsetDrawable(c.getDrawable(R.drawable.ic_cherry), -0.16f));   // the banana fills more of the circle
+        v.setImageDrawable(new android.graphics.drawable.InsetDrawable(c.getDrawable(R.drawable.ic_cherry), 0f));   // 318: no negative inset: the cherry art already fills its square (-0.16 was the banana's and cut the right cherry)
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
         g.setColor(0xFF121214);   // (289: the cherry icon's background)

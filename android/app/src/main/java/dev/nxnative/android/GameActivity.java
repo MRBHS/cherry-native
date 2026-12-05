@@ -820,7 +820,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     // ones: a notice the player can turn off for this phone and driver. Its one line goes into the game's log after the start ([readiness] ...) ----
     private boolean readinessDone, triedAnyway;
     /** The DM_ switches this build reads (BuildConfig.NX_ENV_SWITCHES, from docs/env_switches.tsv) */
-    static final java.util.Set<String> KNOWN_SWITCHES = new java.util.HashSet<>(java.util.Arrays.asList(BuildConfig.NX_ENV_SWITCHES.split(" ")));
+    static final java.util.Set<String> KNOWN_SWITCHES = new java.util.HashSet<>(java.util.Arrays.asList((BuildConfig.NX_ENV_SWITCHES
+            // 318: switches the Switch 1 host (s1/dm) reads that the Switch 2 list lacks: no false [RED] line for them
+            + " DM_VK_PRESENT_GRID DM_VK_PACE_PANEL DM_VK_FSR DM_VK_FSR_SHARP DM_VK_PRESENT_SGSR DM_VK_PRESENT_NEAREST DM_VK_NDSR DM_VK_NDSR_SHARP DM_VK_LOW_RAM DM_VK_BC_DECODE"
+            + " DM_ASPECT_PLAN DM_PRESENT_INTERVAL DM_PRESENT_HZ DM_VSYNC_HZ DM_FPS_TARGET DM_FPS_LIMIT DM_FPS_DECOUPLE DM_FPS_HOLD60 DM_FPSLOCKER DM_PATCH_VARIANT DM_PAD_MAP DM_VK_STRETCH").split(" ")));
     private final List<String> unknownNotes = new ArrayList<>();
     private final List<String> quietNotes = new ArrayList<>();   // PEANUTS: start lines for the log only, no toast (a default frame rate's missing variant)
     private List<String> advNotes = new ArrayList<>();   // the [adv] log lines: every override in effect and where it came from (AdvancedSettings.notes)
@@ -868,6 +871,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     boolean fpsRestartRequired(int selected) {
         Profile p = Profile.of(titleId());
         return p != null ? p.fpsRestart(fpsModeAtStart, onScreen(selected)) : (selected == FrameRateCaps.GAME_OWNED) != gameOwnedAtStart;
+    }
+    /** 318: the aspect plan writes fixed addresses of one main build (its rows' first field); a pack whose main build no row names gets no plan (BotW docked glitches on 317) */
+    static boolean aspectPlanFits(Profile ap, Pack pack) {
+        if (pack == null || pack.builds == null) return false;
+        for (String row : ap.aspectPlan.split(";")) { String rb = row.split(",")[0].trim().toLowerCase(java.util.Locale.ROOT); if (rb.isEmpty()) continue;
+            for (String b : pack.builds) { String pb = b.trim().toLowerCase(java.util.Locale.ROOT); if (pb.contains("=")) { if (!pb.startsWith("main=")) continue; pb = pb.substring(5); } if (!pb.isEmpty() && (rb.startsWith(pb) || pb.startsWith(rb))) return true; } }
+        android.util.Log.i("nxnative", "[nxlaunch] aspect plan skipped: no row names this main build");
+        return false;
     }
     private String settingsEnv(String id, Pack pack, List<String> env) {   // PEANUTS: pass the pack build for FPSLocker selection
         // Game resolution: the game's own setting, else the main screen's: the window size the host gives the game (window_fn), or the graphics scale and operation
@@ -944,7 +955,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // 317: the game's own present interval unless an FPSLocker plan or a frame-rate variant drives the frame (BotW): with "display" a game that sets interval 2
             // (Pokémon Sword's menus, EA FC 27) had each frame shown for one tick, its animation at twice the speed and its frames queued ahead of the screen
             boolean locked = fpsVariantAtStart != null || env.stream().anyMatch(s -> s.startsWith("DM_FPSLOCKER=") && s.length() > "DM_FPSLOCKER=".length());
-            env.add("DM_PRESENT_INTERVAL=" + (locked ? "display" : "game"));
+            if (locked) env.add("DM_PRESENT_INTERVAL=display");   // 318: otherwise the host's default, as Peanuts (the 317 "game" line made EA FC 27 pace worse; DM_VK_PRESENT_GRID off fixes its stutter)
         }
         if (Prefs.steps(id) && Prefs.hold60(this, id)) env.add("DM_FPS_HOLD60=1");   // Hold 60 fps: one step a frame at the cap of 60 (the in-game panel changes it live)
         String gpuNote = GpuDriver.env(this, id, env);   // the game's GPU driver, else the main screen's (DM_VK_DRIVER)
@@ -971,7 +982,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (!padMap.isEmpty()) env.add("DM_PAD_MAP=" + padMap);
         env.add("DM_MOTION_SENS=" + Prefs.motionFactor(this, id));   // Game settings › Controls › Motion sensitivity (the phone's gyro, 50 % unless the player chose; env.txt lines come later and win)
         if (Prefs.stretch(this, id)) env.add("DM_VK_STRETCH=1");
-        { Profile ap = Profile.of(id); if (Chains.s1(id) && Prefs.stretch(this, id) && ap != null && !ap.aspectPlan.isEmpty()) env.add("DM_ASPECT_PLAN=" + ap.aspectPlan); }   // 317: as Peanuts: the game draws for the stretched screen's shape (EA SPORTS FC 27)   // Game settings › Display › Stretch to screen (or the in-game panel's Picture rows)
+        { Profile ap = Profile.of(id); if (Chains.s1(id) && Prefs.stretch(this, id) && ap != null && !ap.aspectPlan.isEmpty() && aspectPlanFits(ap, pack)) env.add("DM_ASPECT_PLAN=" + ap.aspectPlan); }
+        {   // 318: the memory free now, not the device's total: below 3 GiB the system's low-memory killer may close the game (Ocarina on an AYN Thor), so the player is told
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) { android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo(); am.getMemoryInfo(mi);
+                long freeMb = mi.availMem >> 20;
+                android.util.Log.i("nxnative", "[nxlaunch] memory at start: " + freeMb + " MiB available of " + (mi.totalMem >> 20) + " MiB" + (mi.lowMemory ? ", the system counts it low" : ""));
+                if (freeMb < 3072) { String msg = Tx.s(R.string.s1_ram_low_warn, (int) freeMb); runOnUiThread(() -> android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()); } }
+        }   // 318: only for a main build the plan names   // 317: as Peanuts: the game draws for the stretched screen's shape (EA SPORTS FC 27)   // Game settings › Display › Stretch to screen (or the in-game panel's Picture rows)
         String aspect = Prefs.aspect(this, id), variant = aspect == null || Profile.of(id) == null || Profile.of(id).s1 && fpsVariantAtStart != null ? null : Profile.of(id).aspectVariant(aspect);   // 297 S7: the FPS variant wins (one main a run)
         if (variant != null && ScreenShape.CHOICE.equals(aspect)) {   // Screen shape on a native-aspect variant that follows the shape (game.tsv variant label "screen", loader.c shape_apply): the window's shape, 1:1 to 16:9
             android.graphics.Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();

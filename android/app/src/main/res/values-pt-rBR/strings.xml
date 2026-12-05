@@ -1545,4 +1545,9 @@
     <string name="cover_online">Baixar capas da internet</string>
     <string name="cover_online_on">Ligado: a busca da própria Nintendo, para jogos cujos arquivos não trazem capa</string>
     <string name="cover_online_off">Desligado</string>
+    <string name="s1_low_ram_auto">Automático (6 GB ou menos)</string>
+    <string name="s1_low_ram_mode">Modo pouca RAM</string>
+    <string name="s1_low_ram_off">Desligado</string>
+    <string name="s1_low_ram_on">Ligado</string>
+    <string name="s1_ram_low_warn">Pouca memória livre (%1$d MB): feche apps em segundo plano ou o sistema pode fechar o jogo.</string>
 </resources>

@@ -1553,4 +1553,9 @@
     <string name="cover_online">Download covers from the internet</string>
     <string name="cover_online_on">On: Nintendo\'s own search, for games whose files carry no cover</string>
     <string name="cover_online_off">Off</string>
+    <string name="s1_low_ram_auto">Auto (6 GB or less)</string>
+    <string name="s1_low_ram_mode">Low RAM mode</string>
+    <string name="s1_low_ram_off">Off</string>
+    <string name="s1_low_ram_on">On</string>
+    <string name="s1_ram_low_warn">Little free memory (%1$d MB): close apps in the background or the system may close the game.</string>
 </resources>
