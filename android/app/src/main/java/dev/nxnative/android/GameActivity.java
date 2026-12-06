@@ -1143,13 +1143,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      *  the library once a driver is picked), Check again (this activity again, which probes the game's driver anew), Back. No Try anyway: the crash is certain */
     private void vk13Dialog(String id, Map<String, String> f, String details, String report) {
         String api = f.get("vk.api"); if (api == null || api.isEmpty()) api = "?";
-        AlertDialog d = new AlertDialog.Builder(this).setTitle(Tx.s(R.string.game_not_ready_for_this_game)).setCancelable(false)
+        AlertDialog d = new AlertDialog.Builder(this).setTitle(Tx.s(R.string.game_not_ready_for_this_game)).setCancelable(true).setOnCancelListener(x -> end())   // 330: Back closes it
                 .setMessage(Tx.s(R.string.def_a_needs_vk13, api))
                 .setPositiveButton(Tx.s(R.string.def_a_pick_driver), (x, w) -> { dev.peanuts.ui.DriverActivity.openPlain(this, id, getIntent().getStringExtra("name")); end(); })
                 .setNeutralButton(Tx.s(R.string.def_a_check_again), (x, w) -> { startActivity(new Intent(getIntent())); end(); })
-                .setNegativeButton(Tx.s(R.string.common_back), (x, w) -> end()).create();
+                .setNegativeButton(Tx.s(R.string.prepare_try_anyway_3), (x, w) -> { android.util.Log.i("nxnative", "[nxlaunch] [readiness] " + id + ": no Vulkan 1.3 (driver API " + f.get("vk.api") + "): the player chose Try anyway"); start(); }).create();   // 330: Try anyway (a driver may report less than it runs)
         d.show();
-        android.util.Log.i("nxnative", "[nxlaunch] [readiness] " + id + ": no Vulkan 1.3 (driver API " + api + "): no Try anyway; offered the game's driver page and Check again");
+        android.util.Log.i("nxnative", "[nxlaunch] [readiness] " + id + ": no Vulkan 1.3 (driver API " + api + "): offered the game's driver page, Check again and Try anyway");
     }
 
     /** The Details of the start-up notice: each failure and warning with its sentence, then the GPU and memory */
