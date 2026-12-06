@@ -625,6 +625,8 @@ final class Profile {
     /** Whether any game of this APK has Game resolution (Settings shows its default only then) */
     static boolean anyResolution() { for (Profile p : all()) if (p.hasResolution()) return true; return false; }
 
+    /** 328: a game that draws with its own Vulkan (game.tsv guest_vulkan, s1.gradle "vulkan:<main build>"): Hades. Its main build ID (lower case), or null */
+    String guestVulkanBuild() { return shaderInputs != null && shaderInputs.startsWith("vulkan:") ? shaderInputs.substring(7) : null; }
     Profile(String titleId, String name, int shaderTotal, String shaderInputs, String builds, String reqs, String status) {
         this.reqs = reqs;
         this.status = status;

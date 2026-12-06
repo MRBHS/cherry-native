@@ -80,7 +80,7 @@ final class Job {
         for (String s : STEPS) steps.put(s, new JSONObject().put("state", "pending").put("done", 0).put("total", 0).put("stage", ""));
         o.put("steps", steps);
         Job j = new Job(fileOf(r.work), o);
-        if (codeOnly) j.codeOnly(true);
+        if (codeOnly || (Profile.of(r.titleId) != null && Profile.of(r.titleId).guestVulkanBuild() != null)) j.codeOnly(true);   // 328: a guest Vulkan game (Hades) has no NVN shaders to translate
         return j;
     }
 

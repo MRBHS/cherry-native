@@ -886,6 +886,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         Profile prof = Profile.of(id);
         // (EVOLVED: 274 §4 — Console mode and Resolution scale come from GameDisplay.env for every game, Switch 1 included: Peanuts' ScreenMode / ResScale lines are not added)
         if (prof != null) env.addAll(prof.resolutionEnv(Prefs.startWindow(this, id)));   // a Resolution preset's window, else Game resolution's (Prefs.startWindow, ResPresets)
+        // 328: a guest Vulkan game (Hades): the host passes its Vulkan to the phone's driver only with DM_GUEST_VULKAN=<title ID> (vka_guest.c), as Peanuts' launcher did;
+        // only for the profile's main build (PN_BUILD_ID, when known)
+        String gv = prof == null ? null : prof.guestVulkanBuild();
+        if (gv != null) {
+            String bid = null; for (String l : env) if (l.startsWith("PN_BUILD_ID=")) bid = l.substring(12).toLowerCase(java.util.Locale.ROOT);
+            if (bid == null || bid.startsWith(gv)) env.add("DM_GUEST_VULKAN=" + id);
+            else android.util.Log.w("nxlaunch", "guest Vulkan: build " + bid + " is not the profile's " + gv + ": not enabled");
+        }
         // Resolution, Upscaling quality and Graphics quality (a render_cfg row: Profile.renderCfg), kept as the setting this run starts with: the loader sizes the render target
         // pool for it, and the in-game panel compares a pick with it (Profile.renderRestartNote)
         if (prof != null && prof.renderCfg()) { startRender = Prefs.render(this, prof, id); env.addAll(Profile.renderEnv(startRender)); }
