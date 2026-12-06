@@ -171,6 +171,7 @@
     <string name="settings_installs_from_this_app_are">Bu uygulamadan kurulumlara izin verilmiyor: güncelleme kurulmadı</string>
     <string name="settings_keep_the_screen_on_while">Hazırlarken ekranı açık tut</string>
     <string name="settings_keeps_the_busiest_threads_off">En yoğun iş parçacıklarını küçük çekirdeklerden uzak tutar</string>
+    <string name="settings_update_stop_notify">Don\'t notify</string>
     <string name="settings_later">Sonra</string>
     <string name="settings_lets_adb_commands_add_games">adb komutlarının oyun eklemesine, Hazırla\'yı başlatmasına ve GPU sürücüsü kurmasına izin verir. Kapalı: yalnızca siz, uygulamada</string>
     <string name="settings_loading_picture">Resim yükleniyor…</string>

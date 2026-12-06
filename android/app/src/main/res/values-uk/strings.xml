@@ -171,6 +171,7 @@
     <string name="settings_installs_from_this_app_are">Встановлення з цього додатка заборонено: оновлення не встановлено</string>
     <string name="settings_keep_the_screen_on_while">Не вимикати екран під час підготовки</string>
     <string name="settings_keeps_the_busiest_threads_off">Тримає найнавантаженіші потоки подалі від енергоефективних ядер</string>
+    <string name="settings_update_stop_notify">Don\'t notify</string>
     <string name="settings_later">Пізніше</string>
     <string name="settings_lets_adb_commands_add_games">Дозволяє командам adb додавати ігри, запускати підготовку та встановлювати драйвери GPU. Вимкнено: керуєте лише ви в додатку</string>
     <string name="settings_loading_picture">Завантаження зображення…</string>

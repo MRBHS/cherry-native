@@ -171,6 +171,7 @@
     <string name="settings_installs_from_this_app_are">No se permiten instalaciones desde esta app: no se instaló la actualización</string>
     <string name="settings_keep_the_screen_on_while">Mantener la pantalla encendida al preparar</string>
     <string name="settings_keeps_the_busiest_threads_off">Mantiene los hilos más ocupados fuera de los núcleos pequeños</string>
+    <string name="settings_update_stop_notify">Don\'t notify</string>
     <string name="settings_later">Más tarde</string>
     <string name="settings_lets_adb_commands_add_games">Permite que los comandos adb añadan juegos, inicien Preparar e instalen controladores de GPU. Desactivado: solo tú, en la app</string>
     <string name="settings_loading_picture">Cargando imagen…</string>

@@ -171,6 +171,7 @@
     <string name="settings_installs_from_this_app_are">Instalacje z tej aplikacji są niedozwolone: aktualizacja nie została zainstalowana</string>
     <string name="settings_keep_the_screen_on_while">Nie wygaszaj ekranu podczas przygotowywania</string>
     <string name="settings_keeps_the_busiest_threads_off">Trzyma najbardziej obciążone wątki z dala od małych rdzeni</string>
+    <string name="settings_update_stop_notify">Don\'t notify</string>
     <string name="settings_later">Później</string>
     <string name="settings_lets_adb_commands_add_games">Pozwala poleceniom adb dodawać gry, uruchamiać Przygotuj i instalować sterowniki GPU. Wyłączone: tylko ty, w aplikacji</string>
     <string name="settings_loading_picture">Wczytywanie obrazu…</string>

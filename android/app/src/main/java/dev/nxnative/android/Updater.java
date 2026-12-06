@@ -143,8 +143,8 @@ final class Updater {
 
     /** The sources this app asks, in order: UpdateCheck.SOURCES in the release app, those update.txt names in a test app (none without it) */
     static List<UpdateCheck.Source> sources(Context c) {
-        if (BuildConfig.NX_LIVE) return UpdateCheck.SOURCES;
         java.util.Map<String, String> o = override(c);
+        if (BuildConfig.NX_LIVE || o.isEmpty()) return UpdateCheck.SOURCES;   // 329: every Cherry build checks its GitHub releases (update.txt still overrides)
         List<UpdateCheck.Source> l = new ArrayList<>();
         if (o.isEmpty() && !BuildConfig.NX_PEANUTS_ID.isEmpty() && BuildConfig.APPLICATION_ID.equals("dev.nxnative.android.peanuts")) { l.add(UpdateCheck.github(PEANUTS_REPO)); return l; }   // PEANUTS: official APKs update the standard package; side-by-side builds need update.txt
         if (o.containsKey("repo")) l.add(UpdateCheck.github(o.get("repo")));
@@ -159,7 +159,7 @@ final class Updater {
     }
 
     /** The version this app compares against: its versionName (a test app's update.txt version= instead) */
-    static String version(Context c) { return override(c).getOrDefault("version", BuildConfig.VERSION_NAME); }
+    static String version(Context c) { return override(c).getOrDefault("version", BuildConfig.VERSION_NAME + "-" + BuildConfig.VERSION_CODE); }   // 329: with the build number, as the release tags
 
     // ---- The check ----
 
@@ -272,6 +272,7 @@ final class Updater {
         new Thread(() -> {
             cleanup(app);
             if (!available(app)) return;
+            if (Prefs.of(app).getBoolean("update_notify_off", false)) { Log.i(TAG, "start check off (the player stopped the notices; Settings > Check for updates still checks)"); return; }   // 329
             int[] cur = UpdateCheck.appVersion(version(app));
             if (cur == null) { Log.i(TAG, "check skipped: version " + version(app) + " is not X.Y.Z"); return; }
             UpdateCheck.Update u;
@@ -297,6 +298,7 @@ final class Updater {
      * only a newer hotfix exists, the message names it and the Hotfix channel (the channel is the choice: Check for updates does not step around it)
      */
     static void checkNow(Activity a) {
+        Prefs.of(a).edit().putBoolean("update_notify_off", false).apply();   // 329: a check by hand turns the start notices back on
         if (!available(a)) {
             msg(a, "Updates", Tx.s(R.string.settings_only_the_release_app_dev));
             return;

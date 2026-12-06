@@ -185,6 +185,7 @@
     <string name="settings_installs_from_this_app_are">Installs from this app are not allowed: the update was not installed</string>
     <string name="settings_keep_the_screen_on_while">Keep the screen on while preparing</string>
     <string name="settings_keeps_the_busiest_threads_off">Keeps the busiest threads off the small cores</string>
+    <string name="settings_update_stop_notify">Don\'t notify</string>
     <string name="settings_later">Later</string>
     <string name="settings_lets_adb_commands_add_games">Lets adb commands add games, start Prepare and install GPU drivers. Off: only you, in the app</string>
     <string name="settings_loading_picture">Loading picture…</string>

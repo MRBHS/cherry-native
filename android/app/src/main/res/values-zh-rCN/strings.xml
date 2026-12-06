@@ -171,6 +171,7 @@
     <string name="settings_installs_from_this_app_are">不允许从本应用安装：更新未安装</string>
     <string name="settings_keep_the_screen_on_while">准备期间保持屏幕常亮</string>
     <string name="settings_keeps_the_busiest_threads_off">让最繁忙的线程避开小核心</string>
+    <string name="settings_update_stop_notify">Don\'t notify</string>
     <string name="settings_later">稍后</string>
     <string name="settings_lets_adb_commands_add_games">允许 adb 命令添加游戏、开始准备并安装 GPU 驱动。关闭：只有你能在应用中操作</string>
     <string name="settings_loading_picture">正在加载图片…</string>

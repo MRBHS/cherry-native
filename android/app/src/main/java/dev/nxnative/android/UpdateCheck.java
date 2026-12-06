@@ -51,14 +51,14 @@ final class UpdateCheck {
                 "https://" + FORGEJO_HOST + "/" + repo + "/releases", FORGEJO_HOST);
     }
 
-    static final String REPO = "moceure/BananaNative";
+    static final String REPO = "skoghostz/cherry-native";   // 329: Cherry Native's releases (tags v1.1.1-<build>)
 
     /**
      * Every source the release app asks, in order. The same release is published on each; all are asked and the highest version wins, so a source that is down
      * or behind never hides a newer release, and on a tie the earlier source is taken. GitHub first (its digest lets the download be checked by SHA-256);
      * git.eden-emu.dev since GitHub suspended the moceure account (2026-11-08), so an app keeps finding updates while either one is unreachable.
      */
-    static final List<Source> SOURCES = Arrays.asList(github(REPO), forgejo(REPO));
+    static final List<Source> SOURCES = Arrays.asList(github(REPO));   // 329: GitHub only (no Forgejo mirror of Cherry)
 
     /** One release: tag_name, draft, prerelease, body and its assets, and the source that listed it */
     static final class Release {
@@ -143,10 +143,10 @@ final class UpdateCheck {
         String label() { String t = release.tag.trim(); return t.startsWith("v") || t.startsWith("V") ? t.substring(1) : t; }
     }
 
-    private static final Pattern TAG = Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})");
+    private static final Pattern TAG = Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(?:-(\\d{1,9}))?");   // 329: Cherry's vX.Y.Z-<build>
     /** A preview release's tag, vX.Y.Z-preview: apps up to 0.3.45 read only vX.Y.Z tags, so they never offer one */
     private static final Pattern PREVIEW_TAG = Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})-preview");
-    private static final Pattern APP = Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(?:[^0-9].*)?");
+    private static final Pattern APP = Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(?:-(\\d{1,9}))?(?:[^0-9].*)?");   // 329: X.Y.Z-<build> (Updater.version)
     private static final Pattern HEX = Pattern.compile("[0-9a-fA-F]{64}");
 
     /** A release tag's version: exactly vX.Y.Z or X.Y.Z, else null (rc tags, names, dates are not releases the updater offers) */
@@ -165,12 +165,13 @@ final class UpdateCheck {
         if (s == null) return null;
         Matcher m = p.matcher(s.trim());
         if (!m.matches()) return null;
-        return new int[] {Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))};
+        String b = m.groupCount() >= 4 ? m.group(4) : null;   // 329: the build number, 0 without one
+        return new int[] {Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)), b == null ? 0 : Integer.parseInt(b)};
     }
 
     /** Numeric comparison, part by part (0.1.10 is above 0.1.9) */
     static int compare(int[] a, int[] b) {
-        for (int k = 0; k < 3; k++) if (a[k] != b[k]) return Integer.compare(a[k], b[k]);
+        for (int k = 0; k < Math.min(a.length, b.length); k++) if (a[k] != b[k]) return Integer.compare(a[k], b[k]);   // 329: the build number too
         return 0;
     }
 

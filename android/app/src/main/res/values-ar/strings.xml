@@ -171,6 +171,7 @@
     <string name="settings_installs_from_this_app_are">التثبيت من هذا التطبيق غير مسموح: لم يُثبَّت التحديث</string>
     <string name="settings_keep_the_screen_on_while">إبقاء الشاشة مضاءة أثناء التجهيز</string>
     <string name="settings_keeps_the_busiest_threads_off">يُبعد أكثر الخيوط انشغالًا عن الأنوية الصغيرة</string>
+    <string name="settings_update_stop_notify">Don\'t notify</string>
     <string name="settings_later">لاحقًا</string>
     <string name="settings_lets_adb_commands_add_games">يسمح لأوامر adb بإضافة الألعاب وبدء التجهيز وتثبيت تعريفات GPU. متوقف: أنت فقط من داخل التطبيق</string>
     <string name="settings_loading_picture">جارٍ تحميل الصورة…</string>

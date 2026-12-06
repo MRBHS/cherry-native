@@ -70,6 +70,8 @@ final class ReleasePage {
         root.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(a, 1)));
         LinearLayout bar = Ui.row(a);
         bar.setBackgroundColor(Ui.col(a, R.color.bn_bg));
+        bar.addView(Ui.button(a, Tx.s(R.string.settings_update_stop_notify), Ui.Kind.TONAL, v -> { Prefs.of(a).edit().putBoolean("update_notify_off", true).apply(); close.run(); }), Ui.weight());   // 329: no notice at start until a check by hand
+        bar.addView(new View(a), new LinearLayout.LayoutParams(Ui.dp(a, 12), 1));
         bar.addView(Ui.button(a, Tx.s(R.string.settings_later), Ui.Kind.TONAL, v -> close.run()), Ui.weight());
         View gap = new View(a);
         bar.addView(gap, new LinearLayout.LayoutParams(Ui.dp(a, 12), 1));

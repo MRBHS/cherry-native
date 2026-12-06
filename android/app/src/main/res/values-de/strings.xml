@@ -171,6 +171,7 @@
     <string name="settings_installs_from_this_app_are">Installationen aus dieser App sind nicht erlaubt: Das Update wurde nicht installiert</string>
     <string name="settings_keep_the_screen_on_while">Bildschirm beim Vorbereiten eingeschaltet lassen</string>
     <string name="settings_keeps_the_busiest_threads_off">Hält die ausgelastetsten Threads von den kleinen Kernen fern</string>
+    <string name="settings_update_stop_notify">Don\'t notify</string>
     <string name="settings_later">Später</string>
     <string name="settings_lets_adb_commands_add_games">Erlaubt ADB-Befehlen, Spiele hinzuzufügen, Vorbereiten zu starten und GPU-Treiber zu installieren. Aus: nur du, in der App</string>
     <string name="settings_loading_picture">Bild wird geladen…</string>
