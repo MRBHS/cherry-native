@@ -10,6 +10,9 @@ Usage:
   vk_prewarm.py show <list>...                      counts by kind, the header's key layout
   vk_prewarm.py merge -o <out> <list>...            the records of every list, each once, in the order of the first list, then the keys the next ones add
   vk_prewarm.py seed <id> <list>...                 merge into the profile's dm/games/<id>/vk_prewarm.bin (replaced), then show it
+  vk_prewarm.py progs <id> <cache>.progs...         the declared programs of phone runs (DM_VK_PREDICT=1 writes <cache>.progs), each once in first-seen order, into the
+                                                    profile's dm/games/<id>/vk_progs.bin (replaced; compiled into the host for the boot predictor, vka_predict.h). A file
+                                                    of another title or damaged is refused (exit 1); any game build is taken (stage keys the library lacks predict nothing)
 A list of another key layout than the first is refused (exit 1): every list must come from the same host build. After a change to vka_gkey (vka_gkey.h) the profiles'
 seeds no longer load (the host logs a [RED] line; dm/host/tests t_android_pwlist fails): make them again from runs of the new host.
 """
@@ -21,7 +24,9 @@ REPO = Path(__file__).resolve().parents[2]
 MAGIC1, MAGIC2 = b'NXVKPW1\0', b'NXVKPW2\0'
 HDR1, HDR2 = struct.Struct('<8sII'), struct.Struct('<8sIIII')   # pwhdr, pwhdr2
 REC = struct.Struct('<BBBBI5Q')                                  # pwrec: kind, bad, inst[2], klen, key[5]
-KINDS = {0: 'vertex', 1: 'compute', 2: 'mesh'}
+KINDS = {0: 'vertex', 1: 'compute', 2: 'mesh', 3: 'compute image variant'}
+PROGS = struct.Struct('<8s17s33s6xIIQ')                         # vkpr_progs_hdr: magic, title, build, n, rec, sum
+PROGS_MAGIC, PROGS_REC, PROGS_MAX = b'NXVKPRG2', 40, 32768      # VKPR_PROGS_MAGIC, five uint64 stage keys, VKPR_DECLS
 
 
 class Error(Exception):
@@ -37,17 +42,18 @@ def parse(data, name='list'):
     else:
         raise Error(f'{name}: not a prewarm list (NXVKPW1 / NXVKPW2)')
     recs = []
-    while len(recs) < n and o + REC.size <= len(data):
+    for index in range(n):
+        if o + REC.size > len(data):
+            raise Error(f'{name}: record {index} header runs past the file')
         kind, bad, i0, i1, klen, *keys = REC.unpack_from(data, o)
         size = REC.size + ((klen + 7) & ~7)
         if klen > gsz or o + size > len(data):
-            raise Error(f'{name}: record {len(recs)} runs past the file')
-        rec = bytearray(data[o:o + size]); rec[1] = 0
+            raise Error(f'{name}: record {index} runs past the file')
         if not bad:
-            recs.append((bytes(rec), kind))
+            recs.append((data[o:o + size], kind))
         o += size
-    if len(recs) < n and o + REC.size <= len(data):
-        raise Error(f'{name}: {n} records announced, {len(recs)} read')
+    if o != len(data):
+        raise Error(f'{name}: trailing bytes after {n} records')
     return gsz, layout, recs
 
 
@@ -68,6 +74,37 @@ def merge(lists):
             if rec not in seen:
                 seen.add(rec); out.append(rec)
     return HDR2.pack(MAGIC2, gsz0, len(out), layout0, 0) + b''.join(out)
+
+
+def fnv(b, h=1469598103934665603):
+    """vka_pw_fnv (vka_pwlist.h)"""
+    m = (1 << 64) - 1; n8 = len(b) // 8 * 8
+    for (w,) in struct.iter_unpack('<Q', b[:n8]):
+        h = ((h ^ w) * 0x9E3779B97F4A7C15) & m; h ^= h >> 29
+    for x in b[n8:]:
+        h = ((h ^ x) * 1099511628211) & m
+    return h ^ (h >> 32)
+
+
+def progs(title, files):
+    """[(name, bytes)] of <cache>.progs files → the bundled list's bytes: every declared program once, first-seen order, no build (any)"""
+    seen = set(); out = []
+    for name, data in files:
+        if len(data) < PROGS.size:
+            raise Error(f'{name}: shorter than a declared-programs header')
+        magic, t, _, n, rec, total = PROGS.unpack_from(data)
+        if magic != PROGS_MAGIC or t.rstrip(b'\0').decode('ascii', 'replace') != title or rec != PROGS_REC:
+            raise Error(f'{name}: not a declared-programs file (NXVKPRG2) of {title}')
+        if n > PROGS_MAX or len(data) - PROGS.size != n * rec or fnv(data[PROGS.size:]) != total:
+            raise Error(f'{name}: damaged (record count, length or checksum)')
+        for o in range(PROGS.size, len(data), rec):
+            r = data[o:o + rec]
+            if r[:8] != bytes(8) and r not in seen:
+                seen.add(r); out.append(r)
+    if len(out) > PROGS_MAX:
+        raise Error(f'{len(out)} declared programs: more than the host keeps ({PROGS_MAX})')
+    body = b''.join(out)
+    return PROGS.pack(PROGS_MAGIC, title.encode('ascii'), b'', len(out), PROGS_REC, fnv(body)) + body
 
 
 def show(name, data):
@@ -92,6 +129,11 @@ def main(argv):
             sys.path.insert(0, str(REPO / 'dm/games')); import game
             out = game.load(a[1]).dir / game.SEED; data = merge([(p, Path(p).read_bytes()) for p in a[2:]])
             tmp = out.with_name(out.name + '.tmp'); tmp.write_bytes(data); tmp.replace(out); print(show(str(out), data))
+        elif len(a) >= 3 and a[0] == 'progs':
+            sys.path.insert(0, str(REPO / 'dm/games')); import game
+            g = game.load(a[1]); out = g.dir / game.PROGS; data = progs(g.id, [(p, Path(p).read_bytes()) for p in a[2:]])
+            tmp = out.with_name(out.name + '.tmp'); tmp.write_bytes(data); tmp.replace(out)
+            print(f'{out}: {(len(data) - PROGS.size) // PROGS_REC} declared programs from {len(a) - 2} file(s), {len(data)} bytes')
         else:
             print(__doc__, file=sys.stderr); return 1
     except (Error, OSError) as e:

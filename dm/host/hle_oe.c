@@ -76,10 +76,10 @@ static void focus_sync(int applets) {   // applets: +1 an applet opens, -1 one c
     int w = atomic_load(&g_focus), s = w == 1 && g_applets ? 2 : w, changed = atomic_exchange(&g_seen, s) != s;
     pthread_mutex_unlock(&g_seen_lock);
     if (!changed) return;   // pushed outside the lock: 15 only says "query the state again", so pushes from two threads need no order
-    LOG("oe focus state → %d%s", s, applets > 0 ? " (library applet open)" : applets < 0 ? " (library applet closed)" : "");
+    LOGQ(hle, "oe focus state → %d%s", s, applets > 0 ? " (library applet open)" : applets < 0 ? " (library applet closed)" : "");
     if (focus_notifies()) mq_push(MSG_FOCUS);
 }
-void dm_applet_enter(const char *name) { LOG("oe library applet: %s", name); focus_sync(1); }
+void dm_applet_enter(const char *name) { LOGQ(hle, "oe library applet: %s", name); focus_sync(1); }
 void dm_applet_leave(void) { focus_sync(-1); }
 int dm_focus_now(void) { return atomic_load(&g_focus); }   // the front end's state, not an applet's: the display link follows the window
 uint64_t dm_focus_in_since(void) { return atomic_load(&g_focus_in_ns); }   // graphics layer display link watchdog: stalls are only computed while active, counted from activation (nvn_mtl.m mtl_present_wait)
@@ -180,7 +180,7 @@ static int gfx_setting(void) {
     int v = g_gfx_scale;
     if (v < 0) {
         const char *e = getenv("DM_GRAPHICS_SCALE");
-        if (e && *e >= '0' && *e <= '2' && !e[1]) { v = *e - '0'; LOG("oe: graphics scale %d in every operation mode (DM_GRAPHICS_SCALE)", v); }
+        if (e && *e >= '0' && *e <= '2' && !e[1]) { v = *e - '0'; LOGQ(hle, "oe: graphics scale %d in every operation mode (DM_GRAPHICS_SCALE)", v); }
         else { if (e && *e) LOG("[RED] DM_GRAPHICS_SCALE=%s: must be 0, 1 or 2; the scale follows the operation mode", e); v = 3; }
         int exp = -1; atomic_compare_exchange_strong(&g_gfx_scale, &exp, v); v = g_gfx_scale;
     }
@@ -209,8 +209,8 @@ static void oe_state_set(int m, int scale, int64_t size) {
     int size_changed = size >= 0 && gfx_size_store(size);
     g_opmode = nm; g_gfx_scale = ns;
     pthread_mutex_unlock(&g_state_lock);
-    if (nm != om) LOG("oe operation mode %d → %d", om, nm);
-    if (ns != os) LOG("oe: graphics scale setting %d → %d (3: following the operation mode), the game's scale %d", os, ns, gfx_scale_of(ns, nm));
+    if (nm != om) LOGQ(hle, "oe operation mode %d → %d", om, nm);
+    if (ns != os) LOGQ(hle, "oe: graphics scale setting %d → %d (3: following the operation mode), the game's scale %d", os, ns, gfx_scale_of(ns, nm));
     if (nm != om) {
         if (g_ntf_opmode) mq_push(MSG_OPMODE);
         if (g_ntf_perfmode && !DM_GAME_PERF_BOOST) mq_push(MSG_PERFMODE);   // the performance mode follows the operation mode (profile perf_mode boost: always Boost, it does not change)
@@ -225,11 +225,11 @@ static void oe_state_set(int m, int scale, int64_t size) {
 // hle_render.c: a render setting changed while the game runs; the game reads it in GetPerformanceMode, which notification 31 asks for
 void dm_oe_perfmode_notify(void) { if (g_ntf_perfmode) mq_push(MSG_PERFMODE); }
 __attribute__((visibility("default"))) void nxhost_graphics_mode_set(int scale, int m) {
-    LOG("main: Game resolution from the launcher's in-game panel: graphics scale %d, operation mode %d (-1: the game's own)", scale, m);
+    LOGQ(hle, "main: Game resolution from the launcher's in-game panel: graphics scale %d, operation mode %d (-1: the game's own)", scale, m);
     oe_state_set(m < 0 ? DM_GAME_OPMODE : m, scale < 0 ? 3 : scale, -1);
 }
 __attribute__((visibility("default"))) void nxhost_graphics_set(int scale, int m, int w, int h) {
-    LOG("main: Game resolution from the launcher's in-game panel: graphics scale %d, operation mode %d (-1: the game's own), graphics size %dx%d", scale, m, w, h);
+    LOGQ(hle, "main: Game resolution from the launcher's in-game panel: graphics scale %d, operation mode %d (-1: the game's own), graphics size %dx%d", scale, m, w, h);
     oe_state_set(m < 0 ? DM_GAME_OPMODE : m, scale < 0 ? 3 : scale, w > 0 && h > 0 ? (int64_t)w << 16 | h : 0);
 }
 // The size the player chose for a game that draws below what its graphics scales give (DM_GRAPHICS_SIZE=<w>x<h>: the launcher passes its graphics_scale row's size; the in-game
@@ -246,7 +246,7 @@ void dm_graphics_size(int *w, int *h) {
     uint32_t v = g_gfx_size;
     if (v == UINT32_MAX) {
         uint32_t want = gfx_size_parse(getenv("DM_GRAPHICS_SIZE")), exp = UINT32_MAX;
-        if (want) LOG("oe: graphics size %ux%u for a game's size gate (DM_GRAPHICS_SIZE)", want >> 16, want & 0xffff);
+        if (want) LOGQ(hle, "oe: graphics size %ux%u for a game's size gate (DM_GRAPHICS_SIZE)", want >> 16, want & 0xffff);
         atomic_compare_exchange_strong(&g_gfx_size, &exp, want); v = g_gfx_size;
     }
     *w = (int)(v >> 16); *h = (int)(v & 0xffff);
@@ -255,7 +255,7 @@ static int gfx_size_store(int64_t v) {   // under g_state_lock (oe_state_set)
     int ow, oh; dm_graphics_size(&ow, &oh);
     if ((uint32_t)v == ((uint32_t)ow << 16 | (uint32_t)oh)) return 0;
     g_gfx_size = (uint32_t)v;
-    LOG("oe: graphics size %dx%d → %ux%u (0x0: the game's own)", ow, oh, (unsigned)(v >> 16), (unsigned)(v & 0xffff));
+    LOGQ(hle, "oe: graphics size %dx%d → %ux%u (0x0: the game's own)", ow, oh, (unsigned)(v >> 16), (unsigned)(v & 0xffff));
     return 1;
 }
 // The frame length the game aims at (Switch 2 SDKs): oe::SetGraphicsTargetFrameRate maps up to 59 fps to mode 1, up to 119 to mode 2 and above to mode 3, SetGraphicsTargetFrameRateAuto
@@ -263,7 +263,7 @@ static int gfx_size_store(int64_t v) {   // under g_state_lock (oe_state_set)
 // the lock crashed: Hyrule Warriors: Age of Imprisonment sets 60 / its present interval at boot (main+0x1e5d244). The host paces by the window's present interval, so the mode is only noted
 HLE_FORCE("_ZN2nn2gs3sdk26SetGraphicsFrameLengthModeENS1_23GraphicsFrameLengthModeE", "target frame length (Switch 2, gs): noted; the host paces by the present interval",
           void, h_gs_FrameLength, int mode) {
-    static int last = -1; if (mode != last) { LOG("gs: graphics frame length mode %d (0 auto, 1 30 fps, 2 60 fps, 3 120 fps)", mode); last = mode; }
+    static int last = -1; if (mode != last) { LOGQ(hle, "gs: graphics frame length mode %d (0 auto, 1 30 fps, 2 60 fps, 3 120 fps)", mode); last = mode; }
 }
 HLE_FORCE("_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_", "default display resolution: 1920x1080 docked, 1280x720 handheld", void, h_oe_DefRes, int *w, int *h) {
     int con = opmode() == 1; if (w) *w = con ? 1920 : 1280; if (h) *h = con ? 1080 : 720;
@@ -289,7 +289,7 @@ HLE_FORCE("_ZN2nn2oe34DisableAlbumImageTakenNotificationEv", "screenshot-taken n
 HLE_FORCE("_ZN2nn2oe33EnableAlbumImageTakenNotificationEv", "screenshot-taken notifications (through am); the host takes no system screenshots", void, h_oe_AlbumNotifyOn, void) {}
 HLE_FORCE("_ZN2nn2oe24IsInStoreDemoModeEnabledEv", "retail store demo mode (through am); never", unsigned, h_oe_StoreDemo, void) { return 0; }
 HLE_FORCE("_ZN2nn2oe27SetPerformanceConfigurationENS0_15PerformanceModeEi", "set the CPU/GPU clock config; the host does not scale clocks", void, h_oe_SetPerfCfg, int mode, int cfg) {
-    LOG("oe::SetPerformanceConfiguration mode=%d cfg=%#x (ignored)", mode, cfg);
+    LOGQ(hle, "oe::SetPerformanceConfiguration mode=%d cfg=%#x (ignored)", mode, cfg);
 }
 
 // Scripted state changes (verify lifecycle / overheat downgrade / a graphics scale change without a window): DM_OE_SCRIPT="focus=3@10,focus=1@20,opmode=0@30,gscale=2@40" (second N;
@@ -328,7 +328,7 @@ static pthread_once_t g_oe_once = PTHREAD_ONCE_INIT;
 
 HLE_FORCE("_ZN2nn2oe20GetCurrentFocusStateEv", "foreground / background state; the front end's dm_focus_set, out of focus while a library applet is open", int, h_oe_GetFocus, void) { return atomic_load(&g_seen); }
 HLE_FORCE("_ZN2nn2oe20SetFocusHandlingModeENS0_17FocusHandlingModeE", "focus handling mode; 1 and 2 get focus notifications, 0 and 3 none (see g_focus_mode)", void, h_oe_SetFocusMode, int m) {
-    atomic_store(&g_focus_mode, m); LOG("oe::SetFocusHandlingMode %d (%s)", m, focus_notifies() ? "focus notifications" : "suspended out of focus, no focus notifications");
+    atomic_store(&g_focus_mode, m); LOGQ(hle, "oe::SetFocusHandlingMode %d (%s)", m, focus_notifies() ? "focus notifications" : "suspended out of focus, no focus notifications");
 }
 
 // Notification: returns bool (w0), the host has no system notifications
@@ -338,7 +338,7 @@ HLE_FORCE("_ZN2nn2oe25TryPopNotificationMessageEPj", "system notification queue;
     int ok = g_mqn > 0;
     if (ok) { *msg = g_mq[g_mqh]; g_mqh = (g_mqh + 1) % MQ; g_mqn--; }
     pthread_mutex_unlock(&g_mq_lock);
-    if (ok) LOG("oe notification popped by the game: %u", *msg);   // state changes are rare, printing each one does not flood the log
+    if (ok) LOGQ(hle, "oe notification popped by the game: %u", *msg);   // state changes are rare, printing each one does not flood the log
     mq_ev_sync();   // signalled again while notifications remain, cleared when the queue is empty (also a signal left behind by a pop that found it empty)
     return ok;
 }
@@ -448,8 +448,8 @@ static void dm_lang(char out[8]) {
     static int once;
     if (!once++) {
         if (e && *e && !ok) LOG("[RED] DM_LANG=%s: no console language for it: en-US (the codes: ja, en-US, en-GB, fr, fr-CA, de, it, es, es-419, nl, pt, pt-BR, ru, ko, zh-Hans, zh-Hant, pl, th)", e);
-        else if (e && *e && strcmp(e, asked)) LOG("language: DM_LANG=%s is %s", e, asked);
-        if (limited) LOG("language: the game has no %s (profile languages: %s): %s, as a console gives a game only a language it lists", asked, DM_GAME_LANGUAGES, out);
+        else if (e && *e && strcmp(e, asked)) LOGQ(hle, "language: DM_LANG=%s is %s", e, asked);
+        if (limited) LOGQ(hle, "language: the game has no %s (profile languages: %s): %s, as a console gives a game only a language it lists", asked, DM_GAME_LANGUAGES, out);
     }
 }
 
@@ -466,7 +466,7 @@ HLE_FORCE("_ZN2nn2oe18GetDesiredLanguageEv", "system language query; value from 
 HLE_FORCE("_ZN2nn2oe13GetRegionCodeEv", "console region (set:sys); from DM_LANG", int, h_oe_GetRegion, void) {
     char e[8]; dm_lang(e);
     int r = !strncmp(e, "ja", 2) ? 0 : !strncmp(e, "ko", 2) || !strncmp(e, "zh", 2) ? 4 : !strcmp(e, "en-US") || !strcmp(e, "fr-CA") || !strcmp(e, "es-419") || !strcmp(e, "pt-BR") ? 1 : 2;
-    static int once; if (!once++) LOG("oe::GetRegionCode: %d for language %s", r, e);
+    static int once; if (!once++) LOGQ(hle, "oe::GetRegionCode: %d for language %s", r, e);
     return r;
 }
 

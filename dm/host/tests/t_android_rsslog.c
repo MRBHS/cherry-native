@@ -28,7 +28,9 @@ int main(void) {
     CHECK(s.rss[VKRS_GUEST_NONE] == 300 && s.pss[VKRS_GUEST_NONE] == 300 && s.maps[VKRS_GUEST_NONE] == 1, "an inaccessible guest map is the host's unmapped but resident memory");
     CHECK(s.rss[VKRS_POOLS] == 64 + 10 && s.maps[VKRS_POOLS] == 2, "a deleted file (the pool file, a memfd) is pools in files, also inside the guest block: %llu", (unsigned long long)s.rss[VKRS_POOLS]);
     CHECK(s.rss[VKRS_DRIVER] == 6000 && s.maps[VKRS_DRIVER] == 2, "kgsl maps are the driver's, inside the guest block or not: %llu", (unsigned long long)s.rss[VKRS_DRIVER]);
-    CHECK(s.rss[VKRS_ANON] == 500 + 4 + 8 && s.swap[VKRS_ANON] == 100 && s.maps[VKRS_ANON] == 3, "named, unnamed and stack anonymous memory outside the guest block: %llu", (unsigned long long)s.rss[VKRS_ANON]);
+    CHECK(s.rss[VKRS_MALLOC] == 500 && s.swap[VKRS_MALLOC] == 100 && s.maps[VKRS_MALLOC] == 1, "scudo is malloc: %llu", (unsigned long long)s.rss[VKRS_MALLOC]);
+    CHECK(s.rss[VKRS_NONAME] == 4 && s.maps[VKRS_NONAME] == 1, "an unnamed map is unnamed anon: %llu", (unsigned long long)s.rss[VKRS_NONAME]);
+    CHECK(s.rss[VKRS_ANON] == 8 && s.maps[VKRS_ANON] == 1, "a stack is other anon: %llu", (unsigned long long)s.rss[VKRS_ANON]);
     CHECK(s.rss[VKRS_FILE] == 700 && s.pss[VKRS_FILE] == 90 && s.maps[VKRS_FILE] == 1, "a library is a file");
     uint64_t sw = 0; for (int i = 0; i < VKRS_N; i++) sw += s.swap[i];
     CHECK(sw == 350, "SwapPss is not swap: %llu", (unsigned long long)sw);

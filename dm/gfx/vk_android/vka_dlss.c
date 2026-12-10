@@ -75,7 +75,7 @@ static int dl_ready(void) {
     if (r) { VRED("DLSS stand-in: pipelines %d: the bilinear blit instead", r); return 0; }
     VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_R16G16B16A16_SFLOAT, &fp);
     if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT)) { VRED("DLSS stand-in: RGBA16F is no storage image / blit source here: the bilinear blit instead"); return 0; }
-    VLOG("DLSS stand-in: FSR 1 and Snapdragon GSR2 3-pass pipelines ready (GSR2: BSD-3-Clause, dm/gfx/vk_android/gsr2/LICENSE)");
+    VLOGQ(present, "DLSS stand-in: FSR 1 and Snapdragon GSR2 3-pass pipelines ready (GSR2: BSD-3-Clause, dm/gfx/vk_android/gsr2/LICENSE)");
     D.state = 1; return 1;
 }
 static void wimg_free(void *p) { wimg *w = p; vk.vkDestroyImageView(V.dev, w->view, NULL); vk.vkDestroyImage(V.dev, w->img, NULL); vk.vkFreeMemory(V.dev, w->mem, NULL); free(p); }
@@ -120,6 +120,7 @@ static void dpass(VkCommandBuffer cb, int pipe, const VkImageView in[4], const V
     vk.vkCmdPushConstants(cb, D.lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 128, pc);
     vk.vkCmdDispatch(cb, (w + 7) / 8, (h + 7) / 8, 1);
     vka_barrier(cb);
+    vka_compute_push_invalidate();
 }
 static uint32_t fbits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 // A sampled view of im in fmt (the texture's view format: an sRGB texture's view decodes, see vka_dlss_run), else in the image's own view format
@@ -189,7 +190,7 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
             if (!wimg_get(cb, &D.e, ow, oh) || !wimg_get(cb, &D.r, ow, oh)) return 0;
             if (D.lmode != 3) f = 1;   // a switch back into GSR2 starts the history again
             vka_barrier(cb);
-            if (D.lmode != 3) VLOG("DLSS stand-in: GSR2 depth VkFormat %d %ux%u, motion VkFormat %d %ux%u, colour VkFormat %d %ux%u, mv scale %.1f %.1f, flags %#x",
+            if (D.lmode != 3) VLOGQ(present, "DLSS stand-in: GSR2 depth VkFormat %d %ux%u, motion VkFormat %d %ux%u, colour VkFormat %d %ux%u, mv scale %.1f %.1f, flags %#x",
                                     di->f.vk, di->w, di->h, mi->f.vk, mi->w, mi->h, s->f.vk, s->w, s->h, o->mv[0], o->mv[1], o->flags);
             // The tune: DM_VK_GSR2_TUNE when set (0..7, dev A/B), else the clarity step (the launcher's Motion clarity slider, DM_VK_GSR2_CLARITY 0..4, default 2 = m2)
             int ti = VKA_ENV("DM_VK_GSR2_TUNE", -1), cl = VKA_ENV("DM_VK_GSR2_CLARITY", 2); cl = cl < 0 ? 0 : cl > 4 ? 4 : cl;
@@ -202,7 +203,7 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
             float hsmov = T.hsmov < 0 ? T.hscale : T.hsmov;
             float sig[20] = {sg, jsx, jsy, kfov, minlerp, hmin, (float)ti, sharp, 0, (float)cl, T.sfcap, T.vrej, T.vlo, T.vk, T.mvnear, T.boxmotw, T.bsmov, 0, 0, 0};
             if (memcmp(sig, D.lsig, sizeof sig) || D.lmode != 3) { memcpy(D.lsig, sig, sizeof sig);
-                VLOG("DLSS stand-in: GSR2 3-pass, tune %s (clarity %d; motw %.2f boxmotw %.2f bsmov %.2f hscale %.2f boxtol %.2f ramp %.0f..%.0f hcr %.0f sfcap %.0f vrej %.2f/%.2f/%.2f mvnear %.0f), RCAS %.0f, "
+                VLOGQ(present, "DLSS stand-in: GSR2 3-pass, tune %s (clarity %d; motw %.2f boxmotw %.2f bsmov %.2f hscale %.2f boxtol %.2f ramp %.0f..%.0f hcr %.0f sfcap %.0f vrej %.2f/%.2f/%.2f mvnear %.0f), RCAS %.0f, "
                      "signs: motion %+.0f, jitter x %+.0f y %+.0f; Kfov %.2f, min lerp %.2f, hmin %.2f",
                      T.name, cl, T.motw, T.boxmotw, T.bsmov, T.hscale, T.boxtol3, T.mlo, T.mhi, T.hcr, T.sfcap, T.vrej, T.vlo, T.vk, T.mvnear, sharp * 100, sg, jsx, jsy, kfov, minlerp, hmin); }
             float mvs[2] = {(o->mv[0] ? o->mv[0] : 1.0f) / (float)iw * sg, (o->mv[1] ? o->mv[1] : 1.0f) / (float)ih * sg};
@@ -228,7 +229,7 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
         vka_barrier(cb);
         float un = VKA_ENVF("DM_VK_DLSS_UNJITTER", 1);
         if (D.lmode != 2 || D.lsig[8] != un || D.lsig[7] != sharp || D.lsig[1] != jsx || D.lsig[2] != jsy) { D.lsig[8] = un; D.lsig[7] = sharp; D.lsig[1] = jsx; D.lsig[2] = jsy;
-            VLOG("DLSS stand-in: FSR 1 (EASU + RCAS %.0f), un-jitter x%.2f (jitter signs x %+.0f y %+.0f)", sharp * 100, un, jsx, jsy); }
+            VLOGQ(present, "DLSS stand-in: FSR 1 (EASU + RCAS %.0f), un-jitter x%.2f (jitter signs x %+.0f y %+.0f)", sharp * 100, un, jsx, jsy); }
         struct { int32_t size[2], base[2], tm; int32_t pad[27]; } pp = {{iw, ih}, {sx, sy}, 1, {0}};
         { VkImageView in[4] = {cv}; VkSampler sm[4] = {D.ns}; dpass(cb, P_PREP, in, sm, D.t.view, VK_NULL_HANDLE, &pp, iw, ih); }
         // AMD's FsrEasuCon for the whole work image, its sampling position moved by the frame's jitter: the game drew the point that belongs at input position p at
@@ -253,7 +254,7 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
     vka_barrier(cb);
     D.lmode = mode; D.n++;
     if (D.n == 1 || (!(D.n & (D.n - 1)) && D.n <= 4096) || D.n % 18000 == 0)
-        VLOG("DLSS stand-in (%s): %dx%d → %dx%d, reset %u, jitter %.3f %.3f (%llu evaluations)", how, iw, ih, ow, oh, o->reset, o->jitter[0], o->jitter[1], (unsigned long long)D.n);
+        VLOGQ(present, "DLSS stand-in (%s): %dx%d → %dx%d, reset %u, jitter %.3f %.3f (%llu evaluations)", how, iw, ih, ow, oh, o->reset, o->jitter[0], o->jitter[1], (unsigned long long)D.n);
     return mode;
 }
 #endif

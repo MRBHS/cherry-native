@@ -4,8 +4,18 @@
 #include "../hle.h"
 #undef HLE_FORCE
 #define HLE_FORCE(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__)
+#undef HLE_FORCE_BIG
+#define HLE_FORCE_BIG HLE_FORCE
 #include "../hle_sf.c"
 
+// Audio sessions have their own command and lifetime tests.
+__thread dm_guest_local_memory dm_guest_local;
+int dm_guest_copy_checked(uint64_t a, void *p, size_t n, int w, const dm_guest_local_memory *t) { abort(); }
+Result aud_service_command(aud_object obj, unsigned cmd, const aud_request *req, aud_reply *reply) { abort(); }
+void aud_service_close(aud_object obj) { abort(); }
+void aud_service_close_event(uint32_t h) { abort(); }
+
+__thread _Atomic int dm_host_work;
 static int checks, fails, events;
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); } } while (0)
 uint32_t hle_new_event(uint32_t *write_end) { events++; if (write_end) *write_end = 0x2000 + events; return 0x1000 + events; }

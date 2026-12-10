@@ -2045,3 +2045,121 @@ done:
 }
 #undef QX_OP
 // PEANUTS end
+
+size_t vka_spv_drop_nonuniform(uint32_t *w, size_t nw) {
+    enum { OpExtension = 10, OpCapability = 17, OpFunction = 54, OpDecorate = 71, DecNonUniform = 5300, CapShaderNonUniform = 5301,
+           CapSampledArrayNU = 5307, CapStorageImageArrayNU = 5309 };
+    static const char ext[] = "SPV_EXT_descriptor_indexing";
+    if (!w || nw < 5) return nw;
+    int other = 0, found = 0;   // other: a capability of the extension that stays (RuntimeDescriptorArray and the rest)
+    for (size_t i = 5; i < nw;) {
+        uint32_t n = w[i] >> 16, op = w[i] & 0xffff;
+        if (!n || i + n > nw) return nw;
+        if (op == OpCapability && n == 2) {
+            uint32_t c = w[i + 1];
+            if (c == CapShaderNonUniform || c == CapSampledArrayNU || c == CapStorageImageArrayNU) found = 1;
+            else if (c >= 5302 && c <= 5312) other = 1;
+        } else if (op == OpDecorate && n == 3 && w[i + 2] == DecNonUniform) found = 1;
+        else if (op == OpFunction) break;
+        i += n;
+    }
+    if (!found) return nw;
+    size_t o = 5, i = 5;
+    while (i < nw) {
+        uint32_t n = w[i] >> 16, op = w[i] & 0xffff; int drop = 0;
+        if (op == OpCapability && n == 2) drop = w[i + 1] == CapShaderNonUniform || w[i + 1] == CapSampledArrayNU || w[i + 1] == CapStorageImageArrayNU;
+        else if (op == OpDecorate && n == 3) drop = w[i + 2] == DecNonUniform;
+        else if (op == OpExtension && !other) drop = n >= 2 && strncmp((const char *)&w[i + 1], ext, (n - 1) * 4) == 0;
+        if (!drop) { if (o != i) memmove(&w[o], &w[i], n * 4); o += n; }
+        i += n;
+    }
+    return o;
+}
+
+// Ported from Asterwake 1.0.13 (GPL-3.0)
+// vka_spv_i64_ptr: physical storage buffer pointers made without 64-bit integers. The translator makes a raw global memory access's pointer from the address's two
+// 32-bit words: OpCompositeConstruct uvec2 (lo, hi), OpBitcast to a 64-bit integer, OpConvertUToPtr. That is the only 64-bit integer such a module has, yet it
+// declares Int64 for it, which a device that reports shaderInt64 = 0 does not take (Qualcomm's 512.676 on the Adreno 740 refuses most such pipelines with -13).
+// SPV_KHR_physical_storage_buffer lets OpBitcast make the pointer from the uvec2 itself, component 0 the low word as the 64-bit bitcast read it, so Int64, the
+// 64-bit integer types and those bitcasts go and each OpConvertUToPtr of one becomes an OpBitcast of its uvec2. A module that uses a 64-bit integer for anything
+// else (arithmetic, a constant, a load, a phi, atomics) is refused and used as it is; so is one where the scan cannot tell an id from a literal (the safe side)
+enum { I64_Capability = 17, I64_CapInt64 = 11, I64_CapInt64Atomics = 12, I64_CapInt64ImageEXT = 5016, I64_TypeInt = 21, I64_TypeVector = 23,
+       I64_CompositeConstruct = 80, I64_ConvertUToPtr = 120, I64_Bitcast = 124, I64_Name = 5, I64_Decorate = 71, I64_DecorateId = 332, I64_DecorateString = 5632 };
+static int i64_lit(uint32_t op, uint32_t k) {   // word k of an instruction of opcode op is a literal (a string, number or enumerant), for this scan
+    switch (op) {
+    case 3: case 4: case 7: case 10: case 11: case 14: case 15: case 16: case 17: case 330: return 1;   // source, strings, extensions, memory model, entry point, modes, capabilities
+    case 5: case 6: case 8: return k >= 2;   // OpName, OpMemberName, OpLine
+    case 21: case 22: return k >= 2;         // OpTypeInt, OpTypeFloat
+    case 23: case 24: return k == 3;         // OpTypeVector, OpTypeMatrix: the count
+    case 25: return k >= 3;                  // OpTypeImage
+    case 32: case 39: return k == 2;         // OpTypePointer, OpTypeForwardPointer: the storage class
+    case 52: case 54: return k == 3;         // OpSpecConstantOp: the opcode; OpFunction: the control
+    case 43: case 50: return k >= 3;         // OpConstant, OpSpecConstant
+    case 59: return k == 3;                  // OpVariable: the storage class
+    case 63: return k >= 3;                  // OpCopyMemory: memory operands
+    case 64: return k >= 4;                  // OpCopyMemorySized
+    case 71: case 72: case 5632: case 5633: return k >= 2;   // the decorations and their literals
+    case 342: return k == 4;                 // OpGroupNonUniformBallotBitCount: the group operation
+    default: return (op >= 349 && op <= 364 && k == 4) || pf_lit(op, k);   // the group operation of a subgroup reduction
+    }
+}
+uint32_t *vka_spv_i64_ptr(const uint32_t *w, size_t nw, size_t *out_nw, int *sites, char *err, size_t errn) {
+#define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
+    uint8_t *t64 = NULL, *u32 = NULL, *v2 = NULL, *cast = NULL; uint32_t *src = NULL, *ty = NULL; vec_t o = {0};
+    *sites = 0; if (errn) err[0] = 0;
+    if (nw < 5 || w[0] != 0x07230203) { snprintf(err, errn, "not SPIR-V"); return NULL; }
+    int cap = 0;
+    for (size_t i = 5; i < nw;) {   // the capabilities lead the module
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || i + len > nw) { snprintf(err, errn, "bad instruction at word %zu", i); return NULL; }
+        if (op != I64_Capability) break;
+        if (len >= 2 && (w[i + 1] == I64_CapInt64Atomics || w[i + 1] == I64_CapInt64ImageEXT)) { snprintf(err, errn, "64-bit atomics or images"); return NULL; }
+        cap |= len >= 2 && w[i + 1] == I64_CapInt64;
+        i += len;
+    }
+    if (!cap) return NULL;   // nothing to do
+    uint32_t bound = w[3];
+    t64 = calloc(bound, 1); u32 = calloc(bound, 1); v2 = calloc(bound, 1); cast = calloc(bound, 1); src = calloc(bound, 4); ty = calloc(bound, 4);
+    if (!t64 || !u32 || !v2 || !cast || !src || !ty) FAIL("out of memory");
+    for (size_t i = 5; i < nw;) {   // the integer types, the two-word vectors, the type of each constructed composite
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
+        if (op == I64_TypeInt && len >= 4 && w[i + 1] < bound) { if (w[i + 2] == 64) t64[w[i + 1]] = 1; else if (w[i + 2] == 32) u32[w[i + 1]] = 1; }
+        else if (op == I64_TypeVector && len >= 4 && w[i + 1] < bound && w[i + 2] < bound && u32[w[i + 2]] && w[i + 3] == 2) v2[w[i + 1]] = 1;
+        else if (op == I64_CompositeConstruct && len >= 3 && w[i + 2] < bound) ty[w[i + 2]] = w[i + 1];
+        i += len;
+    }
+    for (size_t i = 5; i < nw; i += w[i] >> 16) {   // the 64-bit bitcasts, each of a constructed pair of 32-bit words
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op != I64_Bitcast || len != 4 || w[i + 1] >= bound || !t64[w[i + 1]]) continue;
+        uint32_t a = w[i + 2], v = w[i + 3];
+        if (a >= bound || v >= bound || ty[v] >= bound || !v2[ty[v]]) FAIL("a 64-bit bitcast of something other than a constructed pair of 32-bit words");
+        cast[a] = 1; src[a] = v;
+    }
+#define I64_DROPPED(op, len, i) ((((op) == I64_TypeInt || (op) == I64_Bitcast) && (len) >= 2 && w[(i) + 1] < bound && t64[w[(i) + 1]]) \
+        || (((op) == I64_Name || (op) == I64_Decorate || (op) == I64_DecorateId || (op) == I64_DecorateString) && (len) >= 2 && w[(i) + 1] < bound && (t64[w[(i) + 1]] || cast[w[(i) + 1]])))
+    for (size_t i = 5; i < nw; i += w[i] >> 16) {   // any other use of a 64-bit integer type or of such a bitcast refuses
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (I64_DROPPED(op, len, i)) continue;
+        if (op == I64_ConvertUToPtr && len == 4 && w[i + 3] < bound && cast[w[i + 3]]) { (*sites)++; continue; }
+        for (uint32_t k = 1; k < len; k++) if (w[i + k] < bound && (t64[w[i + k]] || cast[w[i + k]]) && !i64_lit(op, k)) FAIL("a 64-bit integer used by opcode %u", op);
+    }
+    if (!put_n(&o, w, 5)) FAIL("out of memory");
+    for (size_t i = 5; i < nw; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if ((op == I64_Capability && len == 2 && w[i + 1] == I64_CapInt64) || I64_DROPPED(op, len, i)) continue;
+        if (op == I64_ConvertUToPtr && len == 4 && w[i + 3] < bound && cast[w[i + 3]]) {
+            uint32_t x[4] = {4u << 16 | I64_Bitcast, w[i + 1], w[i + 2], src[w[i + 3]]};
+            if (!put_n(&o, x, 4)) FAIL("out of memory");
+            continue;
+        }
+        if (!put_n(&o, w + i, len)) FAIL("out of memory");
+    }
+#undef I64_DROPPED
+    free(t64); free(u32); free(v2); free(cast); free(src); free(ty);
+    *out_nw = o.n; return o.w;
+fail:
+    free(t64); free(u32); free(v2); free(cast); free(src); free(ty); free(o.w); *sites = 0;
+    return NULL;
+#undef FAIL
+}

@@ -77,7 +77,7 @@ public final class CropActivity extends Activity {
         bar.addView(buttons);
         root.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         root.setOnApplyWindowInsetsListener((v, in) -> {
-            android.graphics.Insets s = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            android.graphics.Insets s = dev.nxnative.android.Compat.barsCutout(in);
             v.setPadding(s.left, s.top, s.right, s.bottom);
             return in;
         });

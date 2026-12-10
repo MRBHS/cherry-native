@@ -54,6 +54,21 @@ typedef struct {
 static aout *g_aos[AOMAX];
 static pthread_mutex_t g_aos_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_suspended;
+// The app's volume (DM_AUDIO_VOLUME, 0 to 100 % at the start; nxhost_audio_volume live from the in-game panel): a gain on every output, the audio renderer's too, after the
+// output's own volume. Bit 32 marks it set; until a live change the first read takes the start value
+static _Atomic uint64_t g_app_vol;
+static float app_vol_clamp(float g) { return g > 0.f ? (g < 1.f ? g : 1.f) : 0.f; }
+static uint32_t app_vol_bits(void) {
+    uint64_t cur = atomic_load_explicit(&g_app_vol, memory_order_acquire);
+    if (cur >> 32) return (uint32_t)cur;
+    const char *e = getenv("DM_AUDIO_VOLUME");
+    float g = e && *e ? app_vol_clamp(atoi(e) / 100.f) : 1.f; uint32_t b; memcpy(&b, &g, 4);
+    return atomic_compare_exchange_strong_explicit(&g_app_vol, &cur, 1ull << 32 | b, memory_order_acq_rel, memory_order_acquire) ? b : (uint32_t)cur;
+}
+void dm_audio_set_volume(float gain) {
+    float g = app_vol_clamp(gain); uint32_t b; memcpy(&b, &g, 4);
+    atomic_store_explicit(&g_app_vol, 1ull << 32 | b, memory_order_release);
+}
 static aout *ao(const void *g) { aout *a = objmap_get(g); if (!a) die("AudioOut %p was not created by the host", g); return a; }
 // the call site as "module+offset"; "host" when the host itself calls (in-process audio renderer)
 static const char *site(void *lr, char *buf, size_t n) {
@@ -64,7 +79,7 @@ static const char *site(void *lr, char *buf, size_t n) {
 // Start / Stop / Close: at most 32 lines per output; middleware calls them only at init, suspend and resume, more means it keeps toggling
 static void au_note(aout *a, const char *what, void *lr) {
     char b[64];
-    if (a->nlog < 32) { a->nlog++; LOG("audio #%d %s (call site %s)%s", a->id, what, site(lr, b, sizeof b), a->nlog == 32 ? "; not logged from here on" : ""); }
+    if (a->nlog < 32) { a->nlog++; LOGQ(audio, "audio #%d %s (call site %s)%s", a->id, what, site(lr, b, sizeof b), a->nlog == 32 ? "; not logged from here on" : ""); }
 }
 
 static void notify_release(aout *a) {
@@ -119,9 +134,9 @@ static uint64_t pull_x(aout *a, uint8_t *dst, uint64_t n, int pad) {   // pad 0 
         }
     }
     uint64_t ns = (n0 - (pad ? 0 : n)) / 2;   // the samples taken (all n0 when padded)
-    uint32_t vb = atomic_load_explicit(&a->vol, memory_order_relaxed);
-    if (vb != 0x3f800000u) {   // the output's volume (SetAudioOutVolume), as the audout session applies it to the PCM16 it plays; saturating
-        float v; memcpy(&v, &vb, 4);
+    uint32_t vb = atomic_load_explicit(&a->vol, memory_order_relaxed), mb = app_vol_bits();
+    if (vb != 0x3f800000u || mb != 0x3f800000u) {   // the output's volume (SetAudioOutVolume), as the audout session applies it to the PCM16 it plays, times the app's; saturating
+        float v, m; memcpy(&v, &vb, 4); memcpy(&m, &mb, 4); v *= m;
         for (uint64_t i = 0; i < ns; i++) { float x = s16[i] * v; s16[i] = (int16_t)(x > 32767.f ? 32767.f : x < -32768.f ? -32768.f : x); }
     }
     if (released) {
@@ -389,7 +404,7 @@ static aaudio_result_t aa_open(struct aa_out *o) {
     if (want < o->rate / 100) want = o->rate / 100;
     const char *e = getenv("DM_DBG_AU_FRAMES"); if (e && atoi(e) > 0) want = atoi(e);
     int32_t got = AAudioStream_setBufferSizeInFrames(o->s, want);
-    LOG("audio #%d AAudio stream: %d Hz, %d channels, burst %d frames, buffer %d frames (asked %d), %s, %s, device %d", o->a->id, o->rate, o->ch, burst, got, want,
+    LOGQ(audio, "audio #%d AAudio stream: %d Hz, %d channels, burst %d frames, buffer %d frames (asked %d), %s, %s, device %d", o->a->id, o->rate, o->ch, burst, got, want,
         AAudioStream_getPerformanceMode(o->s) == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY ? "low latency" : "not low latency",
         AAudioStream_getSharingMode(o->s) == AAUDIO_SHARING_MODE_EXCLUSIVE ? "exclusive" : "shared", AAudioStream_getDeviceId(o->s));
     return AAUDIO_OK;
@@ -497,7 +512,7 @@ static int stats_take(aout *a, audio_report *r) {
 }
 static void stats_log(const audio_report *r) {
     const audio_stats *s = &r->stats;
-    LOG("audio #%d device callbacks %llu: %u–%u frames each, %.1f blocks queued on average at callback; in these %llu, %llu underruns, %.1f ms zero-padded", r->id,
+    LOGQ(audio, "audio #%d device callbacks %llu: %u–%u frames each, %.1f blocks queued on average at callback; in these %llu, %llu underruns, %.1f ms zero-padded", r->id,
         (unsigned long long)s->calls, s->fmin, s->fmax, (double)s->qsum / s->count, (unsigned long long)s->count,
         (unsigned long long)s->underruns, s->zero_bytes / (2.0 * r->ch) / (RATE / 1000.0));
 }
@@ -573,7 +588,7 @@ static Result au_open_at(void *g, void *ev, const char *name, const uint8_t *par
     pthread_create(&a->notify_th, NULL, event_notify, a);
     if (ev) hle_bind_system_event(ev, 1);   // Buffer release event: bind a kernel event on the guest thread (auto-clear), afterwards signaled by the audio thread
     char sb[64]; int use_au = real_audio();
-    LOG("audio #%d OpenAudioOut %s channels %d %s%s (call site %s)", a->id, name ? name : "(default)", ch, use_au ? "real output" : "silent sink", ev ? "" : ", no release event (the game polls)", site(lr, sb, sizeof sb));
+    LOGQ(audio, "audio #%d OpenAudioOut %s channels %d %s%s (call site %s)", a->id, name ? name : "(default)", ch, use_au ? "real output" : "silent sink", ev ? "" : ", no release event (the game polls)", site(lr, sb, sizeof sb));
     // The helper finishes (and is joined) before lifecycle/watchdog readers can find this output.
     // Keep construction outside g_aos_lock: joining the helper can yield the guest core.
     if (use_au) au_open(a);
@@ -616,7 +631,8 @@ static Result au_start_at(void *g, void *lr) {
 // dm_bigstack_caller gives the game's call site back for the log line
 HLE_FORCE_BIG("_ZN2nn5audio13StartAudioOutEPNS0_8AudioOutE", "start playback", Result, h_au_Start, void *g) { return au_start_at(g, dm_bigstack_caller(__builtin_return_address(0))); }
 // After the backend stops, return even its partly played buffer. FMOD can wait for these releases before joining its output thread (Pokemon Brilliant Diamond 1.0.0, PR #190).
-// g_aos_lock and backend_stop exclude the consumer; m excludes append/reclaim. Buffers appended while already stopped belong to the next Start, so only a started -> stopped transition calls this.
+// g_aos_lock and backend_stop exclude the consumer; m excludes append/reclaim. Buffers appended while already stopped belong to the next Start, so Stop calls this only on a started -> stopped
+// transition; FlushAudioOutBuffers calls it on a playing output
 static void au_release_pending(aout *a) {
     pthread_mutex_lock(&a->m);
     uint32_t qh = atomic_load_explicit(&a->q_head, memory_order_relaxed), qt = atomic_load_explicit(&a->q_tail, memory_order_acquire);
@@ -707,6 +723,23 @@ HLE_FORCE("_ZN2nn5audio25GetReleasedAudioOutBufferEPNS0_8AudioOutE", "get a play
     pthread_mutex_unlock(&a->m);
     return b;
 }
+// Devil May Cry 3 Special Edition (SDK 8.2.0) calls it right after StopAudioOut; the SDK's version read the audout session the host never made (sdk+0x9a3e4).
+// A playing output hands its queued buffers back (the consumer stopped while they are taken, then started again as Start starts it) and answers true, queued or not; a stopped one
+// keeps them for the next Start and answers false. It runs on the big host stack, as Start and Stop do (the backend's stop and start)
+HLE_FORCE_BIG("_ZN2nn5audio20FlushAudioOutBuffersEPNS0_8AudioOutE", "flush a playing output's queued buffers to the released queue", unsigned, h_au_Flush, void *g) {
+    aout *a = ao(g);
+    pthread_mutex_lock(&g_aos_lock);
+    int playing = atomic_load_explicit(&a->state, memory_order_acquire) == STATE_STARTED;
+    au_note(a, playing ? "Flush" : "Flush (stopped: nothing)", dm_bigstack_caller(__builtin_return_address(0)));
+    if (playing && atomic_load_explicit(&a->q_head, memory_order_acquire) != atomic_load_explicit(&a->q_tail, memory_order_acquire)) {
+        backend_stop(a);
+        au_release_pending(a);
+        if (a->au && !g_suspended) { a->stalled = 0; au_go(a, now_ns()); }
+        else null_start(a);
+    }
+    pthread_mutex_unlock(&g_aos_lock);
+    return playing;
+}
 
 // Audio input (a microphone): the host has none. SDL3's Switch audio driver lists the input devices when its audio starts (Absolum); the SDK's versions reach the audin service.
 // No device is listed and an open fails, so the calls that need an open AudioIn are never reached; they still answer without touching the guest object, in case a game ignores the open's result.
@@ -714,7 +747,7 @@ HLE_FORCE("_ZN2nn5audio25GetReleasedAudioOutBufferEPNS0_8AudioOutE", "get a play
 HLE_FORCE("_ZN2nn5audio12ListAudioInsEPNS0_11AudioInInfoEi", "audio input device list; the host has no microphone: 0 entries", int, h_ai_List, void *info, int n) { (void)info; (void)n; return 0; }
 static Result ai_open(const char *name, void *lr) {
     static _Atomic int once; char sb[64];
-    if (!atomic_exchange(&once, 1)) LOG("audio input %s: the host has no microphone, the open fails (call site %s)", name ? name : "(default)", site(lr, sb, sizeof sb));
+    if (!atomic_exchange(&once, 1)) LOGQ(audio, "audio input %s: the host has no microphone, the open fails (call site %s)", name ? name : "(default)", site(lr, sb, sizeof sb));
     return RES_FAIL;
 }
 HLE_FORCE("_ZN2nn5audio11OpenAudioInEPNS0_7AudioInEPNS_2os11SystemEventEPKcRKNS0_16AudioInParameterE", "connect to the audin service; no microphone on the host: fails",
@@ -748,7 +781,7 @@ static void os_log_stats(ostream *o, const char *why) {
     if (!o->t0_ns) { o->t0_ns = o->last_ns = now; }
     if (!why && now - o->last_ns < 5000000000ull) return;
     if (o->writes | o->refused | o->polls | o->purges | o->starts | o->stops)
-        LOG("audio #%d OutputStream at %.1f s%s, the last %.1f s: %llu writes (%llu frames), %llu refused; the game asked for room %llu times, none left on %llu; %llu purges (%llu frames dropped); %llu starts, %llu stops; queued now %d of %d frames (at most %d), state %d",
+        LOGQ(audio, "audio #%d OutputStream at %.1f s%s, the last %.1f s: %llu writes (%llu frames), %llu refused; the game asked for room %llu times, none left on %llu; %llu purges (%llu frames dropped); %llu starts, %llu stops; queued now %d of %d frames (at most %d), state %d",
             ao(o->key)->id, dm_rel_s(), why ? why : "", (double)(now - o->last_ns) / 1e9, (unsigned long long)o->writes, (unsigned long long)o->frames, (unsigned long long)o->refused,
             (unsigned long long)o->polls, (unsigned long long)o->polls_full, (unsigned long long)o->purges, (unsigned long long)o->purged, (unsigned long long)o->starts, (unsigned long long)o->stops, o->queued, o->cap, o->peak_queued, o->state);
     o->writes = o->frames = o->refused = o->polls = o->polls_full = o->purges = o->purged = o->starts = o->stops = 0; o->peak_queued = o->queued; o->last_ns = now;
@@ -919,7 +952,7 @@ void dm_audio_suspend(int on) {
                 // The session may still be held by someone else (back in the game with a call not yet hung up): not fatal, the silent sink keeps covering and the watchdog retries
                 null_stop(a); a->stalled = 0; au_go(a, now_ns()); failed |= a->backend != BK_AU; }
         }
-        LOG("audio %s", on ? "suspended (background / interruption)" : failed ? "resumed, an AudioUnit still refuses to start (retrying)" : "resumed (foreground / interruption ended)");
+        LOGQ(audio, "audio %s", on ? "suspended (background / interruption)" : failed ? "resumed, an AudioUnit still refuses to start (retrying)" : "resumed (foreground / interruption ended)");
     }
     pthread_mutex_unlock(&g_aos_lock);
 }
@@ -935,6 +968,6 @@ void dm_audio_reset(void) {
         if (st) LOG("[RED] audio #%d: no AudioUnit after the media services reset (status %d): this output stays silent", a->id, (int)st);
         if (playing) { if (a->au && !g_suspended) { a->stalled = 0; au_go(a, now_ns()); } else null_start(a); }
     }
-    LOG("audio outputs set up again after the media services reset");
+    LOGQ(audio, "audio outputs set up again after the media services reset");
     pthread_mutex_unlock(&g_aos_lock);
 }

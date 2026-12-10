@@ -38,6 +38,19 @@ class UsersJvm(unittest.TestCase):
             self.assertEqual(r.stdout.strip(), 'ok')
 
 
+    def test_mii_database(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            classes = Path(tmp) / 'classes'
+            files = [SRC.parent / name for name in ('MiiStore.java', 'MiiImport.java', 'Streams.java')]
+            files.append(TEST.parent / 'MiiJvmTest.java')
+            r = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', str(classes), *map(str, files)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            r = subprocess.run(['java', '-cp', str(classes), 'dev.nxnative.android.MiiJvmTest', tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.stdout.strip(), 'ok')
+
+
 class UsersSaves(unittest.TestCase):
     def test_saves_tab_acts_on_the_selected_users_save(self):   # #388: Back up / Restore / Import used the first user's save whoever the games start with
         d = SRC.parent

@@ -60,7 +60,7 @@ final class PackImportUi {
         if (!t.base.file.exists()) return new String[] {"file_gone", t.base.file.getName() + " is no longer where the app found it. Rescan, then import the pack."};
         if (lib.building(t.titleId)) return new String[] {"busy", "Building now: the progress is on the game's card."};
         if (PackImport.busy(t.titleId)) return new String[] {"busy", "An import of " + t.name + "'s pack is still working."};
-        if (!Environment.isExternalStorageManager()) return new String[] {"no_access", "The app needs All files access to read the pack. Allow it, then import the pack."};
+        if (!dev.nxnative.android.Compat.allFiles()) return new String[] {"no_access", "The app needs All files access to read the pack. Allow it, then import the pack."};
         return null;
     }
 

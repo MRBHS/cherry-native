@@ -175,6 +175,7 @@ final class Profile {
         public final String implies; // env var of option implied by this option, or ""
         public final String needs;   // fixup marker required by this option (e.g. "OOT_PATCHES"), or ""
         public final String patches; // exact-build literal code words, '~' between rows
+        public String value = "1";   // Asterwake option rows' value=<v> (e.g. DM_MEM_KEEP_MB value=8): the value an enabled option sets
         public String group = "";    // 297 S1: the option_group it belongs to (Peanuts 0.1.11: one radio choice, at most one member on), or ""
 
         public Option(String env, String label, String description, boolean live, String implies, String needs) {
@@ -205,7 +206,7 @@ final class Profile {
         public boolean hasImplies() { return !implies.isEmpty(); }
         public boolean hasNeeds() { return !needs.isEmpty(); }
 
-        public String envLine() { return env + "=1"; }
+        public String envLine() { return env + "=" + value; }
 
         /** Whether this option's required fixup marker (if any) is present in the pack */
         public boolean isSupported(File packDir) {
@@ -244,7 +245,9 @@ final class Profile {
                 boolean settingsOnly = f.length > 3 && "settings".equalsIgnoreCase(f[3].trim());
                 String implies = f.length > 4 ? f[4].trim() : "";
                 String needs = f.length > 5 ? f[5].trim() : "";
-                out.add(new Option(f[0].trim(), f[1].trim(), f[2].trim(), live, implies, needs, settingsOnly));
+                Option o = new Option(f[0].trim(), f[1].trim(), f[2].trim(), live, implies, needs, settingsOnly);
+                if (f.length > 6 && f[6].trim().matches("[A-Za-z0-9_.:-]+")) o.value = f[6].trim();
+                out.add(o);
             }
         }
         return Collections.unmodifiableList(out);
@@ -625,8 +628,15 @@ final class Profile {
     /** Whether any game of this APK has Game resolution (Settings shows its default only then) */
     static boolean anyResolution() { for (Profile p : all()) if (p.hasResolution()) return true; return false; }
 
-    /** 328: a game that draws with its own Vulkan (game.tsv guest_vulkan, s1.gradle "vulkan:<main build>"): Hades. Its main build ID (lower case), or null */
+    /** 328: a game that draws with its own Vulkan (game.tsv guest_vulkan, s1.gradle "vulkan:<main build>"): Hades, Super Mario Galaxy. Its main build IDs (lower case, comma-separated), or null */
     String guestVulkanBuild() { return shaderInputs != null && shaderInputs.startsWith("vulkan:") ? shaderInputs.substring(7) : null; }
+    /** Whether a run's whole build ID (PN_BUILD_ID, lower case) is one of the main builds the profile allows the guest Vulkan path for */
+    boolean guestVulkanRuns(String buildId) {
+        String own = guestVulkanBuild();
+        if (own != null) for (String b : own.split(",")) if (buildId.startsWith(b)) return true;
+        return false;
+    }
+
     Profile(String titleId, String name, int shaderTotal, String shaderInputs, String builds, String reqs, String status) {
         this.reqs = reqs;
         this.status = status;

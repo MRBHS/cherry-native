@@ -2,6 +2,8 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+// Expand the locations and numeric classes of fixed-size vertex input arrays in the cached reflection.
+void vka_spv_vin_arrays(const uint32_t *w, size_t nw, uint32_t *mask, uint64_t *types);
 // The vertex module w (nw words) with the vec4 float Input variables at the locations of umask retyped as uvec4 and those of smask as ivec4, every load of them bit-cast back
 // to float: the shader then sees the integer register bits Maxwell's fetch gives an integer format. A malloc'd copy (*out_nw words), or NULL with the reason in err
 uint32_t *vka_spv_vin_retype(const uint32_t *w, size_t nw, uint32_t umask, uint32_t smask, size_t *out_nw, char *err, size_t errn);
@@ -10,6 +12,10 @@ uint32_t *vka_spv_vin_retype(const uint32_t *w, size_t nw, uint32_t umask, uint3
 uint32_t *vka_spv_subgroup_single(const uint32_t *w, size_t nw, size_t *out_nw, int *changed, char *err, size_t errn);
 // 1 when module w (nw words) decorates BuiltIn SubgroupId or NumSubgroups: it addresses whole subgroups, which vka_spv_subgroup_single leaves as the device has them
 int vka_spv_subgroup_rows(const uint32_t *w, size_t nw);
+// Each scalar shuffle of lane (SubgroupLocalInvocationId & ~31) | k, k a constant under 32, as broadcasts of lanes k and 32 + k and a select on the half: right only where
+// the subgroup has exactly 64 lanes (vka_spv_bcast.c). A malloc'd copy (*out_nw words, *sites the shuffles rewritten); NULL with err empty when the module has none, NULL
+// with the reason in err when it cannot be read
+uint32_t *vka_spv_half_bcast(const uint32_t *w, size_t nw, size_t *out_nw, int *sites, char *err, size_t errn);
 // A geometry shader's memory writes, counted (the return; -1 with err on failure) and, with out and a count above 0, the module with each of them made only by the run of
 // the shader that first claims its primitive in the storage buffer at set 0 binding (zeroed for each draw, a word per primitive), malloc'd (*out_nw words): vka_spvpatch.c
 int vka_spv_gs_claim(const uint32_t *w, size_t nw, uint32_t binding, uint32_t **out, size_t *out_nw, char *err, size_t errn);
@@ -31,6 +37,9 @@ uint32_t *vka_spv_instance(const uint32_t *w, size_t nw, uint32_t binding, uint3
 uint32_t *vka_spv_gs_link(const uint32_t *gw, size_t gn, const uint32_t *vw, size_t vn, const uint32_t *fw, size_t fn, uint32_t *copied, uint32_t *nulled, size_t *out_nw, char *err, size_t errn);
 // A geometry shader that may emit nothing for a primitive made to emit one degenerate primitive instead (Adreno's binning pass; vka_spvpatch.c). NULL with err empty: nothing to do
 uint32_t *vka_spv_gs_fill(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn);
+// A pixel shader's float colour outputs written as 0 where the value is NaN or infinite (the profile's fs_nan_zero; vka_spvpatch.c). A malloc'd copy (*out_nw words, *sites
+// the stores rewritten); NULL with err empty: no such store; NULL with the reason in err: an output used in a way this does not rewrite
+uint32_t *vka_spv_fout_finite(const uint32_t *w, size_t nw, size_t *out_nw, int *sites, char *err, size_t errn);
 // A pixel shader's colour outputs: the components each location's stores can write (bit c of comp[loc]), for the colour write mask: 0, or -1 when the module is not read
 int vka_spv_fout_comps(const uint32_t *w, size_t nw, uint8_t comp[8]);
 // Texture-use feedback for the texture pool (vka_spvpatch.c vka_spv_pool_fb): before each read of the pool (a one-index access chain into the sampled-image array at set
@@ -46,20 +55,14 @@ uint32_t *vka_spv_pool_fb(const uint32_t *w, size_t nw, uint32_t set, uint32_t t
 // L < 16 moves to nibble L of map, or with nibble 0xf becomes a Private (0, 0, 0, 1). A malloc'd copy (*out_nw words; *moved / *consts the original locations of each kind);
 // NULL with err empty when nothing changes, NULL with the reason in err when it cannot be made
 uint32_t *vka_spv_input_remap(const uint32_t *w, size_t nw, uint64_t map, size_t *out_nw, uint32_t *moved, uint32_t *consts, char *err, size_t errn);
-// EVOLVED: 273 — DM_VK_OOT_CS_RETILE (vka_spvpatch.c, erickmendes22/Swap2-Native@dbdc11c): an 8x4x4 compute with only GlobalInvocationId as 8x4x2 in place (1: done);
-// or a copy whose WorkgroupId / LocalInvocationId / NumWorkgroups loads give the 8x4x4 values back from an 8x4x2 launch with Z doubled (NULL: refused, why says why)
-int vka_spv_oot_cs_retile(uint32_t *w, size_t nw, char *why, size_t whylen);
-uint32_t *vka_spv_oot_cs_virtual_retile(const uint32_t *w, size_t nw, size_t *out_nw, char *why, size_t whylen);
-
-// preserve the rounding of arithmetic feeding a translated FragDepth store. NULL if no decorations are needed.
-uint32_t *vka_spv_precise_depth(const uint32_t *words, size_t count, size_t *out_count);
-// A module whose only 64-bit integers make physical-storage-buffer pointers from two 32-bit words, rewritten without them for a device that has no shaderInt64 (SPIR-V 1.5:
-// OpBitcast from the vector to the pointer). NULL with *changed 0: nothing to do or not this case (the module as it is)
-uint32_t *vka_spv_no_int64(const uint32_t *w, size_t nw, size_t *out_nw, int *changed, char *err, size_t errn);
-int vka_spv_declares_int64(const uint32_t *w, size_t nw);   // 1 = the module declares the Int64 capability
-// NonUniform on a module's dynamically indexed sampled-image arrays outside the texture pool (set pool_set bindings pool_tex / pool_smp), for the game profile's
-// nonuniform_texture_arrays (vka_spvpatch.c vka_spv_nonuniform): only decorations, capabilities and the extension added. A malloc'd copy (*out_nw words), NULL with
-// err empty when there is nothing to add, NULL with the reason in err when refused (c->refused). c: sites taken, decorations / capabilities / extension added, dynamic
-// chains into the pool and into other arrays left alone
-typedef struct { int sites, decorated, caps, ext, pool, skipped, refused; } vka_nu_count;
-uint32_t *vka_spv_nonuniform(const uint32_t *w, size_t nw, uint32_t pool_set, uint32_t pool_tex, uint32_t pool_smp, size_t *out_nw, vka_nu_count *c, char *err, size_t errn);
+// The 16-byte raw global memory loads of a module (a helper int H(int lo, int hi) that looks the address up in the pool table and loads a uvec4 through a physical
+// pointer, storing words 1..3 to a Private array) rewritten (vka_spvpatch.c vka_spv_rawload, DM_VK_RAWLOAD): mode 1 calls a function that reads through the table entry
+// H chose last, kept in six Private words, and calls H only when the address leaves it (the same words); mode 9 (a diagnostic, wrong picture) reads every raw load from
+// the table's sink with no lookup. A malloc'd copy (*out_nw words; *calls the call sites retargeted); NULL with err empty when the module has no wide helper, no call
+// of it, or mode is another value; NULL with the reason in err when something that looks like a wide helper is refused
+uint32_t *vka_spv_rawload(const uint32_t *w, size_t nw, int mode, size_t *out_nw, int *calls, char *err, size_t errn);
+// A module that declares Int64 only to make physical storage buffer pointers from two 32-bit words (OpCompositeConstruct uvec2, OpBitcast to a 64-bit integer,
+// OpConvertUToPtr) made without 64-bit integers: each pointer an OpBitcast of its uvec2, Int64 and the 64-bit types gone (vka_spvpatch.c vka_spv_i64_ptr), for a device
+// without shaderInt64. A malloc'd copy (*out_nw words, *sites the pointers made); NULL with err empty when the module declares no Int64, NULL with the reason in err
+// when it uses a 64-bit integer for anything else
+uint32_t *vka_spv_i64_ptr(const uint32_t *w, size_t nw, size_t *out_nw, int *sites, char *err, size_t errn);

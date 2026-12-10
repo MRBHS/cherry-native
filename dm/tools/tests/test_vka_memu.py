@@ -52,8 +52,26 @@ class Memu(unittest.TestCase):
 
     def test_switches_documented(self):
         env = (REPO / 'docs/env_switches.tsv').read_text()
-        for name in ('DM_VK_MESH_EMU', 'DM_VK_MESH_EMU_MB', 'DM_VK_MESH_EMU_RESET', 'DM_VK_MESH_EMU_BATCH'):
+        for name in ('DM_VK_MESH_EMU', 'DM_VK_MESH_EMU_MB', 'DM_VK_MESH_EMU_START_MB', 'DM_VK_MESH_EMU_PREDICT', 'DM_VK_MESH_EMU_COND', 'DM_VK_MESH_EMU_SOA',
+                     'DM_VK_MESH_EMU_SEARCH', 'DM_VK_MESH_EMU_RESET', 'DM_VK_MESH_EMU_BATCH', 'DM_VK_MESH_OCCLUSION'):
             self.assertRegex(env, r'(?m)^%s\t' % name)
+
+    def test_flags_and_control_words(self):
+        # The record flags are distinct bits; the control words (the helper passes' counter and room, the converted modules' workgroup counts) fit the 64-byte
+        # control buffer, distinct; the converted modules' four bindings (the occlusion test's on task modules only) are distinct and past the library's
+        abi = {k: int(v) for k, v in re.findall(r'^#define (VKA_MEMU_\w+) (\d+)', (VKA / 'vka_memu_abi.h').read_text(), re.M)}
+        flags = [v for k, v in abi.items() if k.startswith('VKA_MEMU_F_')]
+        self.assertTrue(all(f and not f & (f - 1) for f in flags), flags)
+        self.assertEqual(len(flags), len(set(flags)))
+        ctl = [v for k, v in abi.items() if k.startswith('VKA_MEMU_CTL_') and k != 'VKA_MEMU_CTL_BINDING']
+        self.assertEqual(len(ctl), len(set(ctl)))
+        self.assertTrue(all(0 <= w < 16 for w in ctl), ctl)
+        binds = [abi['VKA_MEMU_CTL_BINDING'], abi['VKA_MEMU_ARENA_BINDING'], abi['VKA_MEMU_REC_BINDING'], abi['VKA_MEMU_OCC_BINDING']]
+        self.assertEqual(len(set(binds)), 4)
+        # the batch reads these switches live, once at its start (off by default until each is verified in motion on a device)
+        draw = (VKA / 'vka_memu_draw.inc').read_text()
+        for name in ('DM_VK_MESH_EMU_SOA', 'DM_VK_MESH_EMU_SEARCH', 'DM_VK_MESH_OCCLUSION'):
+            self.assertIn('VKA_ENV("%s", 0)' % name, draw)
 
 
 if __name__ == '__main__':

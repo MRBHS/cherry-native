@@ -492,8 +492,28 @@ int main(void) {
         t_guest_sym = NULL;
     }
 
-    printf("⑩ repeated save commit failures are deduplicated per path with a count\n");
-    {   char neu[1100], neuc[1200], out[1100];
+    printf("⑩ a leftover .new this process cannot delete (its folders belong to another user: a save copied in over adb)\n");
+    if (geteuid()) {   // (root deletes it anyway: nothing to check)
+        char neu[1100], sub[1200], f[1300], cmd2[2600]; int nf2 = g_nfail;
+        snprintf(neu, sizeof neu, "%s.new", save); snprintf(sub, sizeof sub, "%s/sub", neu); snprintf(f, sizeof f, "%s/f", sub);
+        snprintf(p, sizeof p, "%s/a", save);
+        // at mount: the session before could not clear the version its commit swapped out
+        g_nmnt = 0; mkdir(neu, 0755); mkdir(sub, 0755); put(f, "foreign"); chmod(sub, 0555);
+        CHECK(h_fs_MountSave("save", NULL) == RES_OK && !g_mnt[0].ro && g_nfail == nf2, "the save still mounts writable, with no failure notice");
+        CHECK(access(neu, F_OK) != 0, "the leftover no longer holds the .new name");
+        CHECK(write_save("save:/a", "after") == RES_OK && h_fs_Commit("save") == RES_OK && same(p, "after"), "a write commits (a = after)");
+        // at a commit: the same leftover appears while the save is mounted
+        mkdir(neu, 0755); mkdir(sub, 0755); put(f, "foreign"); chmod(sub, 0555);
+        CHECK(write_save("save:/a", "again") == RES_OK && h_fs_Commit("save") == RES_OK && same(p, "again"), "a commit that finds one goes through (a = again)");
+        CHECK(access(neu, F_OK) != 0, "and leaves no .new behind");
+        snprintf(cmd2, sizeof cmd2, "chmod -R u+w '%s'.new.stale-* 2>/dev/null; ls -d '%s'.new.stale-* >/dev/null 2>&1", save, save);
+        CHECK(system(cmd2) == 0, "the leftovers are kept beside the save as .new.stale-<n>");
+    }
+
+    printf("⑪ repeated save commit failures are deduplicated per path with a count\n");
+    // (this fork renames a leftover it cannot delete to <save>.new.stale-<n>, ⑩: the failure needs one it can neither delete nor rename, so the 100 names are taken)
+    {   char neu[1100], neuc[1200], out[1100], aside[1200], cmd3[2600];
+        for (int n = 0; n < 100; n++) { snprintf(aside, sizeof aside, "%s.new.stale-%d", save, n); mkdir(aside, 0755); }
         snprintf(neu, sizeof neu, "%s.new", save);
         snprintf(neuc, sizeof neuc, "%s/stuck", neu);
         snprintf(out, sizeof out, "%s/commit_dedup.txt", root);
@@ -512,6 +532,7 @@ int main(void) {
         }
         int st = 0; waitpid(pid, &st, 0);
         chmod(neu, 0755); rm_tree(neu);
+        snprintf(cmd3, sizeof cmd3, "chmod -R u+w '%s'.new.stale-* 2>/dev/null; rm -rf '%s'.new.stale-*", save, save); system(cmd3);
         char buf[8192] = {0}; FILE *f = fopen(out, "r");
         if (f) { fread(buf, 1, sizeof buf - 1, f); fclose(f); }
         int n_cannot = 0, n_still = 0, n_cleared = 0;
@@ -523,13 +544,13 @@ int main(void) {
               "deduped log: cannot_clear=%d still_failing=%d cleared=%d (expected 1, 1, 1)", n_cannot, n_still, n_cleared);
     }
 
-    printf("⑪ commit durability, and a save swap journal left part way\n");
+    printf("⑫ commit durability, and a save swap journal left part way\n");
     {   char neu[1200], m1[1200], nf[1300], cmd2[1300]; g_nmnt = 0;
         snprintf(neu, sizeof neu, "%s.new", save); snprintf(m1, sizeof m1, "%s.pend1", save); snprintf(nf, sizeof nf, "%s/a", neu); snprintf(p, sizeof p, "%s/a", save);
         CHECK(h_fs_MountSave("save", NULL) == RES_OK && !g_mnt[0].ro, "mount the save");
         setenv("DM_TEST_FS_FAILAT", "commitsync:1", 1);
         CHECK(write_save("save:/a", "synced") == RES_OK && h_fs_Commit("save") == RES_FAIL, "a commit whose new version cannot be synced to the storage is refused");
-        CHECK(same(p, "pending") && access(neu, F_OK) != 0, "the committed a is unchanged and the unsynced .new is gone");
+        CHECK(same(p, geteuid() ? "again" : "pending") && access(neu, F_OK) != 0, "the committed a is unchanged and the unsynced .new is gone");
         unsetenv("DM_TEST_FS_FAILAT");
         CHECK(h_fs_Commit("save") == RES_OK && same(p, "synced"), "the next commit (the work directory still holds a=synced) goes through");
         // a journal (the Android fallback swap's marker) beside the save that recovery could not finish: its .new is the only whole copy of the new version

@@ -104,10 +104,10 @@ static void config_init(void) {
             }
             g_variant_43 = 1;
             g_aspect = 4.0 / 3.0;
-            LOG("pkp aspect: variant 43 active (4:3 world camera + kg175 UI)");
+            LOGQ(misc, "pkp aspect: variant 43 active (4:3 world camera + kg175 UI)");
             return;
         }
-        LOG("pkp aspect: disabled under DM_PATCH_VARIANT=%s", var);
+        LOGQ(misc, "pkp aspect: disabled under DM_PATCH_VARIANT=%s", var);
         return;
     }
     const char *e = getenv("DM_PKP_ASPECT"), *src = "DM_PKP_ASPECT";
@@ -124,7 +124,7 @@ static void config_init(void) {
     } else return;
     if (a <= 0.4 || a >= K169 - 0.02) return;
     g_aspect = a;
-    LOG("pkp aspect: startup %.6f from %s (restart to change)", a, src);
+    LOGQ(misc, "pkp aspect: startup %.6f from %s (restart to change)", a, src);
 }
 
 static double aspect(void) {
@@ -194,7 +194,7 @@ static void proj_build(uint64_t *r, int param) {
     atomic_store_explicit(&g_cam_fov[index], fb, memory_order_relaxed);
     put(fb);
     if (atomic_fetch_add_explicit(&g_puts, 1, memory_order_relaxed) == 0)
-        LOG("pkp aspect %.4f: camera %d FOV %.1f -> %.1f deg vertical",
+        LOGQ(misc, "pkp aspect %.4f: camera %d FOV %.1f -> %.1f deg vertical",
             a, cam_index(cam), f * 57.29578, nf * 57.29578);
 }
 
@@ -209,7 +209,7 @@ static void proj_build(uint64_t *r, int param) {
 #define DEFAULT_CROP ""
 static int g_ui = -1;
 static int ui_on(void) {
-    if (g_ui < 0) { const char *e = getenv("DM_PKP_UI"); g_ui = !(e && *e == '0'); LOG("pkp aspect: UI %s (DM_PKP_UI)", g_ui ? "squeezed" : "left at 16:9"); }
+    if (g_ui < 0) { const char *e = getenv("DM_PKP_UI"); g_ui = !(e && *e == '0'); LOGQ(misc, "pkp aspect: UI %s (DM_PKP_UI)", g_ui ? "squeezed" : "left at 16:9"); }
     return g_ui;
 }
 // Camera families by (near, far): each one logged once. DM_PKP_CROP=<near>:<far>[,...] lists families whose view is a
@@ -221,7 +221,7 @@ static int crop_family(float nr, float fr) {
         g_ncrop = 0; const char *e = getenv("DM_PKP_CROP");
         if (!e) e = DEFAULT_CROP;
         for (char *q = (char *)e; *q && g_ncrop < 8;) { float a = strtof(q, &q); if (*q != ':') break; q++; float b = strtof(q, &q); g_crop[g_ncrop][0] = a; g_crop[g_ncrop][1] = b; g_ncrop++; while (*q == ',') q++; }
-        LOG("pkp aspect: crop families: %s", *e ? e : "none");
+        LOGQ(misc, "pkp aspect: crop families: %s", *e ? e : "none");
     }
     for (int i = 0; i < g_ncrop; i++) if (fabsf(nr - g_crop[i][0]) <= 1e-4f * fmaxf(1, g_crop[i][0]) && fabsf(fr - g_crop[i][1]) <= 1e-3f * fmaxf(1, g_crop[i][1])) return 1;
     return 0;
@@ -236,7 +236,7 @@ static void ui_squeeze(uint64_t cam, float *p, double a) {
     for (int i = 0; i < ns; i++) if (seen[i][0] == nr && seen[i][1] == fr) { known = 1; break; }
     if (!known && !atomic_exchange(&lk, 1)) {
         if (ns < 32) { seen[ns][0] = nr; seen[ns][1] = fr; ns++;
-            LOG("pkp aspect %.4f: camera family near %g far %g%s: %s", a, nr, fr, rdu(cam + CAM_FLAGS) & 1 ? " (orthographic)" : "", crop ? "sides cropped (P00 / k)" : "taller view (P11 x k)"); }
+            LOGQ(misc, "pkp aspect %.4f: camera family near %g far %g%s: %s", a, nr, fr, rdu(cam + CAM_FLAGS) & 1 ? " (orthographic)" : "", crop ? "sides cropped (P00 / k)" : "taller view (P11 x k)"); }
         atomic_store(&lk, 0);
     }
 }
@@ -251,7 +251,7 @@ static int text_prog(unsigned id) {
     if (n < 0) {
         const char *e = getenv("DM_PKP_TEXT_PROGS"); if (!e || !*e) e = "1a,11,14";
         n = 0; for (char *q = (char *)e; *q && n < 8;) { ids[n++] = (unsigned)strtoul(q, &q, 16); while (*q == ',') q++; }
-        LOG("pkp aspect: text programs squeezed: %s", e);
+        LOGQ(misc, "pkp aspect: text programs squeezed: %s", e);
     }
     for (int i = 0; i < n; i++) if (ids[i] == id) return 1;
     return 0;
@@ -268,7 +268,7 @@ static void text_consts(uint64_t *r, double a) {
     if (fabsf(w[0] * 960.0f - 1.0f) > 0.01f || fabsf(w[1] * 540.0f + 1.0f) > 0.01f || w[3] != 1.0f) return;
     static _Atomic uint64_t seen[4];
     if (id < 256 && !(atomic_fetch_or(&seen[id / 64], 1ull << (id % 64)) & 1ull << (id % 64)))
-        LOG("pkp aspect: 2D program %#x in pixel mode: %s", id, text_prog(id) ? "squeezed (text)" : "left (DM_PKP_TEXT_PROGS)");
+        LOGQ(misc, "pkp aspect: 2D program %#x in pixel mode: %s", id, text_prog(id) ? "squeezed (text)" : "left (DM_PKP_TEXT_PROGS)");
     if (!text_prog(id)) return;
     float k = (float)(a / K169);
     w[1] *= k; w[3] = k;
@@ -295,7 +295,7 @@ static void pane_rules(uint64_t *r, double a) {
         e = getenv("DM_PKP_EDGE_GAP"); g_edge_gap = e && *e ? strtof(e, NULL) : 160.0f;
         e = getenv("DM_PKP_EDGE2"); g_edge_t2 = e && *e ? strtof(e, NULL) : 430.0f;
         e = getenv("DM_PKP_COVER"); g_cover = !(e && *e == '0');
-        LOG("pkp aspect: HUD edge rules: |y| >= %g under a full-screen container, global |y| >= %g elsewhere (0 off); cover rule %s", g_edge_t, g_edge_t2, g_cover ? "on" : "off");
+        LOGQ(misc, "pkp aspect: HUD edge rules: |y| >= %g under a full-screen container, global |y| >= %g elsewhere (0 off); cover rule %s", g_edge_t, g_edge_t2, g_cover ? "on" : "off");
     }
     uint64_t n = r[19];
     if (!n || !r[20] || (n >> 32) != 0x40) return;
@@ -317,7 +317,7 @@ static void pane_rules(uint64_t *r, double a) {
                 float *base = (float *)(n + 0x154);
                 if (base[0] > 0) base[0] *= (float)f; if (base[1] > 0) base[1] *= (float)f;
             }
-            if (atomic_fetch_add_explicit(&g_pane_logs, 1, memory_order_relaxed) < 12) LOG("pkp aspect: cover pane %#llx: drawn %.0fx%.0f -> size %dx%d", (unsigned long long)n, dw, dh, sz[0], sz[1]);
+            if (atomic_fetch_add_explicit(&g_pane_logs, 1, memory_order_relaxed) < 12) LOGQ(misc, "pkp aspect: cover pane %#llx: drawn %.0fx%.0f -> size %dx%d", (unsigned long long)n, dw, dh, sz[0], sz[1]);
         }
     }
     uint32_t *fl = (uint32_t *)(n + 0x104);
@@ -405,7 +405,7 @@ static void proj_done(uint64_t *r, int param) {
         float hw = 0.5f * (rect[2] - rect[0]) * (float)(K169 / a);
         static _Atomic int logged;
         if (!atomic_exchange_explicit(&logged, 1, memory_order_relaxed))
-            LOG("pkp aspect %.4f: mask rect (%d) (%.1f..%.1f) -> (%.1f..%.1f)",
+            LOGQ(misc, "pkp aspect %.4f: mask rect (%d) (%.1f..%.1f) -> (%.1f..%.1f)",
                 a, param, rect[0], rect[2], cx - hw, cx + hw);
         rect[0] = cx - hw;
         rect[2] = cx + hw;

@@ -51,7 +51,6 @@ int main(void) {
     int ended = 0; for (int i = 0; i < 300; i++) ended += vto_release(&m, many[i].serial, &many[i], holds) == 1;
     CHECK(ended == 300 && m.n == 0, "%d of 300 ended by their own Finalize, %u entries left", ended, m.n);
 
-    free(m.keys); free(m.vals);   // EVOLVED: 273 — the table the test grew (LeakSanitizer on Linux)
     printf("t_android_texown: %s\n", fails ? "FAILED" : "ok");
     return fails != 0;
 }

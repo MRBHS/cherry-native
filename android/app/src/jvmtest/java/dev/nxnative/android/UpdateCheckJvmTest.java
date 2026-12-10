@@ -288,6 +288,16 @@ public final class UpdateCheckJvmTest {
         eq("banana-native-v0.1.4-android12.apk", UpdateCheck.apk(rel("v0.1.4", false, false, apk("v0.1.4"), a12)).name, "the android12 build takes its asset");
         eq(null, pick(cur, rel("v0.1.4", false, false, apk("v0.1.4"))), "the android12 build is offered no normal APK (it could not install it)");
         UpdateCheck.android12 = false;
+        // Cherry flavors: each app takes only its own flavor's asset, whatever the order
+        UpdateCheck.Asset std = new UpdateCheck.Asset("cherry-native-v0.1.4-standard.apk", "https://github.com/moceure/BananaNative/releases/download/v0.1.4/cherry-native-v0.1.4-standard.apk", 123456789, "sha256:" + HEX);
+        UpdateCheck.Asset leg = new UpdateCheck.Asset("cherry-native-v0.1.4-legacy.apk", "https://github.com/moceure/BananaNative/releases/download/v0.1.4/cherry-native-v0.1.4-legacy.apk", 123456789, "sha256:" + HEX);
+        UpdateCheck.Asset mal = new UpdateCheck.Asset("cherry-native-v0.1.4-mali.apk", "https://github.com/moceure/BananaNative/releases/download/v0.1.4/cherry-native-v0.1.4-mali.apk", 123456789, "sha256:" + HEX);
+        eq("cherry-native-v0.1.4-standard.apk", UpdateCheck.apk(rel("v0.1.4", false, false, leg, mal, std)).name, "the standard app takes the standard asset");
+        UpdateCheck.flavor.add("legacy");
+        eq("cherry-native-v0.1.4-legacy.apk", UpdateCheck.apk(rel("v0.1.4", false, false, std, mal, leg)).name, "the Legacy app takes the legacy asset");
+        UpdateCheck.flavor.clear(); UpdateCheck.flavor.add("mali");
+        eq("cherry-native-v0.1.4-mali.apk", UpdateCheck.apk(rel("v0.1.4", false, false, std, leg, mal)).name, "the Mali app takes the mali asset");
+        UpdateCheck.flavor.clear();
         eq(null, pick(cur, rel("v0.1.3", false, true, apk("v0.1.3")), rel("v0.1.2", false, true, apk("v0.1.2"))), "nothing newer");
         eq(null, pick(cur, rel("v0.1.5", true, true, apk("v0.1.5"))), "a draft is skipped");
         eq("v0.1.4", pick(cur, rel("v0.1.5", true, true, apk("v0.1.5")), rel("v0.1.4", false, true, apk("v0.1.4"))), "the newest that is no draft");

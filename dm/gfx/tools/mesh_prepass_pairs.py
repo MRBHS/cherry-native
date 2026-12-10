@@ -240,9 +240,6 @@ def one(args):
 
 def maps(spv, pairs):
     """(pair, map, evidence) of each pair, in order, each as soon as it and those before it are done"""
-    try: import _multiprocessing  # noqa: F401  (EVOLVED: 274 §1 — the phone's Python has none: in this process)
-    except ImportError: yield from map(one, [(spv, p) for p in pairs]); return
-    if int(os.environ.get('J', '8')) <= 1: yield from map(one, [(spv, p) for p in pairs]); return
     with cf.ProcessPoolExecutor(int(os.environ.get('J', '8'))) as ex:
         yield from ex.map(one, [(spv, p) for p in pairs])
 

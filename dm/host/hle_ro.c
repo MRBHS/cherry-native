@@ -7,36 +7,16 @@
 // (on Horizon they become the module's memory; the game keeps them until UnloadModule).
 // Only success matters for the failures: the game checks IsSuccess only, so a failure code is a non-zero value under the ro module number 22.
 #include "hle.h"
-#include <stdbool.h>
 
 #define RO_FAIL ((Result)(22 | (1 << 9)))   // a failure under ro module 22
 #define RO_NOT_NRO ((Result)0x816)           // the SDK's result for an image without NRO0 (sdk+0x3471e8)
-#define RO_SYMBOL_NOT_FOUND ((Result)0xa16)  // LookupModuleSymbol(base) when the module or symbol is absent
 static pthread_mutex_t g_ro_mu = PTHREAD_MUTEX_INITIALIZER;   // the SDK holds g_RoLock over a load as well
 
-HLE_FORCE("_ZN2nn2ro10InitializeEv", "connect to the ldr:ro service; the host has none, symbol lookups search the loaded modules directly", Result, h_ro_Initialize, void) { LOG("init takeover: ro::Initialize (no-op)"); dm_thread_service_connect(); return 0; }
-
-// The SDK's rtld lists are empty when the host loads the modules. Answer address lookups from the same module table the host uses to relocate them.
-HLE_FORCE("_ZN2nn2ro21GetModuleAddressRangeEPmS1_m", "find the loaded guest module containing an address", bool, h_ro_GetModuleAddressRange,
-          uintptr_t *out_base, size_t *out_size, uintptr_t address) {
-    module_t *m = module_of((const void *)address);
-    if (!m || !m->loaded || address - (uintptr_t)m->base >= m->guest_size) return false;
-    *out_base = (uintptr_t)m->base;
-    *out_size = m->guest_size;
-    return true;
-}
-
-HLE_FORCE("_ZN2nn2ro18LookupModuleSymbolEPmmPKc", "look up a definition in the module at this exact base", Result, h_ro_LookupModuleSymbolAtBase,
-          uintptr_t *out, uintptr_t base, const char *name) {
-    void *p = name ? guest_module_sym(base, name) : NULL;
-    if (!p) return RO_SYMBOL_NOT_FOUND;
-    *out = (uintptr_t)p;
-    return 0;
-}
+HLE_FORCE("_ZN2nn2ro10InitializeEv", "connect to the ldr:ro service; the host has none, symbol lookups search the loaded modules directly", Result, h_ro_Initialize, void) { LOGQ(hle, "init takeover: ro::Initialize (no-op)"); dm_thread_service_connect(); return 0; }
 
 HLE_FORCE("_ZN2nn2ro12LookupSymbolEPmPKc", "look up a definition by name in the loaded modules", Result, h_ro_LookupSymbol, uintptr_t *out, const char *name) {
     void *p = name ? guest_sym(name) : NULL;
-    static int n; if (n++ < 40) LOG("ro::LookupSymbol %s → %p", name ? name : "(null)", p);
+    static int n; if (n++ < 40) LOGQ(hle, "ro::LookupSymbol %s → %p", name ? name : "(null)", p);
     if (!p) { static int red; if (!red++) LOG("[RED] ro::LookupSymbol cannot find %s (first case)", name ? name : "(null)"); return RO_FAIL; }
     if (out) *out = (uintptr_t)p;
     return 0;
@@ -54,7 +34,7 @@ HLE_FORCE("_ZN2nn2ro18LookupModuleSymbolEPmPKNS0_6ModuleEPKc", "look up a defini
     module_t *m = module_from(mod); void *p = m && name ? module_sym(m, name) : NULL;
     // A name the loaded module does not define fails on Horizon too (ldr:ro's not-found result), and games probe for one: Portal's Source engine asks each module for BuiltDebug, which
     // only its debug builds define. Only a module the host does not know is wrong
-    if (!p && m) { static int n; if (n++ < 8) LOG("ro::LookupModuleSymbol %s: not defined in that module (failure, as on Horizon)", name ? name : "(null)"); return RO_FAIL; }
+    if (!p && m) { static int n; if (n++ < 8) LOGQ(hle, "ro::LookupModuleSymbol %s: not defined in that module (failure, as on Horizon)", name ? name : "(null)"); return RO_FAIL; }
     if (!p) { static int red; if (!red++) LOG("[RED] ro::LookupModuleSymbol %s: not a loaded module", name ? name : "(null)"); return RO_FAIL; }
     if (out) *out = (uintptr_t)p;
     return 0;
@@ -79,18 +59,18 @@ HLE_FORCE("_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi", "load an NRO rewritten o
     // rom:/nro/EOSSDK-Switch-Shipping.nro for Epic-account cross-save (Auth, Connect, PlayerDataStorage), which the host cannot serve; the real SDK would at best fail its login and at
     // worst wait on time-outs or contact Epic's servers. Refused, the game's EOS_Platform_Create stays a stub, it logs "[EOS] Failed to create platform" and plays offline with local
     // saves, as before the host loaded NROs. The pack leaves such an NRO out (a "refused" row in nro.tsv); an older nro.tsv that has it is caught by the export below
-    if (nro_refused(sha)) { LOG("ro::LoadModule: refused %s… (%u bytes): an online SDK (Epic Online Services), not loaded; the game plays offline", hx, n); return RO_FAIL; }
+    if (nro_refused(sha)) { LOGQ(hle, "ro::LoadModule: refused %s… (%u bytes): an online SDK (Epic Online Services), not loaded; the game plays offline", hx, n); return RO_FAIL; }
     pthread_mutex_lock(&g_ro_mu);
     module_t *m = nro_find(sha);
     if (!m) { pthread_mutex_unlock(&g_ro_mu); LOG("[RED] ro::LoadModule: no rewritten NRO with SHA-256 %s… (%u bytes): it is not in the patched modules' nro.tsv", hx, n); return RO_FAIL; }
-    if (module_sym(m, "EOS_Platform_Create")) { pthread_mutex_unlock(&g_ro_mu); LOG("ro::LoadModule: refused %s (%s…): an online SDK (Epic Online Services), not loaded; the game plays offline", m->name, hx); return RO_FAIL; }
+    if (module_sym(m, "EOS_Platform_Create")) { pthread_mutex_unlock(&g_ro_mu); LOGQ(hle, "ro::LoadModule: refused %s (%s…): an online SDK (Epic Online Services), not loaded; the game plays offline", m->name, hx); return RO_FAIL; }
     if (m->loaded) { pthread_mutex_unlock(&g_ro_mu); LOG("[RED] ro::LoadModule: %s (%s…) is loaded already", m->name, hx); return RO_FAIL; }
     if (m->nro_size != n) LOG("[RED] ro::LoadModule: %s is %u bytes, nro.tsv says %u", m->name, n, m->nro_size);
     nro_load(m);
     ro_module *rm = mod;
     if (rm) { rm->module = m; rm->state = 1; rm->image = image; rm->buffer = buf; }
     pthread_mutex_unlock(&g_ro_mu);
-    LOG("ro::LoadModule %s (SHA-256 %s…, %u bytes, buffer %#zx, bind %s): init %s", m->name, hx, n, size, flag & 1 ? "now" : "lazy", m->init ? "called" : "none");
+    LOGQ(hle, "ro::LoadModule %s (SHA-256 %s…, %u bytes, buffer %#zx, bind %s): init %s", m->name, hx, n, size, flag & 1 ? "now" : "lazy", m->init ? "called" : "none");
     if (m->init) ((void (*)(void))(m->base + m->init))();   // as RoModule::CallInit: the module's _init (registers it and runs its init_array)
     return 0;
 }
@@ -122,8 +102,8 @@ HLE_FORCE("_ZN2nn2ro18RegisterModuleInfoEPNS0_16RegistrationInfoEPKv", "register
     for (uint32_t i = 0; i < cnt; i++) refused += nro_refused(r + off + 32 * i);
     // An NRR that registers only online SDKs the host refuses (Hades and Hades II: game.nrr with the one EOS SDK hash) fails as every registration did before the host loaded NROs,
     // so such a game takes the path it took then (it never asked for the module)
-    if (cnt && refused == cnt) { LOG("ro::RegisterModuleInfo: refused an NRR that registers only online SDKs (%u hashes), as before NROs were loaded; the game plays offline", cnt); return RO_FAIL; }
-    static int n; if (n++ < 20) LOG("ro::RegisterModuleInfo: NRR with %u hashes", cnt);
+    if (cnt && refused == cnt) { LOGQ(hle, "ro::RegisterModuleInfo: refused an NRR that registers only online SDKs (%u hashes), as before NROs were loaded; the game plays offline", cnt); return RO_FAIL; }
+    static int n; if (n++ < 20) LOGQ(hle, "ro::RegisterModuleInfo: NRR with %u hashes", cnt);
     (void)info;
     return 0;
 }

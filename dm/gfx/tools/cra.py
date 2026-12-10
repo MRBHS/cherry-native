@@ -300,21 +300,30 @@ def head(f, entry):   # the first block of a file, unscrambled: its magic, to le
 
 def narc_members(d, where='NARC'):
     if d[:4] != b'NARC': raise Error(f'{where}: not a NARC')
+    if len(d) < 0x10: raise Error(f'{where}: a header past the end')
     o, n = struct.unpack_from('<HH', d, 0xc); secs = {}
     for _ in range(n):
         if o + 8 > len(d): raise Error(f'{where}: a section past the end')
         s = struct.unpack_from('<I', d, o + 4)[0]; secs[d[o:o + 4]] = o; o += s
     if b'BTAF' not in secs or b'GMIF' not in secs: raise Error(f'{where}: no BTAF or GMIF')
     fat = secs[b'BTAF']; data = secs[b'GMIF'] + 8
+    if fat + 12 > len(d): raise Error(f'{where}: the file table past the end')
+    count = struct.unpack_from('<I', d, fat + 8)[0]
+    if fat + 12 + 8 * count > len(d): raise Error(f'{where}: the file table\'s {count} entries past the end')
     out = []
-    for i in range(struct.unpack_from('<I', d, fat + 8)[0]):
+    for i in range(count):
         a, b = struct.unpack_from('<II', d, fat + 12 + 8 * i)
         if not data + a <= data + b <= len(d): raise Error(f'{where}: member {i} past the end')
         out.append(d[data + a:data + b])
     return out
 
 
-def lz_undo(d, at):   # kinds 0x50 and 0x60 (nro0+0x1237f04): flag bytes, each negated and read from its high bit (1 a match, 0 a literal); a flag byte 0 is 8 literals; a distance 0 ends
+def lz_undo(d, at):
+    try: return _lz_undo(d, at)
+    except IndexError: raise Error('an LZ stream past the end') from None
+
+
+def _lz_undo(d, at):   # kinds 0x50 and 0x60 (nro0+0x1237f04): flag bytes, each negated and read from its high bit (1 a match, 0 a literal); a flag byte 0 is 8 literals; a distance 0 ends
     out = bytearray(); n = len(d)
     while at < n:
         f = d[at]; at += 1
@@ -343,20 +352,32 @@ def zstd_mod():
     return zstd
 
 
+LZ4_RATIO = 255   # an LZ4 block unpacks to at most about 255 times its size
+
+
 def undo(d):
     """A member, unpacked by the kind in its first byte, as the game does (nro0+0x1237c80). Anything else is the member itself"""
     if not d: return d
     k = d[0]
     if k == 0x4d and d[:4] == b'MMMM':   # chunks of any kind: u32 total, u32 count, u32 length of each, 16-aligned
+        if len(d) < 12: raise Error('MMMM chunks: a header past the end')
         total, n = struct.unpack_from('<II', d, 4)
+        if 12 + 4 * n > len(d): raise Error(f'MMMM chunks: {n} lengths past the end')
         at = (12 + 4 * n + 15) & ~15
         out = []
         for i in range(n):
             s = struct.unpack_from('<I', d, 12 + 4 * i)[0]
             out.append(undo(d[at:at + s])); at += (s + 15) & ~15
         return b''.join(out)
-    if k == 0x94 and len(d) >= 8: return lz4.block.decompress(d[8:], uncompressed_size=struct.unpack_from('<I', d, 4)[0])
-    if k == 0x5a and d[:4] == b'Z\0\0\0': return zstd_mod().decompress(d[8:])
+    if k == 0x94 and len(d) >= 8:
+        size = struct.unpack_from('<I', d, 4)[0]
+        if size > LZ4_RATIO * (len(d) - 8): raise Error(f'an LZ4 member of {len(d) - 8} bytes said to unpack to {size}')
+        try: return lz4.block.decompress(d[8:], uncompressed_size=size)
+        except lz4.block.LZ4BlockError as e: raise Error(f'an LZ4 member that does not unpack: {e}') from None
+    if k == 0x5a and d[:4] == b'Z\0\0\0':
+        zstd = zstd_mod()
+        try: return zstd.decompress(d[8:])
+        except zstd.ZstdError as e: raise Error(f'a zstd member that does not unpack: {e}') from None
     if k == 0x50 and len(d) >= 8: return lz_undo(d, 8)
     if k == 0x60 and len(d) >= 4: return lz_undo(d, 4)
     if k in (0x70, 0x80) and len(d) >= 0x10: return d[0x10:]

@@ -77,7 +77,7 @@ static void oot_foliage_gate(uint64_t *r, int param) {
     if (atomic_exchange_explicit(&g_logged_pct, pct, memory_order_relaxed) != pct) atomic_store_explicit(&g_logged, 0, memory_order_relaxed);
     unsigned bit = 1u << (f / 4 - F_LOWTREE / 4);
     if (!(atomic_fetch_or_explicit(&g_logged, bit, memory_order_relaxed) & bit))
-        LOG("oot foliage: %s %.1f -> %.1f (%d %%)", field_name(f), v, nv, pct);
+        LOGQ(misc, "oot foliage: %s %.1f -> %.1f (%d %%)", field_name(f), v, nv, pct);
 }
 
 __attribute__((constructor)) static void oot_foliage_attach(void) { gate_obs_set(OBS_OOT_FOLIAGE, oot_foliage_gate); }

@@ -5,3 +5,8 @@ out/
 local.properties
 *.iml
 .idea/
+
+/bundled_drivers/
+# dev/peanuts/build is a source package, not a build dir (PR #2 by MRBHS)
+!src/main/java/dev/peanuts/build/
+!src/jvmtest/java/dev/peanuts/build/

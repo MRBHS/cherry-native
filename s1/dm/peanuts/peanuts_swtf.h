@@ -12,8 +12,16 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef NX_VK_MALI   // Cherry flavors: the Mali build's Switch 1 replay
+#include "../gfx/vk_android_mali/vka_pwlist.h"
+#else
 #include "../gfx/vk_android/vka_pwlist.h"
+#endif
+#ifdef NX_VK_MALI   // Cherry flavors: the Mali build's Switch 1 replay
+#include "../gfx/vk_android_mali/vka_tf.h"
+#else
 #include "../gfx/vk_android/vka_tf.h"
+#endif
 #include "peanuts_swhot.h"
 
 #define PN_SWTF_MAX 64

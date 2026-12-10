@@ -39,6 +39,24 @@ final class PipelineCaches {
         if(export)i.putExtra(Intent.EXTRA_TITLE,g.titleId+"-Evolved-Pipelines.epc");
         a.startActivityForResult(i,export?EXPORT:IMPORT);
     }
+    /** 342: deletes the game's driver pipeline caches (vk_pipelines*.bin) and prewarm key lists (vk_pipelines.keys and its community files). A prewarm
+     *  key whose shader the driver's compiler cannot take (Pokémon Sword on a Mali-G720) crashed every start until they were removed; the next start
+     *  builds them again. The pack's shader library is kept. */
+    static void clear(Activity a,Game g){
+        new AlertDialog.Builder(a).setTitle(Words.s("clear_shader_cache","Clear shader cache"))
+            .setMessage(Words.s("clear_shader_cache_msg","Delete this game's pipeline cache and prewarm list? The next start compiles its shaders again (slower first loading)."))
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(android.R.string.ok,(d,w)->IO.execute(()->{
+                String msg;
+                if(running(a)) msg=Words.s("clear_shader_cache_running","Stop the running game first");
+                else{
+                    int n=0; File dir=local(a,g.titleId).getParentFile(); File[] fs=dir==null?null:dir.listFiles();
+                    if(fs!=null)for(File f:fs)if(f.isFile() && f.getName().startsWith("vk_pipelines") && f.delete())n++;
+                    msg=Words.s("clear_shader_cache_done","Shader cache cleared")+" ("+n+")";
+                }
+                String t=msg;a.runOnUiThread(()->Toast.makeText(a,t,Toast.LENGTH_LONG).show());
+            })).show();
+    }
     static boolean running(Context a){
         ActivityManager am=(ActivityManager)a.getSystemService(Context.ACTIVITY_SERVICE);
         List<ActivityManager.RunningAppProcessInfo> ps=am.getRunningAppProcesses();

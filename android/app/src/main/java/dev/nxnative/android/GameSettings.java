@@ -468,6 +468,7 @@ final class GameSettings {
                 (b,on) -> a.getSharedPreferences("pipeline-preload", 0).edit().putInt(id+".native257", on ? 0 : 1).apply()));
         options.add(new Ui.Setting(a, "↓", Tx.s(R.string.ui_import_pipeline_keys), view -> PipelineCaches.pick(a, g, false)).chevron(a));
         options.add(new Ui.Setting(a, "↑", Tx.s(R.string.ui_export_pipeline_keys), view -> PipelineCaches.pick(a, g, true)).chevron(a));
+        options.add(new Ui.Setting(a, "🧹", Words.s("clear_shader_cache", "Clear shader cache"), view -> PipelineCaches.clear(a, g)).chevron(a));   // 342
         if ("0400486024DEC000".equals(id)) {
             options.add(new Ui.Setting(a, "◐", Tx.s(R.string.ui_presentation_sharpness), view -> {
                 String key = Prefs.gameKey("present_fsr_sharp", id);
@@ -586,9 +587,12 @@ final class GameSettings {
         if (ShaderLibs.layerCovers(id, null)) advanced.add(layerSwitch(a, g, again));   // (a Switch 2 title: the layer serves NVN2 programs only)
         advanced.add(new Ui.Setting(a, "💾", Tx.s(R.string.game_ram_saver), null).toggle(a, Prefs.ramSaver(a, id), (b, on) -> { Prefs.ramSaver(a, id, on); if (!on) Prefs.ramSaverStrong(a, id, false); })
                 .says(Tx.s(R.string.game_texture_data_in_a_file), Tx.s(R.string.game_texture_data_in_compressed_ram)));
-        // The second level: the host reads DM_VK_RAM_SAVER=2 (GameActivity). It includes the first, so turning it on turns RAM saver on (the stored "ram_saver" stays a plain boolean)
-        advanced.add(new Ui.Setting(a, "🗜️", Tx.s(R.string.game_ram_saver_strong), null).toggle(a, Prefs.ramSaverStrong(a, id), (b, on) -> { Prefs.ramSaverStrong(a, id, on); if (on) Prefs.ramSaver(a, id, true); })
-                .says(Tx.s(R.string.game_ram_saver_strong_on), Tx.s(R.string.game_ram_saver_strong_off)));
+        {   // 341: Texture detail (Asterwake: DM_VK_TEX_SOFT / DM_VK_TEX_SOFT_LEVELS): the game's profile, Full, Softer (one finest level left out) or Softest (two)
+            String[] tn = {Words.s("tex_detail_full", "Full"), Words.s("tex_detail_softer", "Softer"), Words.s("tex_detail_softest", "Softest")};
+            String tk = Prefs.gameKey("tex_detail", id); int tv = Prefs.of(a).getInt(tk, -1);
+            advanced.add(new Ui.Setting(a, "\uD83E\uDDF1", Words.s("tex_detail", "Texture detail"), v -> ownChoice(a, g, Words.s("tex_detail", "Texture detail"), tn, tv, Words.s("tex_detail_profile", "Game profile"),
+                    w -> Prefs.of(a).edit().putInt(tk, w < 0 ? -1 : w).commit(), again)).value(tv < 0 ? Words.s("tex_detail_profile", "Game profile") : tn[Math.min(2, tv)]).chevron(a));
+        }
         advanced.add(new Ui.Setting(a, "⚡", Tx.s(R.string.common_use_fast_cores), null).toggle(a, Prefs.pinThreads(a, id), (b, on) -> Prefs.pinThreads(a, id, on))
                 .says(Tx.s(R.string.game_busy_threads_off_the_small), Tx.s(R.string.game_android_places_the_threads)));
         advanced.add(new Ui.Setting(a, "⏸️", Tx.s(R.string.game_pause_on_return), v -> ownChoice(a, g, Tx.s(R.string.game_pause_on_return), new String[] {Tx.s(R.string.game_on), Tx.s(R.string.game_off)},

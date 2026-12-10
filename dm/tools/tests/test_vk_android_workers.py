@@ -26,7 +26,8 @@ except ImportError:
 # The fixture build: the parent and each worker run this file (Pool runs it by its path as the real tool runs itself). It defines what vk_android_build.py's worker
 # section uses (loc, packs, PS_INPUTS, PAIRS, STAGE_OF, run_batch, stopped, progress, ...) and takes that section from the tool's source
 FIXTURE = textwrap.dedent('''
-    import ast, json, os, signal, sys, threading, time
+    import ast, collections, heapq, json, os, signal, sys, threading, time
+    import concurrent.futures as cf
     E = os.environ
     TOOL, dm_dir, RES, w = E['FIX_TOOL'], E['FIX_PKG'], E['FIX_RES'], E['FIX_W']
     WORKER = globals().get('VK_BUILD_WORKER')
@@ -76,7 +77,7 @@ FIXTURE = textwrap.dedent('''
                 or (worker_block and isinstance(n, ast.If) and isinstance(n.test, ast.Name) and n.test.id == 'WORKER')]
         exec(compile(ast.Module(body=body, type_ignores=[]), TOOL, 'exec'), globals())
     _take({'Stop', 'worker_message'}, worker_block=True)   # a worker serves here and ends
-    _take({'WORKER_SETUP', 'WORKER_RUN', 'WorkerSetupFailed', 'Pool', 'POOL', 'pool_for', 'close_pool'})
+    _take({'WORKER_SETUP', 'WORKER_RUN', 'WorkerSetupFailed', 'Pool', 'POOL', 'pool_for', 'close_pool', 'Threads', 'run_graph'})
 
     signal.signal(signal.SIGINT, signal.default_int_handler)
     for name in sorted({v[0] for v in MAP.values()}):
@@ -84,11 +85,26 @@ FIXTURE = textwrap.dedent('''
         offs = [i for i in range(0, len(d), 8)] + [len(d)]
         packs[name] = (os.open(p, os.O_RDONLY), offs)
     BATCH = int(E['FIX_BATCH'])
+    def read_inputs(k):   # a pixel shader's inputs from its result file, as the tool's parent takes them from the result heads
+        if os.path.exists(os.path.join(RES, k)): PS_INPUTS[k] = set(bytes.fromhex(open(os.path.join(RES, k)).read().split()[0])[:3])
     try:
+        if E.get('FIX_GRAPH'):   # translate_live's graph: the vertex shaders listed first, each waiting for its pixel shaders
+            seq = sorted(MAP, key=lambda k: STAGE_OF[k] != 'vs')
+            waits = {k: PAIRS.get(k, []) for k in MAP if STAGE_OF[k] == 'vs'}
+            seen = []
+            def before(k):
+                if STAGE_OF[k] == 'vs':
+                    for p in PAIRS.get(k, ()): read_inputs(p)
+            ex = pool_for(len(seq)) or Threads(NJ)
+            try: run_graph(seq, waits, ex, before, lambda done: seen.append(len(done)), ex.n * ex.t)   # (cap: every worker slot, as translate_live with many translator calls)
+            finally:
+                if isinstance(ex, Threads): ex.close()
+            assert seen == list(range(1, len(seq) + 1)), seen
+            print('built', flush=True); sys.exit(0)
         for phase in ([k for k in MAP if STAGE_OF[k] != 'vs'], [k for k in MAP if STAGE_OF[k] == 'vs']):
             if phase and STAGE_OF[phase[0]] == 'vs':   # the pixel shaders' inputs from their result files, as the tool's parent takes them from the result heads
                 for k in MAP:
-                    if STAGE_OF[k] == 'ps' and os.path.exists(os.path.join(RES, k)): PS_INPUTS[k] = set(bytes.fromhex(open(os.path.join(RES, k)).read().split()[0])[:3])
+                    if STAGE_OF[k] == 'ps': read_inputs(k)
             batches = [phase[i:i + BATCH] for i in range(0, len(phase), BATCH)]
             pool = pool_for(-(-len(MAP) // BATCH))
             if pool: pool.run(batches, True)
@@ -203,10 +219,22 @@ class Workers(unittest.TestCase):
         exp = self.expected(ps, vs, 60, 0)
         for k in done: self.assertEqual(self.results()[k], exp[k])   # what was written is whole
 
+    def test_graph_sends_a_vertex_shader_after_its_pixel_shaders(self):
+        m, pairs, ps, vs = self.package(14, 9)
+        for procs in (3, 1):   # the workers, and this process's threads
+            with self.subTest(procs=procs):
+                for f in (self.tmp / 'res').iterdir():
+                    if f.is_file(): f.unlink()
+                r = self.run_fixture(self.env(m, pairs, FIX_GRAPH=1, FIX_PROCS=procs, FIX_XLATE_J=2))
+                self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+                self.assertEqual('shader workers' in r.stdout, procs > 1)
+                self.assertEqual(self.results(), self.expected(ps, vs, 14, 9))
+                self.assertEqual(sum(int(l.split()[1]) for l in r.stdout.splitlines() if l.startswith('progress')), 23)   # each shader counted once
+
     def test_messages(self):
         src = TOOL.read_text()
         self.assertIn("def worker_message(kind, n, text=''): return json.dumps([kind, n, text])", src)
-        self.assertIn('self.jobs.put(json.dumps([sent, b, where, ps_in]))', src)   # [n, batch, {key: [file, record, offset, length]}, {pixel shader: inputs} or None]
+        self.assertIn('self.jobs.put(json.dumps([n, b, where, ps_in]))', src)   # [n, batch, {key: [file, record, offset, length]}, {pixel shader: inputs} or None]
 
 
 if __name__ == '__main__':

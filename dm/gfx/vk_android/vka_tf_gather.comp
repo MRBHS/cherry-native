@@ -1,0 +1,51 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define TF_GLSL
+#include "vka_tf_index.h"
+
+// Regenerate in this directory with glslangValidator -V --target-env vulkan1.1
+// -Os -g0 --vn tf_gather_spv -o vka_tf_gather_spv.h vka_tf_gather.comp.
+// Both headers have the layout used by vka_tf_spv. The private job's live
+// instance count starts at zero. Only a vertex of the first instance can set
+// it to one, so a render condition which suppressed the draw suppresses all
+// guest writes, including the indirect arguments of a capture with no room.
+struct Job {
+    uint offset[4], args[4], liveOffset[4], liveArgs[4];
+    uint first, per, baseInstance, requested, primitive, capacity[4], prefix[4];
+};
+layout(local_size_x=64) in;
+layout(std430, binding=0) readonly buffer Scratch { Job capture; uint indices[]; };
+layout(std430, binding=1) buffer Queue { Job job; };
+layout(std430, binding=2) writeonly buffer Stream { uint dst[]; };
+layout(push_constant) uniform Params { uint stride[4], stream, baseVertex; };
+
+void main() {
+    if (capture.liveArgs[1] == 0) return;
+    uint limit = job.requested;
+    for (uint i = 0; i < 4; i++)
+        if (stride[i] != 0) limit = min(limit, tf_room(job.capacity[i], job.offset[i], stride[i]));
+    limit = tf_whole(limit, job.primitive);
+    uint id = gl_GlobalInvocationID.x;
+    if (id == 0) {
+        job.liveOffset[stream] = job.offset[stream] + limit * stride[stream];
+        // One dispatch per active stream keeps this kernel within three SSBO
+        // bindings even for four streams. Only the first owns the indirect args.
+        bool first = true;
+        for (uint i = 0; i < stream; i++) first = first && stride[i] == 0;
+        if (first) {
+            job.liveArgs[0] = job.args[0] + limit;
+            job.liveArgs[1] = 1;
+            job.liveArgs[2] = 0;
+            job.liveArgs[3] = 0;
+        }
+    }
+    uint words = stride[stream] / 4;
+    for (uint i = id; i < limit; i += gl_NumWorkGroups.x * gl_WorkGroupSize.x) {
+        uint slot = tf_gather_slot(i / job.per, capture.per, indices[i % job.per], baseVertex, capture.first);
+        // The vertex shader addresses scratch from word zero. indices[] starts
+        // immediately after its header, so subtract those words from its prefix.
+        uint src = capture.prefix[stream] - TF_HEADER_WORDS + slot * words;
+        uint outWord = job.prefix[stream] + job.offset[stream] / 4 + i * words;
+        for (uint j = 0; j < words; j++) dst[outWord + j] = indices[src + j];
+    }
+}

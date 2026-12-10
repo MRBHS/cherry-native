@@ -65,10 +65,10 @@ static void run_case(id<MTLLibrary> lib, int tiled, int views, int samples) {
     NVNcommandHandle handle = h_nvnCommandBufferEndRecording((NVNcommandBuffer *)&cmd);
     // The API objects can change after recording. The record owns their descriptors.
     memset(&rs, 0, sizeof rs); memset(&rd, 0, sizeof rd); sv.min_layer = dv.min_layer = 0;
-    uint8_t *record = nvn_rec_linear(handle, NULL);
+    const uint8_t *record = (const uint8_t *)handle;   // nvnCommandBufferEndRecording's handle is the record's start
     state_reset(); memset(&R, 0, sizeof R); mtl_sub_begin(); mtl_exec(record);
     CHECK(mtl_wait(mtl_sub_commit(), 5000000000ull), "resolve submission completed");
-    CHECK(!mtl_last_commit_error(), "resolve has no Metal error"); free(record);
+    CHECK(!mtl_last_commit_error(), "resolve has no Metal error");
     id<MTLBuffer> out = [g_dev newBufferWithLength:256*d.arrayLength options:MTLResourceStorageModeShared];
     CHECK(out != nil, "readback buffer allocated"); if (!out) abort();
     cb = [q commandBuffer]; id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];

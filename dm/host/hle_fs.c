@@ -149,6 +149,22 @@ static int dm_fs_test_fail(const char *pt) {
 }
 static int in_txn_dir(const char *hp) { return save_txn_from_path(hp); }
 static int rm_tree(const char *p);
+// A leftover of an earlier transaction (.work, .new, .re) goes before its name is used again. One that cannot be deleted is renamed to <path>.stale-<n> instead: the
+// transaction needs the name, not the bytes, and a rename needs only the folder the save is in. Android: a save copied in over adb belongs to `shell`, and the app may
+// not delete the files in its folders; the version the first commit swapped out then stayed as .new, every later commit was refused, and the next start mounted the
+// save read-only (docs/reference/services.md "A leftover the app cannot delete made the save read-only"). 0, or -1 with rm_tree's errno when it can be neither deleted nor renamed
+static int clear_leftover(const char *p) {
+    if (access(p, F_OK) || !rm_tree(p)) return 0;
+    int e = errno; char aside[1200];
+    for (int n = 0; n < 100; n++) {
+        snprintf(aside, sizeof aside, "%s.stale-%d", p, n);
+        if (!access(aside, F_OK)) continue;
+        if (rename(p, aside)) break;
+        LOG("[RED] save transaction: %s could not be deleted (errno=%d): renamed to %s so that saving goes on; nothing uses it any more and it can be deleted by hand", p, e, aside);
+        return 0;
+    }
+    errno = e; return -1;
+}
 // Commit durability. A commit's new version is a fresh copy (.new); the swap that makes it the save is a rename (or, on shared storage, a journal of renames whose marker
 // is fsynced). Without the copy's data on the storage first, a power loss or a forced restart (the phone held off, a kernel reset) after the swap could leave the save as
 // files of the right names and sizes with their data never written: zeros, or nothing. So every file and folder of .new is fsynced before the swap, and the folder holding
@@ -179,13 +195,13 @@ static int swap_journal_left(const char *b) {
 static romfs_img *img_open(const char *path) {
     if (nup_is_spec(path)) {
         char why[256] = ""; romfs_img *m = nup_image_open(path, why, sizeof why);
-        if (m) LOG("fs NUP %s: %llu entries, %llu compressed files (decompressed when opened, cache %llu MiB)", path, (unsigned long long)m->n,
+        if (m) LOGQ(fs, "fs NUP %s: %llu entries, %llu compressed files (decompressed when opened, cache %llu MiB)", path, (unsigned long long)m->n,
                    (unsigned long long)((nup_aux *)m->aux)->nz, (unsigned long long)(((nup_aux *)m->aux)->budget >> 20));
         else LOG("[RED] fs NUP %s: %s (errno=%d)", path, why, errno);
         return m;
     }
     romfs_img *m = romfs_image_open(path);
-    if (m) LOG("fs RomFS image %s: %llu entries", path, (unsigned long long)m->n);
+    if (m) LOGQ(fs, "fs RomFS image %s: %llu entries", path, (unsigned long long)m->n);
     else LOG("[RED] fs RomFS image %s is not a complete image (copied in part? errno=%d)", path, errno);
     if (m && m->damaged) LOG("[RED] fs RomFS image %s: damaged files %llu: the image marks them as failing a hash check when it was made; a crash or a wrong picture may come from their bytes", path, (unsigned long long)m->damaged);
     return m;
@@ -280,8 +296,8 @@ static Result mount_ex(const char *name, const char *dir, int ro, int txn, int s
         // A journal the recovery could not finish (its [RED] line says why) still names <save>.new: clearing that copy below would leave the save as the half-swapped
         // mix for good. Both stay as they are, and the save mounts read-only
         if (swap_journal_left(dir)) { errno = EBUSY; why = "an unfinished save swap journal is left beside it (the line above says why; the save and its .new are kept as they are)"; }
-        else if (!access(work, F_OK) && rm_tree(work)) why = "cannot clear the work directory left over from last time";
-        else if (!access(neu, F_OK) && rm_tree(neu)) why = "cannot clear the .new left over from last time";
+        else if (clear_leftover(work)) why = "cannot clear the work directory left over from last time";
+        else if (clear_leftover(neu)) why = "cannot clear the .new left over from last time";
         else if (dm_fs_test_fail("mountclone") || plat_clone_tree(dir, work))   // ENOTSUP: HFS+ and exFAT can neither clone nor swap directories (RENAME_SWAP), so no transaction can work on them
             why = errno == ENOTSUP ? "the save folder's filesystem cannot clone directories (save transactions need APFS: set DM_SAVE to a folder on an APFS volume)" : "cloning the work directory failed";
         if (why) { txn_err = errno ? errno : EIO; g_mnt[s].ro = 1; strlcpy(g_mnt[s].dir, dir, sizeof g_mnt[0].dir);
@@ -314,7 +330,7 @@ static Result mount_ex(const char *name, const char *dir, int ro, int txn, int s
     pthread_mutex_unlock(&g_lock);
     if (txn_err) front_save_failed(txn_err);
     if (!ro && !txn) mkdir(dir, 0755);
-    LOG("fs mount %s: → %s%s%s%s", name, shown, ro || txn_err ? " (read-only)" : txn ? " (transactional save: work directory, swapped in atomically on Commit)" : "", ov ? " (overlay first)" : "", reused ? " (an unmounted entry taken again)" : "");
+    LOGQ(fs, "fs mount %s: → %s%s%s%s", name, shown, ro || txn_err ? " (read-only)" : txn ? " (transactional save: work directory, swapped in atomically on Commit)" : "", ov ? " (overlay first)" : "", reused ? " (an unmounted entry taken again)" : "");
     return RES_OK;
 }
 static Result mount(const char *name, const char *dir, int ro) { return mount_ex(name, dir, ro, 0, 0); }
@@ -334,7 +350,7 @@ static Result mount_aoc(const char *name, const char *dir) {
         if (back >= 0) {
             strlcpy(g_mnt[back].name, name, sizeof g_mnt[0].name); g_mnt[back].released = 0;
             pthread_mutex_unlock(&g_lock);
-            LOG("fs mount %s: → %s (read-only, the entry it had before its unmount)", name, dir);
+            LOGQ(fs, "fs mount %s: → %s (read-only, the entry it had before its unmount)", name, dir);
             return RES_OK;
         }
         pthread_mutex_unlock(&g_lock);
@@ -354,7 +370,7 @@ static int aoc_release(const char *name) {
         if (g_mnt[i].aoc && mnt_named(&g_mnt[i], name)) {
             g_mnt[i].released = 1;
             pthread_mutex_unlock(&g_lock);
-            LOG("fs unmount %s: add-on content released (%s)", name, g_mnt[i].dir);
+            LOGQ(fs, "fs unmount %s: add-on content released (%s)", name, g_mnt[i].dir);
             return 1;
         }
     pthread_mutex_unlock(&g_lock);
@@ -657,7 +673,7 @@ HLE_FORCE("_ZN2nn2fs31QueryMountAddOnContentCacheSizeEPmi", "fsp-srv; add-on con
 HLE_FORCE("_ZN2nn2fs17MountAddOnContentEPKciPvm", "fsp-srv; add-on content → DM_AOC_DIR/<index> (read-only)", Result, h_fs_MountAoc, const char *name, int index, void *cache, size_t sz) {
     (void)cache; (void)sz; char dir[1024];
     if (!aoc_dir(dir, sizeof dir, index)) {
-        LOG("fs mount add-on content %s: index %d does not exist (DM_AOC_DIR=%s)", name, index, getenv("DM_AOC_DIR") ? getenv("DM_AOC_DIR") : "unset");
+        LOGQ(fs, "fs mount add-on content %s: index %d does not exist (DM_AOC_DIR=%s)", name, index, getenv("DM_AOC_DIR") ? getenv("DM_AOC_DIR") : "unset");
         return RES_TARGET_NOT_FOUND;
     }
     return mount_aoc(name, dir);   // mount_ex logs it; files that no longer open answer "target not found" (soft), never a FATAL
@@ -726,7 +742,7 @@ HLE_FORCE("_ZN2nn2fs20ReadCacheStorageListEPiPNS0_16CacheStorageInfoENS0_22Cache
           int *n, void *info, uint64_t h, int max) { (void)info; (void)h; (void)max; *n = 0; return RES_OK; }
 HLE_FORCE("_ZN2nn2fs21CloseCacheStorageListENS0_22CacheStorageListHandleE", "fsp-srv; cache storage list", void, h_fs_CloseCacheList, uint64_t h) { (void)h; }
 HLE_FORCE("_ZN2nn2fs18CreateCacheStorageEill", "fsp-srv; cache storage → host directory", Result, h_fs_CreateCache, int index, int64_t size, int64_t journal) {
-    char b[1100]; LOG("fs create cache storage %d (%lld bytes, journal %lld) → %s", index, (long long)size, (long long)journal, cache_dir(index, b, sizeof b)); mkdir(b, 0755); return RES_OK;
+    char b[1100]; cache_dir(index, b, sizeof b); LOGQ(fs, "fs create cache storage %d (%lld bytes, journal %lld) → %s", index, (long long)size, (long long)journal, b); mkdir(b, 0755); return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs17MountCacheStorageEPKci", "fsp-srv; cache storage → host directory", Result, h_fs_MountCache, const char *name, int index) {
     char b[1100]; cache_dir(index, b, sizeof b); mkdir(b, 0755); return mount(name, b, 0);
@@ -751,7 +767,7 @@ HLE_FORCE("_ZN2nn2fs16GetFreeSpaceSizeEPlPKc", "fsp-srv; free space of a mount: 
     (void)path; if (out) *out = 256 << 20; return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs14ExtendSaveDataERKNS_7account3UidEll", "fsp-srv; extend save data: the host directory has no size limit", Result, h_fs_ExtendSave, const void *uid, int64_t size, int64_t journal) {
-    (void)uid; LOG("fs extend save data to %lld bytes (journal %lld): nothing to do", (long long)size, (long long)journal); return RES_OK;
+    (void)uid; LOGQ(save, "fs extend save data to %lld bytes (journal %lld): nothing to do", (long long)size, (long long)journal); return RES_OK;
 }
 // Each user's save directory (hle_account.c dm_account_save_dir): the first user's (the fixed Uid every earlier run had) is DM_SAVE, so its save stays where it was; another
 // user's is DM_SAVE_user_<uid>, made by EnsureSaveData. 1 when it is DM_SAVE. The weak forms are the single user's, for programs that link this file without hle_account.c
@@ -770,13 +786,13 @@ static int user_save_exists(const void *uid) {   // the first user's save exists
 }
 HLE_FORCE("_ZN2nn2fs14EnsureSaveDataERKNS_7account3UidE", "fsp-srv; the user's save directory (the first user's is made at mount time)", Result, h_fs_EnsureSave, const void *uid) {
     char dd[1024];
-    if (!user_save_dir(uid, dd, sizeof dd) && mkdir(dd, 0755) == 0) LOG("fs save data of another user made: %s", dd);
+    if (!user_save_dir(uid, dd, sizeof dd) && mkdir(dd, 0755) == 0) LOGQ(save, "fs save data of another user made: %s", dd);
     return RES_OK;
 }
 // Another application's save data (Tears of the Kingdom asks by application ID and would mount it read-only): the host keeps only this game's own saves, one per user
 HLE_FORCE("_ZN2nn2fs18IsSaveDataExistingENS_13ApplicationIdERKNS_7account3UidE", "fsp-srv; only this game's own save data exists, a user's once made", int, h_fs_SaveExisting, uint64_t app, const void *uid) {
     int r = app == DM_GAME_PROGRAM_ID && user_save_exists(uid);
-    LOG("fs asks whether save data exists: program %016llx → %s", (unsigned long long)app, app != DM_GAME_PROGRAM_ID ? "another program, no" : r ? "this game, yes" : "this game, not for this user yet");
+    LOGQ(save, "fs asks whether save data exists: program %016llx → %s", (unsigned long long)app, app != DM_GAME_PROGRAM_ID ? "another program, no" : r ? "this game, yes" : "this game, not for this user yet");
     return r;
 }
 HLE_FORCE("_ZN2nn2fs21MountSaveDataReadOnlyEPKcNS_13ApplicationIdERKNS_7account3UidE", "fsp-srv; another program's save data: none", Result, h_fs_MountSaveRO, const char *name, uint64_t app, const void *uid) {
@@ -787,7 +803,7 @@ HLE_FORCE("_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE", "fsp-srv; save data 
     char dd[1024];
     if (user_save_dir(uid, dd, sizeof dd))
         save_sync_mount(dd, DM_GAME_ID);   // DM_SAVE_SYNC: the cloud's save comes in before the work directory is cloned from the committed one (save_sync.h)
-    else { static int once; if (!once++) LOG("fs save data of another user: %s (save sync, DM_SAVE_SYNC, covers the first user's save only)", dd); }
+    else { static int once; if (!once++) LOGQ(save, "fs save data of another user: %s (save sync, DM_SAVE_SYNC, covers the first user's save only)", dd); }
     return mount_ex(name, dd, 0, 1, 0);
 }
 // Device save data: one save for the console instead of one per user. Animal Crossing: New Horizons keeps its island there (3.0.3's main mounts no account save data at all); the host
@@ -817,6 +833,7 @@ int dm_fs_clone_committed(const char *dir, const char *to) {
     pthread_mutex_unlock(&g_lock);
     errno = e; return r;
 }
+int dm_save_log_on(void) { return LOG_ON(save); }   // save_sync.c's SLOGQ lines: the "save" log group (dm.h, which save_sync.c does not include)
 // Deduplicate repeated commit failures on the same .new path (e.g. a leftover directory the app lacks permission to remove) so a retry loop does not flood the log. Caller holds g_lock.
 enum { COMMIT_ERR_NONE = 0, COMMIT_ERR_CLEAR, COMMIT_ERR_CLONE, COMMIT_ERR_SWAP };
 #define COMMIT_ERR_MAX 32
@@ -887,10 +904,10 @@ static Result commit_mount_locked(int i, int *notify_error) {
         // First clone the committed version into a sibling temporary directory; once that succeeds, atomically swap it with the tainted work directory and delete the swapped-out one. If any step fails, do not exit: the work directory stays and the "tainted" mark is put back
         // (the next commit is refused again and recloning is retried); the committed version is unchanged (before, the work directory was deleted first and then recloned, and a failed clone called die, so with a full disk the process exited and the work directory was gone)
         char re[1100]; snprintf(re, sizeof re, "%s.re", g_mnt[i].dir); int rerr = 0;
-        if (!access(re, F_OK) && rm_tree(re)) rerr = errno ? errno : EIO;
+        if (clear_leftover(re)) rerr = errno ? errno : EIO;
         else if (dm_fs_test_fail("reclone") || plat_clone_tree(g_mnt[i].commit, re)) { rerr = errno ? errno : EIO; rm_tree(re); }
         else if (plat_rename_swap(re, g_mnt[i].dir)) { rerr = errno ? errno : EIO; rm_tree(re); }
-        else rm_tree(re);                                               // the swapped-out tainted work directory
+        else clear_leftover(re);                                        // the swapped-out tainted work directory
         if (rerr) { save_poison_txn(txn, perr); LOG("[RED] save transaction: recloning the work directory failed errno=%d -- the work directory is left as it is and stays tainted (the next commit is refused again and retries), the committed version is unchanged", rerr); }
         LOG("[RED] save commit refused: a save write failed in this transaction errno=%d (0-byte files in the work directory: %s); the committed version is unchanged, the work directory %s%s", perr, tl ? torn + 1 : "none", rerr ? "could not be recloned (see the previous line)" : "was recloned from the committed version", nopen ? "; [RED] save files are still open" : "");
         *notify_error = perr;
@@ -900,7 +917,7 @@ static Result commit_mount_locked(int i, int *notify_error) {
     Result r = RES_OK;
     if (swap_journal_left(g_mnt[i].commit)) plat_swap_recover(g_mnt[i].commit);   // a swap an earlier commit of this run left part way: finished first, never its .new cleared
     if (swap_journal_left(g_mnt[i].commit)) { LOG("[RED] save commit: an unfinished save swap journal is left beside %s: refused, the save and its .new are kept for the next start's recovery", g_mnt[i].commit); r = RES_FAIL; }
-    else if (!access(neu, F_OK) && rm_tree(neu)) { commit_err_log(neu, COMMIT_ERR_CLEAR, errno); r = RES_FAIL; }
+    else if (clear_leftover(neu)) { commit_err_log(neu, COMMIT_ERR_CLEAR, errno); r = RES_FAIL; }
     else if (plat_clone_tree(g_mnt[i].dir, neu)) { commit_err_log(neu, COMMIT_ERR_CLONE, errno); r = RES_FAIL; }
     else if (dm_fs_test_fail("commitsync") || sync_tree(neu)) { LOG("[RED] save commit: the new version %s could not be written to the storage (fsync errno=%d; committed version unchanged)", neu, errno); rm_tree(neu); r = RES_FAIL; }
     else if (plat_rename_swap(neu, g_mnt[i].commit)) {
@@ -908,10 +925,10 @@ static Result commit_mount_locked(int i, int *notify_error) {
         if (swap_journal_left(g_mnt[i].commit)) LOG("[RED] save commit: the file-level swap stopped part way errno=%d: %s and its journal are kept, the next start (or commit) finishes it", e, neu);
         else { commit_err_log(neu, COMMIT_ERR_SWAP, e); rm_tree(neu); }
         r = RES_FAIL;
-    } else { sync_dir_of(g_mnt[i].commit); sync_one(g_mnt[i].commit); rm_tree(neu); }   // the swap on the storage before the old version (swapped out into .new) goes
+    } else { sync_dir_of(g_mnt[i].commit); sync_one(g_mnt[i].commit); clear_leftover(neu); }   // the swap on the storage before the old version (swapped out into .new) goes (renamed aside if it cannot be deleted)
     // Timing readouts (integer microseconds, no floating point): how long the clone + atomic swap took; how long in total from this transaction's first save write to the end of the commit (the game writing files + the commit; 0 = no save write in this transaction)
     static int n; if (r == RES_OK) { commit_err_clear(neu); uint64_t tc2 = plat_clock_ns(CLOCK_MONOTONIC);
-        LOG("save commit #%d: %s swapped atomically into %s (%d save writes so far) (clone + swap %llu us, since this transaction's first write %llu us)", ++n, g_mnt[i].dir, g_mnt[i].commit, atomic_load(&g_save_writes),
+        ++n; LOGQ(save, "save commit #%d: %s swapped atomically into %s (%d save writes so far) (clone + swap %llu us, since this transaction's first write %llu us)", n, g_mnt[i].dir, g_mnt[i].commit, atomic_load(&g_save_writes),
             (unsigned long long)((tc2 - tc1) / 1000), (unsigned long long)(tw0 ? (tc2 - tw0) / 1000 : 0)); atomic_fetch_add(&g_save_commits, 1);
         save_sync_committed();   // wakes the cloud sender, which clones the committed save through dm_fs_clone_committed above (save_sync.h)
     }
@@ -974,14 +991,14 @@ HLE_FORCE("_ZN2nn2fs7UnmountEPKc", "fsp-srv; host mounts: an add-on content moun
         if (aoc_release(name) || dm_account_users() < 2) return;
         PATH_LOCK(); pthread_mutex_lock(&g_lock);
         for (int i = 0; i < g_nmnt; i++)
-            if (g_mnt[i].save && !strcmp(g_mnt[i].name, name)) { LOG("fs unmount %s (save %s)", name, g_mnt[i].commit[0] ? g_mnt[i].commit : g_mnt[i].dir); g_mnt[i].name[0] = 0; }
+            if (g_mnt[i].save && !strcmp(g_mnt[i].name, name)) { LOGQ(fs, "fs unmount %s (save %s)", name, g_mnt[i].commit[0] ? g_mnt[i].commit : g_mnt[i].dir); g_mnt[i].name[0] = 0; }
         pthread_mutex_unlock(&g_lock);
         return;
     }
     int (*sdk_is_mounted)(const char *) = guest_sym("_ZN2nn2fs9IsMountedEPKc");
     void (*sdk_unmount)(const char *) = guest_sym("_ZN2nn2fs7UnmountEPKc");
     if (!sdk_is_mounted || !sdk_unmount || !sdk_is_mounted(name)) return;
-    LOG("fs unmount %s: in the SDK's own mount table, released there", name);
+    LOGQ(fs, "fs unmount %s: in the SDK's own mount table, released there", name);
     sdk_unmount(name);
 }
 
@@ -989,24 +1006,6 @@ HLE_FORCE("_ZN2nn2fs7UnmountEPKc", "fsp-srv; host mounts: an add-on content moun
 // With DM_FS: the host's time in open(2) and pread(2) for the game, one line every 2 s while it reads (how much of a load the files take; on Android's shared storage each
 // open goes through FUSE)
 static _Atomic uint64_t g_fst_open_n, g_fst_open_ns, g_fst_read_n, g_fst_read_ns, g_fst_read_b, g_fst_last;
-// EVOLVED: 284 M8 (286 item 10: the 284 readahead hint, DM_FS_READAHEAD / posix_fadvise, removed). Window counters for the "[m] fs:" line (vka_perf.c): bytes and time in pread, time in the
-// zstd decompression of packed files, the largest read and its thread
-static _Atomic uint64_t g_fsm_bytes, g_fsm_read_ns, g_fsm_z_ns, g_fsm_big, g_fsm_big_ns; static _Atomic int g_fsm_big_tid;
-#if defined(__linux__)
-static long dm_fs_tid(void) { return (long)gettid(); }
-#else
-static long dm_fs_tid(void) { return 0; }
-#endif
-void dm_fs_window(uint64_t *bytes, uint64_t *read_ns, uint64_t *z_ns, uint64_t *big, uint64_t *big_ns, int *big_tid) {   // and starts the next window
-    *bytes = atomic_exchange(&g_fsm_bytes, 0); *read_ns = atomic_exchange(&g_fsm_read_ns, 0); *z_ns = atomic_exchange(&g_fsm_z_ns, 0);
-    *big = atomic_exchange(&g_fsm_big, 0); *big_ns = atomic_exchange(&g_fsm_big_ns, 0); *big_tid = atomic_exchange(&g_fsm_big_tid, 0);
-}
-extern int vka_diag_level __attribute__((weak));   // EVOLVED: 288 part F ([m] fs at level 1)
-static void fsm_note(uint64_t bytes, uint64_t ns, int z) {
-    if (!(&vka_diag_level && vka_diag_level)) return;
-    atomic_fetch_add(&g_fsm_bytes, bytes); atomic_fetch_add(z ? &g_fsm_z_ns : &g_fsm_read_ns, ns);
-    if (bytes > atomic_load(&g_fsm_big)) { atomic_store(&g_fsm_big, bytes); atomic_store(&g_fsm_big_ns, ns); atomic_store(&g_fsm_big_tid, (int)dm_fs_tid()); }
-}
 static void fs_stat_note(int read, uint64_t t0, uint64_t bytes) {
     uint64_t t = now_ns(), dt = t - t0;
     if (read) { atomic_fetch_add(&g_fst_read_n, 1); atomic_fetch_add(&g_fst_read_ns, dt); atomic_fetch_add(&g_fst_read_b, bytes); }
@@ -1097,7 +1096,7 @@ static int64_t img_serve(mount_t *m, int64_t k, const char *path) {
     const char *d = NULL; int dl = 0;
     int64_t sub = img_subst(m, path, &d, &dl);
     if (sub >= 0) {
-        LOG("[RED] fs %s is a known damaged file: served as %.*s (romfs_substitute)", path, dl, d);
+        LOGQ(fs, "[RED] fs %s is a known damaged file: served as %.*s (romfs_substitute)", path, dl, d);
         __atomic_fetch_or(&ent->flags, (uint8_t)(IMG_ENT_ZCHECKED | IMG_ENT_BADZSTD), __ATOMIC_RELEASE);
         return sub;
     }
@@ -1184,7 +1183,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
             dm_guest_write_prepare(buf, sz);
             memcpy(buf, src + off, sz);
             nup_z_put(m, x->a);
-            *out = sz; fs_stat_note(1, f0, sz); fsm_note(sz, now_ns() - f0, 1);   // (284 M8: a packed file's read is its decompression)
+            *out = sz; fs_stat_note(1, f0, sz);
             return RES_OK;
         }
     }
@@ -1197,7 +1196,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
             // writes it: a plain write would fault into the tracker's handler, a system call gets EFAULT. Prepare the rest again (unprotect, mark dirty) and read on. Monster Train 2
             // at 60 fps lost one read this way in two of three runs on the Mac (0x2c000 bytes of pool pages, protection read-only), never at 30 fps, where uploads come half as often
             if (errno == EFAULT && reprep++ < 8) {
-                static _Atomic int once; if (!once++) LOG("[fs] ReadFile into %p+%#zx: the destination was write-protected again during the read, prepared again at +%#zx (first case)", buf, sz, got);
+                static _Atomic int once; if (!once++) LOGQ(fs, "[fs] ReadFile into %p+%#zx: the destination was write-protected again during the read, prepared again at +%#zx (first case)", buf, sz, got);
                 dm_guest_write_prepare((uint8_t *)buf + got, sz - got); continue; }
             if (errno == EFAULT) {   // the destination is not writable host memory: say where, with the protection of its VM region
                 int e = errno; uint64_t ra = (uint64_t)(uintptr_t)((uint8_t *)buf + got), rs = 0; int prot = -1;
@@ -1209,7 +1208,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
         got += r;
     }
     *out = got;
-    fs_stat_note(1, fst0, got); fsm_note(got, now_ns() - fst0, 0);   // (284 M8)
+    fs_stat_note(1, fst0, got);
     if (g_fslog) { pthread_mutex_lock(&g_fslog_lock);
         static int hash_on = -1; if (hash_on < 0) hash_on = getenv("DM_FSLOG_HASH") != NULL;   // DM_FSLOG_HASH=1: append a column with the FNV-1a 64 of the content read (to compare whether the bytes read from two resource packs match)
         uint64_t fh = 0xcbf29ce484222325ull; if (hash_on) for (size_t i = 0; i < got; i++) fh = (fh ^ ((uint8_t *)buf)[i]) * 0x100000001b3ull;
@@ -1282,6 +1281,9 @@ HLE_FORCE("_ZN2nn2fs15GetFileOpenModeENS0_10FileHandleE", "fsp-srv; the open mod
 // again; the archive's size does not change, so its own tables stay valid. The result is served as a zstd frame of raw blocks from a memfd
 #ifdef DM_NUP_ZSTD
 #include <sys/mman.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 unsigned long long ZSTD_getFrameContentSize(const void *src, size_t src_size);
 static const uint8_t LB_KEY[4] = {0xa6, 0x01, 0x85, 0x02};
 static uint32_t lb_be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
@@ -1405,7 +1407,7 @@ static int labels_on(void) {
     if (on < 0) {
         const char *e = getenv("DM_XBOX_LABELS"), *pl = getenv("DM_PAD_LABELLED"); int lab = pl ? atoi(pl) : 0;
         on = e && atoi(e) > 0 ? (lab == 1 ? 0 : lab == 2 ? 2 : 3) : 0;
-        if (on) LOG("Xbox button labels on (DM_XBOX_LABELS): font archives are patched as the game opens them (%s)", on == 2 ? "X / Y; A and B go by label" : "A / B and X / Y");
+        if (on) LOGQ(fs, "Xbox button labels on (DM_XBOX_LABELS): font archives are patched as the game opens them (%s)", on == 2 ? "X / Y; A and B go by label" : "A / B and X / Y");
     }
     return on;
 }
@@ -1413,7 +1415,8 @@ static __thread int g_labels_busy;
 // An anonymous file for the patched archive: a memfd on Linux and Android; elsewhere (the Mac host has no memfd_create) an unlinked temporary file
 static int lb_anon_fd(void) {
 #ifdef __linux__
-    return memfd_create("xbox-labels", MFD_CLOEXEC);
+    // The system call itself: bionic declares memfd_create only from API 30, and the Mali and Legacy builds target Android 10 (API 29), whose kernels have it
+    return (int)syscall(__NR_memfd_create, "xbox-labels", MFD_CLOEXEC);
 #else
     const char *td = getenv("TMPDIR"); char t[1024];
     if (snprintf(t, sizeof t, "%s/xbox-labels-XXXXXX", td && *td ? td : "/tmp") >= (int)sizeof t) return -1;
@@ -1435,7 +1438,7 @@ static int labels_open(const char *path, int mode) {
     size_t dn = ZSTD_decompress(a, (size_t)an, z, (size_t)zn);
     if (ZSTD_isError(dn) || dn != an) { LOG("[RED] Xbox button labels: %s does not decompress (%s): served as it is", path, ZSTD_isError(dn) ? ZSTD_getErrorName(dn) : "short"); goto out; }
     int nf = lb_patch_archive(a, dn, labels_on());
-    if (!nf) { LOG("Xbox button labels: no button font in %s", path); goto out; }
+    if (!nf) { LOGQ(fs, "Xbox button labels: no button font in %s", path); goto out; }
     size_t nb = (dn + 131071) / 131072, on = 4 + 1 + 8 + nb * 3 + dn, w = 0; if (!(o = malloc(on))) goto out;   // a zstd frame of raw blocks
     o[0] = 0x28; o[1] = 0xb5; o[2] = 0x2f; o[3] = 0xfd; o[4] = 0xe0; w = 5;   // magic; single segment, an 8-byte content size
     for (int i = 0; i < 8; i++) o[w++] = (uint8_t)((unsigned long long)dn >> (8 * i));
@@ -1446,7 +1449,7 @@ static int labels_open(const char *path, int mode) {
     fd = lb_anon_fd();
     if (fd < 0 || fd >= (int)sizeof g_fmode) { if (fd >= 0) close(fd); fd = -1; goto out; }
     for (size_t put = 0; put < w;) { ssize_t k = write(fd, o + put, w - put); if (k <= 0) { close(fd); fd = -1; goto out; } put += (size_t)k; }
-    LOG("Xbox button labels: %s served with %s swapped in %d font(s)", path, labels_on() == 2 ? "X/Y" : "A/B and X/Y", nf);
+    LOGQ(fs, "Xbox button labels: %s served with %s swapped in %d font(s)", path, labels_on() == 2 ? "X/Y" : "A/B and X/Y", nf);
 out:
     free(z); free(a); free(o); g_labels_busy = 0;
     return fd;

@@ -59,7 +59,7 @@ static void users_load(void) {
     }
     if (g_nusers > 1 || e) {
         char h[33]; uid_hex(&g_users[g_def].uid, h);
-        LOG("account: %d user(s), the game starts with %s (%s)", g_nusers, g_users[g_def].name, h);
+        LOGQ(hle, "account: %d user(s), the game starts with %s (%s)", g_nusers, g_users[g_def].name, h);
     }
 }
 static void users(void) { pthread_once(&g_users_once, users_load); }
@@ -102,16 +102,16 @@ HLE_FORCE("_ZN2nn7account16ShowUserSelectorEPNS0_3UidERKNS0_21UserSelectionSetti
         for (int j = 0; settings && j < 8; j++) if ((inv[j].v[0] | inv[j].v[1]) && uid_eq(&inv[j], &g_users[k].uid)) offered[k] = 0;
         if (offered[k]) { nof++; last = k; }
     }
-    if (!nof) { LOG("account: user selector: every user is on the game's list of users not to offer: cancelled"); return RES_ACC_CANCELLED; }
+    if (!nof) { LOGQ(hle, "account: user selector: every user is on the game's list of users not to offer: cancelled"); return RES_ACC_CANCELLED; }
     int pick;
     if (g_nusers == 1 || (nof == 1 && settings && s[0x80])) pick = last;   // one user (as before), or one to offer with skipping allowed
     else {
         const char *names[USERS_MAX]; for (int k = 0; k < g_nusers; k++) names[k] = g_users[k].name;
         pick = front_user_select(names, offered, g_nusers, g_def);
         if (pick == -2) pick = offered[g_def] ? g_def : last;   // no picker: the preselected user, else one the game offers
-        if (pick < 0 || pick >= g_nusers || !offered[pick]) { LOG("account: user selector cancelled"); return RES_ACC_CANCELLED; }
+        if (pick < 0 || pick >= g_nusers || !offered[pick]) { LOGQ(hle, "account: user selector cancelled"); return RES_ACC_CANCELLED; }
     }
-    LOG("account: user selector: %s (%d of %d offered)", g_users[pick].name, nof, g_nusers);
+    LOGQ(hle, "account: user selector: %s (%d of %d offered)", g_users[pick].name, nof, g_nusers);
     *out = g_users[pick].uid; return RES_OK;
 }
 // Take the users the system opened on the application's behalf (Mario 1.2.1 asks this first and falls back to TryOpenPreselectedUser on 0; the game only reads the count, not the return value):
@@ -214,8 +214,32 @@ static const char k_profile_jpeg[] =
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x3f\xff\xd9";
-HLE_FORCE("_ZN2nn7account16LoadProfileImageEPmPvmRKNS0_3UidE", "user profile image: every user's is a plain 256x256 JPEG", Result, h_acc_LoadImage, uint64_t *n, void *buf, uint64_t sz, const Uid *uid) {
-    (void)uid; uint64_t len = sizeof k_profile_jpeg - 1;
+// The launcher stores one 256x256 JPEG per user. An absent or unusable picture keeps the built-in icon.
+#define USER_IMAGE_MAX (128u << 10)
+static int user_image(const Uid *uid, void *buf, uint64_t cap, uint64_t *n) {
+    const char *dir = getenv("DM_USER_IMAGES");
+    if (!dir || !*dir || user_index(uid) < 0) return 0;
+    char hex[33], path[1100];
+    uid_hex(uid, hex);
+    int path_len = snprintf(path, sizeof path, "%s/%s.jpg", dir, hex);
+    if (path_len < 0 || (size_t)path_len >= sizeof path) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    uint8_t *bytes = malloc(USER_IMAGE_MAX + 1);
+    size_t len = bytes ? fread(bytes, 1, USER_IMAGE_MAX + 1, f) : 0;
+    int ok = !ferror(f) && len >= 4 && len <= USER_IMAGE_MAX &&
+             bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[len - 2] == 0xff && bytes[len - 1] == 0xd9;
+    fclose(f);
+    if (ok) {
+        if (buf) memcpy(buf, bytes, cap < len ? cap : len);
+        if (n) *n = len;
+    }
+    free(bytes);
+    return ok;
+}
+HLE_FORCE_BIG("_ZN2nn7account16LoadProfileImageEPmPvmRKNS0_3UidE", "user profile image: the user's 256x256 JPEG, or the built-in icon", Result, h_acc_LoadImage, uint64_t *n, void *buf, uint64_t sz, const Uid *uid) {
+    if (user_image(uid, buf, sz, n)) return RES_OK;
+    uint64_t len = sizeof k_profile_jpeg - 1;
     if (buf) memcpy(buf, k_profile_jpeg, sz < len ? sz : len);
     if (n) *n = len; return RES_OK;
 }

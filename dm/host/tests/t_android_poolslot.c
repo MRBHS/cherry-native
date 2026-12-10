@@ -16,6 +16,12 @@ int main(void) {
     CHECK(vkps_put(&t, 5, NULL, 0, &old) == 0 && t.e[5].v == vb, "no view: nothing written, the slot keeps what it holds");
     CHECK(vkps_put(&t, 3000000, va, 1, &old) == 1 && t.n > 3000000 && t.e[5].v == vb && t.e[5].serial == 11, "a high ID: the table grows, earlier slots kept");
     CHECK(vkps_put(&t, 4096, va, 1, NULL) == 1 && vkps_put(&t, 4096, va, 1, NULL) == 0, "without old");
+    // A slot's image replaced by a new one (vkps_late): put off only while parts older than the new image's first content are on the GPU
+    CHECK(vkps_serial(&t, 5) == 11 && vkps_serial(&t, 6) == 0 && vkps_serial(&t, 0x7fffffff) == 0, "a slot's serial; 0 for a slot never written or beyond the table");
+    CHECK(vkps_late(11, 12, 100, 98) == 1, "another image whose first content is in part 100 while part 99 is not done: put off");
+    CHECK(vkps_late(11, 12, 100, 99) == 0 && vkps_late(11, 12, 100, 150) == 0, "every older part done: written at once");
+    CHECK(vkps_late(0, 12, 100, 98) == 0 && vkps_late(11, 0, 100, 98) == 0, "from or to the null view: written at once");
+    CHECK(vkps_late(11, 11, 100, 98) == 0 && vkps_late(11, 12, 0, 98) == 0, "the same image, or a first content not known: written at once");
     vkps_free(&t);
     if (g_fail) { printf("t_android_poolslot: %d FAILED\n", g_fail); return 1; }
     printf("PASS: pool table slots (vka_poolslot.h): written only when their view changes, changes counted\n");

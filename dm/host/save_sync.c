@@ -23,6 +23,10 @@
 
 #define SLOG(...) do { fprintf(stderr, "[dm] save sync: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 #define SRED(...) do { fprintf(stderr, "[dm] [RED] save sync: " __VA_ARGS__); fputc('\n', stderr); } while (0)
+// SLOGQ: a status line (on, sent, in step), printed only while the "save" log group is on. dm.h is not included here (the Mac launcher builds this file alone), so the host's
+// hle_fs.c answers dm_save_log_on with LOG_ON(save); this weak one prints, as every group does off Android
+__attribute__((weak)) int dm_save_log_on(void) { return 1; }
+#define SLOGQ(...) do { if (dm_save_log_on()) SLOG(__VA_ARGS__); } while (0)
 #define GUEST_NAME "org.d2rmobile.guest-name"   // hle_fs.c FS_GUEST_NAME: a file's guest name when its host name had to differ (a case collision); part of the save
 #define QUIET_MS 3000    // a game often commits several times in a row: the sender waits until it has been quiet this long
 #define FETCH_MS 10000   // the longest the game waits at its first save mount for the cloud's copy (a download); then it plays on with this device's save
@@ -308,7 +312,7 @@ static void prune_backups(const char *save, const char *side, const char *made) 
         char p[PATH_MAX]; snprintf(p, sizeof p, "%s/%s", dir, v[i]);
         if (rm_tree(p)) SRED("cannot remove the old backup %s (errno=%d)", p, errno); else gone++;
     }
-    if (gone) SLOG("removed %zu old %s backup%s (the newest %d stay)", gone, side, gone == 1 ? "" : "s", KEEP_BACKUPS);
+    if (gone) SLOGQ("removed %zu old %s backup%s (the newest %d stay)", gone, side, gone == 1 ? "" : "s", KEEP_BACKUPS);
     free_names(v, k);
 }
 
@@ -426,13 +430,13 @@ static int send_save(const char *save, const char *title, const char *cloud) {
     else if (got && other.files && strcmp(other.hash, base)) {
         if (backup_dir(save, "cloud", kept, sizeof kept) || ss_read(theirs, kept, &other)) { SRED("cannot keep the cloud's save before replacing it (errno=%d); not sent", errno); goto done; }
         when(other.saved, t, sizeof t);
-        SLOG("the cloud's save (from %s, saved %s) changed since this device's last sync; this device's newer one replaces it, and it is kept in %s", other.device, t, kept);
+        SLOGQ("the cloud's save (from %s, saved %s) changed since this device's last sync; this device's newer one replaces it, and it is kept in %s", other.device, t, kept);
     }
     snprintf(dir, sizeof dir, "%s", cloud); *strrchr(dir, '/') = 0;
     if (mkdirs(dir) || front_save_sync_store(packed, cloud) != 1) { SRED("sending to %s failed (errno=%d)", cloud, errno); goto done; }
     write_base(save, mine.hash); ok = 1;
     when(mine.saved, t, sizeof t);
-    SLOG("sent: %d files, saved %s, to %s", mine.files, t, cloud);
+    SLOGQ("sent: %d files, saved %s, to %s", mine.files, t, cloud);
 done:
     rm_tree(tmp); *strrchr(tmp, '/') = 0; rmdir(tmp);   // <save>.sync-tmp too, once nothing else is in it (a fetch that came too late may still be)
     return ok;
@@ -472,7 +476,7 @@ static void mount_once(const char *save, const char *title) {
     char cloud[PATH_MAX], tmp[PATH_MAX], theirs[PATH_MAX], base[SS_HASH + 1], kept[PATH_MAX], t[32];
     ss_meta mine, other; memset(&other, 0, sizeof other);
     if (!cloud_file(title, cloud, sizeof cloud)) return;
-    SLOG("on: %s", cloud);
+    SLOGQ("on: %s", cloud);
     snprintf(tmp, sizeof tmp, "%s.sync-tmp", save); snprintf(theirs, sizeof theirs, "%s/in.dmsync", tmp);
     if (rm_tree(tmp) || mkdirs(tmp)) { SRED("cannot make %s (errno=%d): off", tmp, errno); return; }   // rm_tree: what an earlier session left
     if (ss_scan(save, &mine)) { SRED("this device's save %s cannot be read (errno=%d): off", save, errno); return; }
@@ -486,16 +490,16 @@ static void mount_once(const char *save, const char *title) {
         when(other.saved, t, sizeof t);
         if (pull(save, theirs, &other, kept, sizeof kept)) { SRED("bringing the cloud's save in failed (errno=%d): playing on with this device's", errno); failed = 1; break; }
         write_base(save, other.hash);
-        SLOG("brought in the cloud's save (from %s, saved %s%s)%s%s", other.device, t, both ? ", the newer of two that both changed" : "", *kept ? "; this device's is kept in " : "", kept);
+        SLOGQ("brought in the cloud's save (from %s, saved %s%s)%s%s", other.device, t, both ? ", the newer of two that both changed" : "", *kept ? "; this device's is kept in " : "", kept);
         break;
     case SS_PUSH:
         when(mine.saved, t, sizeof t);
-        SLOG("this device's save (saved %s) %s: it goes to the cloud", t, !got ? "is not in the cloud yet" : both ? "is the newer of two that both changed" : "changed since the last sync");
+        SLOGQ("this device's save (saved %s) %s: it goes to the cloud", t, !got ? "is not in the cloud yet" : both ? "is the newer of two that both changed" : "changed since the last sync");
         g_want = 1;
         break;
     case SS_KEEP:
-        if (got > 0 && mine.files) { write_base(save, mine.hash); SLOG("in step with the cloud"); }
-        else if (!got) SLOG("no save here or in the cloud yet");
+        if (got > 0 && mine.files) { write_base(save, mine.hash); SLOGQ("in step with the cloud"); }
+        else if (!got) SLOGQ("no save here or in the cloud yet");
         break;
     }
     rm_tree(tmp);

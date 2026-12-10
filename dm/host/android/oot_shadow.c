@@ -90,7 +90,7 @@ static void fit(uint64_t ds) {
         g_nlogged++; g_logged_range = (float)range; g_logged_last = src[n];
         char a[96] = "", b[96] = "";
         for (int i = 0, la = 0, lb = 0; i <= n; i++) { la += snprintf(a + la, sizeof a - la, " %.1f", src[i]); lb += snprintf(b + lb, sizeof b - lb, " %.1f", out[i]); }
-        LOG("oot shadow: %d cascades, the game's splits%s -> %s (shadow range %.0f)", n, a, same(out, src, n) ? "kept" : b + 1, range);
+        LOGQ(misc, "oot shadow: %d cascades, the game's splits%s -> %s (shadow range %.0f)", n, a, same(out, src, n) ? "kept" : b + 1, range);
     }
     if (!same(out, cur, n))
         for (int i = 0; i <= n; i++) wrf(sp + 4 * (uint64_t)i, out[i]);

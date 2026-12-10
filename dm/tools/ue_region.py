@@ -10,6 +10,7 @@ The chain, each link unique or nothing is gated:
 - in that function, the one bl to the PLT stub of nn::os::AllocateAddressRegion(uintptr_t *, size_t) whose straight-line code (back to the branch before it) sets x0 to the region's
   base variable (adrp + add, or a mov of one) and stores the size in the word after it, the region's size variable: the last str xS, [xB, #lo + 8] before the call. x1 at the call
   is that size (S = 1, or x1 and xS set from one constant), and nothing after the store writes x1. The gate goes on the store, the register S passed in the gate number's upper bits.
+  With an outlined reservation, startup stores the size before calling a helper that reloads the same word and passes it to AllocateAddressRegion. Only the startup store gets the gate.
 The forms found: a csel of the default and the option's size rounded up to 4 KB, then str x1 (Unreal Engine 4.27 and 5: DRAGON QUEST VII Reimagined, OCTOPATH TRAVELER 0,
 FINAL FANTASY RESONANCE, SHIN MEGAMI TENSEI V: Vengeance); the default stored only when the variable is 0, then rounded up into x1 and stored again (OCTOPATH TRAVELER II, 4.27);
 str x8 of the default with x1 set from the same constant, reached only when the variable is 0 (Pikmin 4, 4.26), the constant set before the store or after it (TRIANGLE STRATEGY, 4.27:
@@ -92,6 +93,27 @@ def plt_stubs(img, text_end, name):
         if (d >> 10) & 0xFFF == lo and ((a - 12) & ~0xFFF) + page + lo in slots: out.add(a - 12)
     return out
 
+def outlined_size_store(img, call, helper, data_off):
+    """Does startup store the selected size in the word this helper rounds and passes to AllocateAddressRegion?"""
+    from loader_census import adrp, addimm
+    from nso_asm import ADDI, LDRX, STRX
+
+    def address(at, reg):
+        p, a = struct.unpack_from('<II', img, at)
+        page, add = adrp(p, at), addimm(a)
+        if page and page[0] == reg and add and add[:2] == (reg, reg):
+            return page[1] + add[2]
+
+    # x8 = *x19 ? align_up(*x19, 4096) : 62 GiB, then str x8, [x19] immediately before the call.
+    if struct.unpack_from('<7I', img, call - 28) != (LDRX(8, 19), ADDI(9, 8, 4095), 0xf100011f, 0xb26113e8,
+                                                     0x9274cd29, 0x9a890108, STRX(8, 19)):
+        return False
+    # After the frame setup and &base in x0, the helper rounds base[1] into x1 and writes it back immediately before the import.
+    if struct.unpack_from('<2I', img, helper) != (0xa9bf7bfd, ADDI(29, 31, 0)): return False
+    if struct.unpack_from('<4I', img, helper + 16) != (LDRX(8, 0, 1), ADDI(8, 8, 4095), 0x9274cd01, STRX(1, 0, 1)): return False
+    base = address(helper + 8, 0)
+    return base is not None and base >= data_off and base % 8 == 0 and address(call - 36, 19) == base + 8
+
 def find(img, text_end, ro_off, data_off):
     """(gate site, size register, the instruction to make mov x1, xS or None, reason) when the chain holds; (None, None, None, why not) otherwise, with why starting '[RED] ' when the
     option is there but the reservation is not found (the engine would ask for its whole default)"""
@@ -121,7 +143,13 @@ def find(img, text_end, ro_off, data_off):
     found, why = [], []
     for start in fns:
         for p in range(start, end(start), 4):
-            if word(p) >> 26 != 0x25 or target(p) not in stubs: continue
+            if word(p) >> 26 != 0x25: continue
+            callee = target(p)
+            if callee not in stubs:
+                if (p - start >= 36 and 0 <= callee <= text_end - 36 and word(callee + 32) >> 26 == 0x25
+                        and target(callee + 32) in stubs and outlined_size_store(img, p, callee, data_off)):
+                    found.append((p, start, p - 4, 8, None))
+                continue
             got, no = size_store(img, p, start, md)
             if got: found.append((p, start, *got))
             else: why.append(f'{p:#x}: {no}')

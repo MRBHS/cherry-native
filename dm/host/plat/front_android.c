@@ -6,7 +6,7 @@
 #include "../android/input_android.h"
 #include <malloc.h>
 #include <stdatomic.h>
-void front_run(void (*guest)(void)) { LOG("front end: the guest runs on this thread; presents go to the launcher's window (nxhost_set_window)"); guest(); }
+void front_run(void (*guest)(void)) { LOGQ(boot, "front end: the guest runs on this thread; presents go to the launcher's window (nxhost_set_window)"); guest(); }
 void *front_metal_layer(void) { return NULL; }
 int front_screen_max_fps(void) { return 0; }
 int front_screen_variable_refresh(void) { return 0; }

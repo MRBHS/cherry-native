@@ -9,6 +9,7 @@
 #define VKA_SMAP_H
 #include <stddef.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 
 #define VKSM_TOMB (~0ull)   // never a valid serial
@@ -45,13 +46,50 @@ static int vksm_put(vksm *m, uint64_t s, VKA_SMAP_IM *im) {
 }
 static void vksm_del_ent(vksm *m, smap_ent *e) { if (e->im) e->im->smap_n--; e->serial = VKSM_TOMB; e->im = NULL; m->live--; m->tomb++; }
 static int vksm_del(vksm *m, uint64_t s) { smap_ent *e = vksm_get(m, s); if (e) vksm_del_ent(m, e); return e != NULL; }
+// A deletion expires views mapped by this serial. Bucket collisions cost a fresh lookup.
+enum { VKSM_EPOCH_COUNT = 256 };   // 1 KiB of counters for the sequential texture serials
+typedef _Atomic uint32_t vksm_epochs[VKSM_EPOCH_COUNT];
+typedef struct { unsigned bucket; uint32_t value; } vksm_stamp;
+static inline unsigned vksm_epoch_bucket(uint64_t serial) { return (unsigned)serial % VKSM_EPOCH_COUNT; }
+static inline vksm_stamp vksm_stamp_of(const vksm_epochs epochs, uint64_t serial) {
+    unsigned bucket = vksm_epoch_bucket(serial);
+    return (vksm_stamp){bucket, atomic_load_explicit(&epochs[bucket], memory_order_relaxed)};
+}
+static inline int vksm_stamp_valid(const vksm_epochs epochs, vksm_stamp stamp) {
+    return stamp.value == atomic_load_explicit(&epochs[stamp.bucket], memory_order_acquire);
+}
+static inline void vksm_del_scoped(vksm *m, vksm_epochs epochs, uint64_t serial) {
+    if (vksm_del(m, serial)) atomic_fetch_add_explicit(&epochs[vksm_epoch_bucket(serial)], 1, memory_order_release);
+}
 // Every entry of im out; how many.
 // The image counts its entries (smap_n, a field of VKA_SMAP_IM kept by put and del; an image is in one map with a non-NULL entry), so an image with none costs nothing
-// and the scan ends at its last entry. Before, every image let go scanned the whole table under the includer's lock: a game streaming terrain textures (Peanuts Native,
+// and the scan ends at its last entry. Before, every image let go scanned the whole table under the includer's lock: a game streaming terrain textures (a fork,
 // AYN Thor, a 30 s profile) spent 3.2 s of CPU here in nvnTextureFinalize on the game's threads while the replay thread waited 5.5 s for the lock (stalls of 50-140 ms)
 static int vksm_del_im(vksm *m, VKA_SMAP_IM *im) {
     int n = 0; uint32_t want = im->smap_n;
     for (size_t i = 0; n < (int)want && i < m->cap; i++) if (m->e[i].serial && m->e[i].serial != VKSM_TOMB && m->e[i].im == im) { vksm_del_ent(m, &m->e[i]); n++; }
     return n;
+}
+// Each mapped serial owns one image reference. The presentation queue, pending writes,
+// and mip children can retain others after a pool or a cache entry has gone away.
+static int vksm_cache_only(const vksm *m, const VKA_SMAP_IM *im, int refs) {
+    for (size_t i = 0; i < m->cap; i++) if (m->e[i].im == im) refs--;
+    return refs == 0;
+}
+static void vksm_release_image(vksm *m, VKA_SMAP_IM *im, void (*release)(VKA_SMAP_IM *)) {
+    int n = vksm_del_im(m, im);
+    while (n-- > 0) release(im);
+}
+static size_t vksm_release_pool(vksm *m, const void *pool, void (*release)(VKA_SMAP_IM *)) {
+    size_t removed = 0;
+    for (size_t i = 0; i < m->cap; i++) {
+        VKA_SMAP_IM *im = m->e[i].im;
+        if (im && im->pool == pool) {
+            vksm_del_ent(m, &m->e[i]);
+            release(im);
+            removed++;
+        }
+    }
+    return removed;
 }
 #endif

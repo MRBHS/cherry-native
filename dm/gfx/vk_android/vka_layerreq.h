@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 // The layer's folder: DM_VK_LAYER_DIR (dir) when set, else $DM_TEMP/shader_layer (temp); none when the layer is off (DM_VK_LAYER=0: on = 0) or neither is set.
@@ -140,7 +141,8 @@ static inline void vka_lrq_read_pairs(vka_lrq *q, const char *path) {
     fclose(f);
 }
 // Writes r under root/req/ (made at the first request, and again when a file cannot be made in it: Storage may remove the folder while the game runs). A stage whose .ctl
-// is there already (an earlier run's request) is not written again; a pair pairs.tsv has is not appended again. Returns the stages written
+// is there already (an earlier run's request) is not written again, only given this time (the layer builds the newest asked first, shader_layer.py pick: what this run
+// misses goes before older runs' requests); a pair pairs.tsv has is not appended again. Returns the stages written
 static inline unsigned vka_lreq_write(vka_lrq *q, const vka_lreq *r) {
     char dir[1100], f[1200], fc[1200]; unsigned wrote = 0; int err = 0;
     if (snprintf(dir, sizeof dir, "%s/req", q->root) >= (int)sizeof dir) err = ENAMETOOLONG;
@@ -149,7 +151,7 @@ static inline unsigned vka_lreq_write(vka_lrq *q, const vka_lreq *r) {
         int e = err;
         if (!e) {
             snprintf(f, sizeof f, "%s/%016llx.ctl", dir, (unsigned long long)r->st[i].key);
-            if (!access(f, F_OK)) continue;
+            if (!access(f, F_OK)) { utimes(f, NULL); continue; }   // (asked again: now; once a run per stage, on the writer's thread)
             snprintf(fc, sizeof fc, "%s/%016llx.code", dir, (unsigned long long)r->st[i].key);
             for (int t = 0; t < 2; t++) {
                 e = 0;
@@ -260,5 +262,22 @@ static inline int vka_ly_set(vka_lylife *l, void *obj) {   // 0 = out of memory 
     pthread_mutex_lock(&l->mu); vka_lyh *old = l->cur; l->cur = n; l->live++; l->set++; pthread_mutex_unlock(&l->mu);
     vka_ly_put(l, old);
     return 1;
+}
+
+// ---------- A kept library and the layer's translations of its shaders (vka_shader.c lib_load, vka_prog_shaders) ----------
+// A library a chain move kept has sampled-keep.json beside it, and the launcher translates the shaders played into the layer to compare them with the kept entries
+// (android/SHADERS.md "Verify what is played"). Until 2026-11-21 a program took the layer's entry of every stage the layer had: another shader object than the one the
+// prewarm list's pipelines were made from, so each such pipeline was made again on the frame path at the start, and compiled there when the entry's bytes differed (Kirby
+// Air Riders after a known transition: 1,753 shaders in the layer, 344 of them differing; 559 pipelines on the frame path by frame 1,500, and no start survived).
+// The kind of keep, from the marker's text (shader_sample.py: "kind": "known-transition" or "sampled-keep"); NULL = no marker
+enum { VKA_KEPT_NO = 0, VKA_KEPT_SAMPLED = 1, VKA_KEPT_KNOWN = 2 };
+static inline int vka_kept_kind(const char *marker) { return !marker ? VKA_KEPT_NO : strstr(marker, "\"known-transition\"") ? VKA_KEPT_KNOWN : VKA_KEPT_SAMPLED; }
+// Whether a program's stage takes the layer's entry (1) or the played library's (0), when the layer has the shader. program_lacks: the played library lacks one of
+// the program's stages, so the program takes every stage the layer has (the layer pads a vertex shader for the pixel shaders it is paired with). main_has: the played
+// library has this stage. same: the two entries are the same bytes
+static inline int vka_kept_layer_wins(int kind, int program_lacks, int main_has, int same) {
+    if (program_lacks || !main_has) return 1;
+    if (same) return 0;                  // one shader: the played library's, whose pipelines the prewarm list and the driver's cache hold
+    return kind != VKA_KEPT_KNOWN;       // a known transition's differences have no visible effect and mix safely (vka_known_transitions.tsv); a sampled keep's differing entry is the layer's
 }
 #endif

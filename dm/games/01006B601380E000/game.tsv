@@ -1,6 +1,6 @@
 # Game profile of Kirby's Return to Dream Land Deluxe (Switch, base game 1.0.0 = v0)
 # Format: see dm/games/README.md
-# From Peanuts Native's profile (igawa6/peanuts-native)
+# From a fork's profile
 # HAL Laboratory's own engine on NintendoWare (G3d, Font, Ui2d, Vfx2, Fxt), SDK 13.3.5, NVN; subsdk0 is the movie module (WebM cinematics).
 # The shaders are BNSH archives inside HAL's .cmp containers under gfx/, ptcl/ and lyt/, in the loose shader/ files and embedded in main (shader_split.py).
 # Status: provisional profile (dm/games/profile_guess.py from the survey); memory values not measured yet

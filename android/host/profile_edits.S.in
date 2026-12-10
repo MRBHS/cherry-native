@@ -1,0 +1,13 @@
+// Immutable optimization recipes, embedded once in the host for the selected game.
+.section .rodata
+.balign 4
+.global @EDIT_SYM@
+.hidden @EDIT_SYM@
+.type @EDIT_SYM@,%object
+@EDIT_SYM@:
+.incbin "@EDIT_FILE@"
+.global @EDIT_SYM@_end
+.hidden @EDIT_SYM@_end
+@EDIT_SYM@_end:
+.size @EDIT_SYM@, @EDIT_SYM@_end-@EDIT_SYM@
+.section .note.GNU-stack,"",%progbits

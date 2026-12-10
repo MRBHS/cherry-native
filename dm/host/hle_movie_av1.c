@@ -221,10 +221,10 @@ static int mc_open(mav1 *a, const uint8_t *seq, size_t n) {
     a->mc = AMediaCodec_createDecoderByType("video/av01");
     // NULL is also a decoder the phone has but could not give now (its instances taken): this stream stays on dav1d and the next one asks again. A software decoder is the
     // phone's own answer and is kept for the session (below)
-    if (!a->mc) { static int k; if (!k++) LOG("[movie] AV1: MediaCodec gave no AV1 decoder: dav1d decodes this stream"); return 0; }
+    if (!a->mc) { static int k; if (!k++) LOGQ(codec, "[movie] AV1: MediaCodec gave no AV1 decoder: dav1d decodes this stream"); return 0; }
     char *name = NULL; AMediaCodec_getName(a->mc, &name); snprintf(a->mcname, sizeof a->mcname, "%s", name ? name : "MediaCodec"); if (name) AMediaCodec_releaseName(a->mc, name);
     if (mc_soft_name(a->mcname)) {
-        LOG("[movie] AV1: the phone's AV1 decoder is %s, a software one: dav1d decodes", a->mcname);
+        LOGQ(codec, "[movie] AV1: the phone's AV1 decoder is %s, a software one: dav1d decodes", a->mcname);
         AMediaCodec_delete(a->mc); a->mc = NULL; a->mcname[0] = 0; atomic_store(&g_mc_av1, 0); return 0;
     }
     AMediaFormat *f = AMediaFormat_new();
@@ -243,7 +243,7 @@ static int mc_open(mav1 *a, const uint8_t *seq, size_t n) {
     atomic_store(&g_mc_av1, 1);
     a->L = (nx_yuv_layout){NXYUV_NV12, w, h, 0, 0, w, h}; a->bt709 = h >= 720; a->full = 0; a->eos_sent = a->eos_done = 0; a->nq = 0; a->ndiag = 0;
     memcpy(a->seq, seq, n); a->nseq = n;
-    LOG("[movie] AV1: %s (hardware) decoding %dx%d, profile %d level %d", a->mcname, w, h, rec[1] >> 5, rec[1] & 31);
+    LOGQ(codec, "[movie] AV1: %s (hardware) decoding %dx%d, profile %d level %d", a->mcname, w, h, rec[1] >> 5, rec[1] & 31);
     return 1;
 }
 static void mc_out_format(mav1 *a) {
@@ -262,7 +262,7 @@ static void mc_out_format(mav1 *a) {
     a->full = AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_COLOR_RANGE, &v) && v == 1;
     AMediaFormat_delete(f);
     if (a->L.kind == NXYUV_NONE && !a->fail) { a->fail = "an output colour format the host cannot read"; a->fail_code = cf; }
-    LOG("[movie] AV1 output: %d×%d (crop %d,%d %d×%d), stride %d, slice height %d, colour format %#x, %s %s range", w, h, l, t, a->L.cw, a->L.ch, stride, slice, cf,
+    LOGQ(codec, "[movie] AV1 output: %d×%d (crop %d,%d %d×%d), stride %d, slice height %d, colour format %#x, %s %s range", w, h, l, t, a->L.cw, a->L.ch, stride, slice, cf,
         a->bt709 == 2 ? "BT.2020" : a->bt709 ? "BT.709" : "BT.601", a->full ? "full" : "limited");
 }
 // Mean and spread of the 8 rows from byte off (the probe below); -1 when the buffer does not reach them
@@ -294,7 +294,7 @@ static void mc_keep(mav1 *a, const uint8_t *p, size_t n, size_t cap, int64_t pts
         a->ndiag++;
         double m1, s1, m2, s2; size_t r1 = (size_t)L.stride * (size_t)(L.ct + L.ch), r2 = (size_t)L.stride * (size_t)L.slice;
         mc_rows(p, n, r1, (size_t)L.stride, &m1, &s1); mc_rows(p, n, r2, (size_t)L.stride, &m2, &s2);
-        LOG("[movie] AV1 picture %d of the stream: %zu bytes (buffer %zu), layout stride %d slice %d crop %d,%d %dx%d needs %zu; after row %d: mean %.1f spread %.1f; after row %d: mean %.1f spread %.1f",
+        LOGQ(codec, "[movie] AV1 picture %d of the stream: %zu bytes (buffer %zu), layout stride %d slice %d crop %d,%d %dx%d needs %zu; after row %d: mean %.1f spread %.1f; after row %d: mean %.1f spread %.1f",
             a->ndiag, n, cap, L.stride, L.slice, L.cl, L.ct, L.cw, L.ch, nx_yuv_bytes(&L), L.ct + L.ch, m1, s1, L.slice, m2, s2);
     }
     if (n < nx_yuv_bytes(&L) && L.slice > L.ct + L.ch) L.slice = L.ct + L.ch;   // a decoder whose slice height overstates its buffer: the picture's own height
@@ -456,7 +456,7 @@ static int decode_dav1d(mav1 *a, const uint8_t *data, size_t n, mav1_picture *ou
         else st.max_frame_delay = 0;   // 0 = automatic frame multithreading across CPU cores
         st.logger.cookie = a; st.logger.callback = d_log;
         if (dav1d_open(&a->dav1d, &st)) { a->dav1d = NULL; if (!a->red++) LOG("[RED] movie: dav1d could not be opened"); return -1; }
-        static int once; if (!once++) LOG("[movie] AV1: dav1d %s decoding (%s, %d threads, max_frame_delay %d)", dav1d_version(), hw_av1() ? (PLAT_ANDROID ? "a stream the hardware decoder refused or failed" : "a stream VideoToolbox refused") : getenv("DM_AV1_DAV1D") ? "DM_AV1_DAV1D" : "no hardware AV1 decoder", st.n_threads, st.max_frame_delay);
+        static int once; if (!once++) LOGQ(codec, "[movie] AV1: dav1d %s decoding (%s, %d threads, max_frame_delay %d)", dav1d_version(), hw_av1() ? (PLAT_ANDROID ? "a stream the hardware decoder refused or failed" : "a stream VideoToolbox refused") : getenv("DM_AV1_DAV1D") ? "DM_AV1_DAV1D" : "no hardware AV1 decoder", st.n_threads, st.max_frame_delay);
     }
     if (!data || !n) {
         Dav1dPicture p = {0};
@@ -519,7 +519,7 @@ int mav1_decode(mav1 *a, const uint8_t *data, size_t n, mav1_picture *out) {
 #elif PLAT_ANDROID
     size_t seqn = 0; const uint8_t *seq = data && n ? find_seq(data, n, &seqn) : NULL;
     if (seq && (seqn != a->nseq || memcmp(seq, a->seq, seqn) || !a->mc) && !mc_open(a, seq, seqn)) {   // no hardware decoder, or one that does not take the stream: dav1d from this temporal unit on
-        LOG("[movie] AV1: dav1d decodes the stream"); av1_close(a); a->soft = 1;
+        LOGQ(codec, "[movie] AV1: dav1d decodes the stream"); av1_close(a); a->soft = 1;
         return decode_dav1d(a, data, n, out);
     }
     if (!a->mc) return 0;   // the stream's first sequence header has not come
@@ -555,7 +555,7 @@ static int fp_ready(mav1 *a) {
     int thr, delay; fp_threads(&thr, &delay);
     st.n_threads = thr; st.max_frame_delay = delay; st.logger.cookie = a; st.logger.callback = d_log;
     if (dav1d_open(&a->dav1d, &st)) { a->dav1d = NULL; if (!a->red++) LOG("[RED] movie: dav1d could not be opened"); return 0; }
-    static int opens; if (opens++ < 64) LOG("[movie] AV1: dav1d %s decoding frame-parallel (profile av1_decoder dav1d / DM_AV1_DAV1D_FP), %d task threads, up to %d frames in flight (DM_DAV1D_THREADS / DM_DAV1D_FRAME_DELAY)",
+    static int opens; if (opens++ < 64) LOGQ(codec, "[movie] AV1: dav1d %s decoding frame-parallel (profile av1_decoder dav1d / DM_AV1_DAV1D_FP), %d task threads, up to %d frames in flight (DM_DAV1D_THREADS / DM_DAV1D_FRAME_DELAY)",
                                       dav1d_version(), thr, delay);
     return 1;
 }

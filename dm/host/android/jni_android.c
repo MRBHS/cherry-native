@@ -138,6 +138,6 @@ __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *vm, void *reserve
         if ((*env)->RegisterNatives(env, k, &k_methods[i], 1) == JNI_OK) bound++;
         else (*env)->ExceptionClear(env);
     }
-    LOG("JNI: %d of %zu natives bound on %s", bound, sizeof k_methods / sizeof *k_methods, NXHOST_JNI_CLASS);
+    LOGQ(launch, "JNI: %d of %zu natives bound on %s", bound, sizeof k_methods / sizeof *k_methods, NXHOST_JNI_CLASS);
     return JNI_VERSION_1_6;
 }

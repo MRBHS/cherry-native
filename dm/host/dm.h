@@ -27,9 +27,50 @@ static inline int dm_host_thread_join(pthread_t thread, void **result) {
     return r;
 }
 
-// The message and its newline under one stream lock: written apart, another thread's line could land between them and two messages share a log line
-#define LOG(...) do { flockfile(stderr); fprintf(stderr, "[dm] " __VA_ARGS__); fputc('\n', stderr); funlockfile(stderr); } while (0)
+// A single stdio call keeps the line together and evaluates its arguments before locking stderr.
+// Frame statistics can take replay locks while gathering those arguments.
+#define LOG(fmt, ...) do { fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__); } while (0)
 #define die(...) do { LOG("FATAL " __VA_ARGS__); abort(); } while (0)
+// Log groups. LOGQ(g, ...) is a line default play would print (status, statistics, one-time notes): it prints only while group g is on. On Android every group starts
+// off, so default play writes none of them; on the Mac and Linux every group starts on. DM_LOG=<group>[,<group>...] | all | none sets them at start (read again when the
+// launcher's environment is set; DM_LOG=all is the log a run wrote before log groups), the ctl.txt line "logs <group|all> on|off" while the game runs
+// (dm/gfx/vk_android/vka_ctl.c; it also sets the group's log switches of vka_switches.h). LOG stays for what must always reach the log: errors ([RED], FATAL, CRASH), lines behind their own switch, answers to commands, and the lines
+// the launcher reads (dm/tools/log_rules.tsv, LogDigest.java, ExitWatch.java)
+#define DM_LOG_GROUPS(X) X(boot) X(hle) X(fs) X(save) X(input) X(audio) X(codec) X(net) X(nvn) X(vk) X(pool) X(tex) X(draw) X(sync) X(mem) X(pso) X(shader) X(present) \
+                         X(perf) X(nan) X(dev) X(host) X(launch) X(driver) X(misc)
+#define DM_LG_ENUM(g) DM_LG_##g,
+enum { DM_LOG_GROUPS(DM_LG_ENUM) DM_LG_N };
+#if defined(__ANDROID__)
+#define DM_LOG_DEFAULT 0u
+#else
+#define DM_LOG_DEFAULT ((1u << DM_LG_N) - 1)
+#endif
+// ponytail: defined (weak) in the header, so every program and host test that includes dm.h shares the one mask without a new source file in each build
+__attribute__((weak)) uint32_t dm_log_mask = 1u << 31;   // bit DM_LG_<g>: group g on; bit 31: DM_LOG not read yet
+static inline int dm_log_group(const char *s, size_t n) {   // the group named by s[0..n), or -1
+#define DM_LG_NAME(g) #g,
+    static const char *const names[] = {DM_LOG_GROUPS(DM_LG_NAME)};
+#undef DM_LG_NAME
+    for (int i = 0; i < DM_LG_N; i++) if (strlen(names[i]) == n && !strncmp(names[i], s, n)) return i;
+    return -1;
+}
+static inline uint32_t dm_log_init(void) {   // reads DM_LOG (again): the new mask
+    const char *s = getenv("DM_LOG"); uint32_t m = DM_LOG_DEFAULT;
+    if (s && *s) {
+        m = 0;
+        for (const char *p = s; *p;) {
+            size_t n = strcspn(p, ", ");
+            int g = n == 3 && !strncmp(p, "all", 3) ? DM_LG_N : n == 4 && !strncmp(p, "none", 4) ? -2 : dm_log_group(p, n);
+            if (g == DM_LG_N) m = (1u << DM_LG_N) - 1; else if (g >= 0) m |= 1u << g; else if (g == -1 && n) LOG("[RED] DM_LOG: no log group %.*s", (int)n, p);
+            p += n; while (*p == ',' || *p == ' ') p++;
+        }
+    }
+    __atomic_store_n(&dm_log_mask, m, __ATOMIC_RELAXED);
+    return m;
+}
+static inline int dm_log_on(int g) { uint32_t m = __atomic_load_n(&dm_log_mask, __ATOMIC_RELAXED); if (m >> 31) m = dm_log_init(); return m >> g & 1; }
+#define LOG_ON(g) dm_log_on(DM_LG_##g)
+#define LOGQ(g, ...) do { if (LOG_ON(g)) LOG(__VA_ARGS__); } while (0)
 #include "plat/plat.h"   // the services whose system interface differs between Apple and Android (time, thread slots, thread suspension, memory copies, ...)
 
 typedef struct { uint32_t st_name; uint8_t st_info, st_other; uint16_t st_shndx; uint64_t st_value, st_size; } Elf64_Sym;
@@ -49,14 +90,12 @@ typedef struct {
     char name[16];
     uint8_t *base;             // Start address of the image (including the patch area) in the host address space
     size_t size;
-    size_t guest_size;         // Horizon module span through MOD0's page-aligned bss end, excluding rewriter pages
     uint64_t text_end, ro_off, data_off, key_page_off, key_page_size;   // From the rewriter fixups header
     uint64_t ue_malloc_vt;     // Unreal's FMallocBinned3 vtable, found by the rewriter (patch_nso.py, ue_malloc.py; hle_uemalloc.c); 0 = none
     unsigned ue_malloc_slot;   // the slot of its name getter, which names the slot layout
     uint64_t fps_target_ptr;   // a target frame rate the game steps by, an int32 at [main + fps_target_ptr] + fps_target_field (patch_nso.py, fps_target.py; hle_fpslock.c); 0 = none
     uint32_t fps_target_field;
-    struct { char name[48]; uint64_t off; } ue_cvar[16];   // DEF-A A7: 16 x 48 (Banana's), for ue_cvar.py's 14 names (r.DynamicRes.MinScreenPercentage is 32 characters)
-   // Unreal console variables found by their registered names (patch_nso.py, ue_cvar.py; UE_CVAR:<name>): each one's TAutoConsoleVariable
+    struct { char name[32]; uint64_t off; } ue_cvar[8];   // Unreal console variables found by their registered names (patch_nso.py, ue_cvar.py; UE_CVAR:<name>): each one's TAutoConsoleVariable
     int n_ue_cvar;
     uint64_t monolith_interval; // Monolith's native frame interval, an int32 at main + this (monolith_fps.py; hle_fpslock.c); 0 = not found
     int native_fps_blocked;    // a required timing correction did not match (the fixups table's NATIVE_FPS_BLOCKED): this main keeps its own engine frame limits
@@ -69,7 +108,6 @@ typedef struct {
     uint32_t step_max;         // the largest step the frame step stubs give the game (the fixups table's STEP_MAX, patch_nso.py ctx.step_max); 0 = FSTEP_MAX
     uint64_t fps_state_off;   // frame step state page (patch_nso.py FRAME_STEP: Tears of the Kingdom 1.4.3 and Breath of the Wild 1.9.0 main); 0 = none
     unsigned oot_patches;      // this rewrite of Ocarina's main has the optional resolution, pool and timing stubs
-    int fstep_t120;   // EVOLVED: 273 — the frame step stub takes ticks of 1/120 s (FRAME_STEP_120: state page unit 120, and 40 fps)
     int64_t patch_off;         // patch area relative to the base; negative = before the base (image too large, see patch_nso.py FAR), and size does not include it
     uint64_t image_size, file_image_len, patch_len;   // only with the patch area before the base: whole image (with bss and key page), length of the image part of the file, patch area length
     uint64_t back_off, back_len;   // a second patch area after the image (patch_nso.py TWO: a text longer than a B reaches), inside size; 0 = none
@@ -108,7 +146,6 @@ int nro_refused(const uint8_t sha256[32]);      // an NRO the pack refused (an o
 void nro_load(module_t *m);     // relocate an NRO against the loaded modules and bind the earlier modules' imports it defines (the caller runs its init)
 void nro_unload(module_t *m);   // take an NRO out of the lookups and bind the imports that pointed into it again
 int svc_nro_deactivate(module_t *m);   // mark inactive under the memory map lock, refusing while a stack borrows its data
-void dm_device_share(const void *p, uint64_t size, int share);   // guest memory a device maps (share 1) or no longer maps (0): Horizon's DeviceShared attribute, which refuses unmapping it (hle_svc.c)
 void *module_sym(module_t *m, const char *name);
 int dm_sdk_major(void);   // SDK major version from the sdk module's version string (loader.c); 0 = unknown
 int dm_sdk_ounce(void);   // 1 when the sdk module was built for the Switch 2 (its spec string "spec: Ounce", loader.c)
@@ -116,7 +153,6 @@ int dm_sdk_nvn2_item(unsigned item, int *out);   // a constant NVN2's own nvnDev
 #define DM_SDK_OLD(major) ((major) > 0 && (major) <= 10)   // SDK 10 and older: NVN API 53, the shared-font address points at the TTF itself
 int dm_game_imports(const char *prefix);   // main or an NRO imports a symbol whose name starts with prefix (loader.c)
 void *guest_sym(const char *name);
-void *guest_module_sym(uintptr_t base, const char *name);
 module_t *module_of(const void *p);
 // Gate dispatch: rewritten svc / timer reads come in through the common entry, ret_addr = the return point of that gate block, regs points to the saved x0..x30
 uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs);
@@ -137,8 +173,9 @@ enum { OBS_UE_MALLOC = 21,                                       // Unreal's FMa
        OBS_OOT_FOG = 37,                                                // Ocarina of Time (main v131072): the scene manager about to load its sky (register in the parameter bits 0-4), the fog pulled in to the draw distance (android/oot_fog.c)
        OBS_MTF_WIDE = 38,                                               // Mario Tennis Fever (nro0 1.1.1): the gameplay camera's aspect store at a layout apply (kind in the parameter bits 5 up; android/mtf_wide.c)
        OBS_MTF_SKIP = 39,                                               // Mario Tennis Fever (nro0 1.1.1): the frame function's loads of its draw flag (parameter 0 the frame's start, 1 the submit; android/mtf_speed.c)
-       OBS_MTF_GLYPH = 40,                                              // Mario Tennis Fever (nro0 1.1.1): the glyph upload's store that marks the dirty-rect ring consumed (android/mtf_glyph.c)
-       OBS_MAX = 41 };   // 28-30 are Pokopia's camera gates on its own branch (android/pkp_aspect.c)
+       OBS_KIRBY_PREVIEW_BUFFER = 40,                                  // Kirby Air Riders 1.3.3: the movie worker chooses whether to recycle a decoder buffer or read its picture
+       OBS_MTF_GLYPH = 41,                                              // Mario Tennis Fever (nro0 1.1.1): the glyph upload's store that marks the dirty-rect ring consumed (android/mtf_glyph.c). Upstream's number is 40, which packs of Kirby Air Riders made by this fork already carry
+       OBS_MAX = 42 };   // 28-30 are Pokopia's camera gates on its own branch (android/pkp_aspect.c)
 // A gate number's bits from 8 up are a parameter for its callback (OBS_REGION_GOT: the register that holds the address). Callbacks read the registers; a write to x0–x29 takes
 // effect when the gate returns (entry.S restores them from the frame), which OBS_STDALLOC_INIT and OBS_UE_REGION do
 void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param));
@@ -151,11 +188,15 @@ uint64_t guest_ticks(void);           // The guest's system counter on that cloc
 int dm_detclock_enabled(void);
 void dm_guest_clock_advanced(void);
 void guest_clock_freeze(int on);
-void guest_clock_freeze_for(int reason, int on);   // Freeze by reason (0 tick hold, 1 background, 2 system keyboard, 3 NVN prepare, 4 NVN archive init); see hle_os.c
-void guest_clock_read_wait(void);     // A guest read of the system counter: waits while the app is in the background or the host prepares (reasons 1, 3, 4; hle_os.c)
+void guest_clock_freeze_for(int reason, int on);   // Freeze by reason (1 background, 2 system keyboard, 3 the boot hold); see hle_os.c
+void guest_clock_read_wait(void);     // A guest read of the system counter: waits while the app is in the background (hle_os.c)
 void dm_guest_suspend(int on);         // The application suspended as Horizon suspends it (hle_os.c): guest threads stop at their next SVC, spin gate or sleep (dm_guest_suspend_wait)
 void dm_guest_suspend_wait(void);      // where a guest thread stops while suspended (not inside host work)
 int dm_guest_suspended(void);
+int dm_guest_stop_all(uint64_t timeout_ns);   // every game thread stopped for a companion's code writes (hle_thread.c): 0 = stopped, G held until dm_guest_resume_all; -1 timeout, -2 another stop
+void dm_guest_resume_all(void);
+int dm_guest_stopped_in(uint64_t lo, uint64_t hi);   // between the two: how many game threads may be running in [lo, hi) or return into it
+void dm_guest_code_range(uint64_t lo, uint64_t hi);   // game code outside the modules (a companion's helper): the pause signal stops a thread there as in game code
 int dm_is_guest_thread(void);          // hle_thread.c: the calling thread has a guest thread record (host threads running guest code do not stop at the suspend gate)
 void crash_watch_hold(int on);         // crash.c: the watchdog counts no stall while the app is suspended (paused, background)
 void dm_guest_frame_tick(void);        // Called on every present (hle_nvn.c): when DM_DETCLOCK is on, advances the guest clock by one fixed step
@@ -164,6 +205,8 @@ uint64_t dm_nvn_sub_cpu_ns(void);     // Cumulative CPU nanoseconds of submit (e
 void dm_backtrace(uint64_t fp);
 void crash_watch_progress(uint32_t tick, const char *stage);
 void crash_watch_frame(void);
+void crash_watch_stalls(uint64_t (*frame)(void), int (*dump)(void));   // configure before crash_install
+int svc_thread_stall_dump(void);   // zero while the scheduler lock is busy
 void crash_watch_pregame_done(void);
 uint64_t crash_watch_progress_count(void);
 void crash_dump_now(const char *why);   // Dump state on demand (threads + graphics wait points), without exiting
@@ -180,6 +223,8 @@ uint64_t hle_system_event_binding(void *g);   // Opaque lifetime ID of a binding
 int hle_signal_system_event_binding(uint64_t binding);   // Signal only this binding lifetime (any thread); 0 after its write handle closes
 uint32_t hle_dup_readable_handle(uint32_t h);   // hle_thread.c: a second read end of a kernel event (the copy a service hands its client), 0 if h is no read end
 uint32_t hle_new_event(uint32_t *write_end);   // hle_thread.c: a new kernel event's read end (a service's handle copied to its client); its write end in *write_end, none when NULL (never signaled)
+uint32_t hle_try_new_event(uint32_t *write_end);   // zero on exhaustion, including both ends of a requested pair
+uint32_t hle_try_dup_readable_handle(uint32_t handle);
 // Page fault hook / hook before the host writes guest memory (crash.c; used for write-protect dirty page tracking)
 void dm_fault_hook_register(int (*fn)(void *addr, int is_write, void *uc));
 void dm_fault_explain_register(void (*fn)(void *addr));   // crash.c: what an owner of guest memory knows about a fault address no hook claimed (printed in the crash report)
@@ -187,8 +232,18 @@ void dm_guest_write_prep_register(void (*fn)(void *addr, size_t len));
 void dm_res_report_register(void (*fn)(uint32_t tick, const char *why));   // Resource count callback (registered by the graphics layer): called every 250 ticks, when the loading screen has been dismissed, and on exit when the record is full
 void (*dm_res_report_cb(void))(uint32_t tick, const char *why);   // Get the registered resource count callback (null if not registered)
 void dm_guest_write_prepare(void *addr, size_t len);
-int dm_stack_region_matches(uint64_t start, uint64_t end);   // hle_svc.c: [start, end) is the guest stack region
-uint64_t dm_stack_alloc(size_t size, size_t align, size_t align_offset, size_t guard_size);   // hle_svc.c: deterministic placement in the guest stack region (0 when none fits)
+// The thread's own allocations, and the part of the main pthread stack above the guest caller's SP.
+typedef struct { uintptr_t base; size_t size; } dm_guest_span;
+typedef struct { dm_guest_span tls, tlr, main_stack; uintptr_t caller_sp; } dm_guest_local_memory;
+extern __thread dm_guest_local_memory dm_guest_local;
+int dm_guest_copy_checked(uint64_t addr, void *local, size_t len, int write, const dm_guest_local_memory *thread);
+int dm_guest_copy_checked_nowait(uint64_t addr, void *local, size_t len, int write, const dm_guest_local_memory *thread);   // -1 also when the memory lock is taken
+static inline int dm_guest_read_checked(uint64_t addr, void *dst, size_t len) {
+    return dm_guest_copy_checked(addr, dst, len, 0, &dm_guest_local);
+}
+static inline int dm_guest_write_checked(uint64_t addr, const void *src, size_t len) {
+    return dm_guest_copy_checked(addr, (void *)src, len, 1, &dm_guest_local);
+}
 void dm_guest_heap_range(uint64_t *base, size_t *open_len);   // hle_svc.c: the guest heap's base and opened length (guest addresses), 0 / 0 when none
 int dm_guest_heap_read(uint64_t addr, void *out, size_t len);    // hle_svc.c: hole-free guest heap read for the cheat VM (under the memory lock); 0 = ok, 1 = a byte outside the opened span
 int dm_guest_heap_write(uint64_t addr, const void *src, size_t len);   // hle_svc.c: hole-free guest heap write (the dirty tracking sees it first)

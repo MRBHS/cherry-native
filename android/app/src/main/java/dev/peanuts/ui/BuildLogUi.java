@@ -126,7 +126,7 @@ public final class BuildLogUi {
     }
 
     private static android.os.Bundle onThisDisplay(Activity a) {
-        try { return a.getDisplay() == null ? null : ActivityOptions.makeBasic().setLaunchDisplayId(a.getDisplay().getDisplayId()).toBundle(); }
+        try { return dev.nxnative.android.Compat.display(a) == null ? null : ActivityOptions.makeBasic().setLaunchDisplayId(dev.nxnative.android.Compat.display(a).getDisplayId()).toBundle(); }
         catch (RuntimeException e) { return null; }
     }
 

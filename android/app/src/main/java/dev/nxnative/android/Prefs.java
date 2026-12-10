@@ -264,7 +264,7 @@ final class Prefs {
     /** The display the game runs on: the activity's own (the game's screen, the launcher), else the phone's built-in display (adb, a service) */
     static int displayMaxHz(Context c) {
         android.view.Display d = null;
-        try { if (c instanceof android.app.Activity) d = ((android.app.Activity) c).getDisplay(); } catch (RuntimeException e) { d = null; }
+        try { if (c instanceof android.app.Activity) d = Compat.display((android.app.Activity) c); } catch (RuntimeException e) { d = null; }
         if (d == null) {
             android.hardware.display.DisplayManager dm = (android.hardware.display.DisplayManager) c.getSystemService(Context.DISPLAY_SERVICE);
             d = dm == null ? null : dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);

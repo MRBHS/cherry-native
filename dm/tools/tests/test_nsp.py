@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(REPO / 'dm/tools'), str(REPO / 'scripts')]
+sys.path[:0] = [str(REPO / 'dm/tools'), str(REPO / 'scripts'), str(Path(__file__).resolve().parent)]
+from encrypted_nsp_fixture import Fixture
 import nsp
 import nsp_extract
 import nup
@@ -125,16 +126,21 @@ def cnmt(tid, version, typ, records, extended=b''):
     return body + hashlib.sha256(body).digest()
 
 
-def build(kind, tid, version, game=None, extra=None, patch=False, wrong_id=False):
+def build(kind, tid, version, game=None, extra=None, patch=False, wrong_id=False, encode=None):
     """An NSP: kind 'game' (Program + Control NCAs) or 'dlc' (a Data NCA); returns its bytes"""
     ents, recs = [], []
     def add(blob, t):
+        if encode: blob = encode(blob)
         d = hashlib.sha256(blob).digest()
         ents.append((d[:16].hex() + '.nca', blob)); recs.append((d, blob, t))
     if kind == 'game':
         ex = {'main': b'NSO0' + bytes(60), 'main.npdm': npdm(tid)}
         add(nca([section(1, pfs0(sorted(ex.items()))), section(0, romfs(game))], tid, 0), 1)
-        add(nca([section(0, romfs({'control.nacp': bytes(0x4000), 'icon_AmericanEnglish.dat': b'\xff\xd8jpg'}))], tid, 2), 3)
+        control = bytearray(0x4000)
+        for offset, value in [(0, b'Example Game'), (0x200, b'Example Publisher'), (0x3060, b'2.0.7')]:
+            control[offset:offset + len(value)] = value
+        files = {'control.nacp': control, 'icon_AmericanEnglish.dat': b'\xff\xd8\xff\xe0fixture\xff\xd9'}
+        add(nca([section(0, romfs(files))], tid, 2), 3)
         typ, ext = 0x80, struct.pack('<QII', tid + 0x800, 0, 0)
     else:
         add(nca([section(0, romfs(game))], tid + (1 if wrong_id else 0), 4), 2)
@@ -142,6 +148,7 @@ def build(kind, tid, version, game=None, extra=None, patch=False, wrong_id=False
     c = cnmt(tid, version, 0x81 if patch else typ, [(d, b, t) for d, b, t in recs], ext)
     name = f'{"Application" if kind == "game" else "AddOnContent"}_{tid:016x}.cnmt'
     meta = nca([section(1, pfs0([(name, c)]))], tid, 1)
+    if encode: meta = encode(meta)
     ents.append((hashlib.sha256(meta).digest()[:16].hex() + '.cnmt.nca', meta))
     ents += extra or []
     return pfs0(ents)
@@ -364,6 +371,7 @@ class Launcher(Base):
     """The launcher's reader (Nup with Nsp, android/app/src/jvmtest NspJvmTest) reads each package of an NSP as nsp_extract.py unpacks it"""
     STUB = """package dev.nxnative.android;
 public final class BuildConfig {
+    public static final String NX_FPS_PLANS = "";
     public static final String NX_PROFILES = "040074A01BF12000\\tDonkey Kong Bananza\\t22852\\tabcdef012345\\t458752 main=aa";
     public static final String NX_DMSH_VK_CHAIN = "6607c8d19abc";
     public static final String NX_DMSH_VK_ABI = "01b52a48538b";
@@ -371,11 +379,109 @@ public final class BuildConfig {
     public static final String NX_DMSH_VK_ABI_SAME = "";
 }
 """
-    def test_packages(self):
+    def compile_launcher(self):
         src = REPO / 'android/app/src/main/java/dev/nxnative/android'
         (self.dir / 'BuildConfig.java').write_text(self.STUB)
-        subprocess.run(['javac', '-d', str(self.dir / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Nsp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs', 'PickedPath', 'CopyPlan', 'PackFind', 'Words')]
+        subprocess.run(['javac', '-d', str(self.dir / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Nsp', 'NspCrypto', 'NspDump', 'Ncz', 'NcaSections', 'Nacp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs', 'PickedPath', 'CopyPlan', 'PackFind', 'Words')]
                        + [str(REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/NspJvmTest.java'), str(self.dir / 'BuildConfig.java')], check=True, capture_output=True, text=True)
+
+    def test_validate_imported_keys(self):
+        self.compile_launcher()
+        fixture = Fixture()
+        valid = fixture.keys().encode()
+        keys = self.write('synthetic.keys', valid)
+        args = ['java', '-cp', str(self.dir / 'classes'), 'dev.nxnative.android.NspJvmTest', 'validate-keys', str(keys)]
+        subprocess.run(args, check=True)
+        for contents, reason in [(fixture.keys(omit='header_key').encode(), 'missing header_key'),
+                                 (b'header_key = invalid', 'Invalid length'),
+                                 (valid + b'\n' * (1024 * 1024), 'exceeds 1 MiB')]:
+            with self.subTest(reason=reason):
+                keys.write_bytes(contents)
+                result = subprocess.run(args, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+
+    @unittest.skipUnless(shutil.which('openssl'), 'no OpenSSL for independent ciphertext fixtures')
+    def test_decrypt(self):
+        self.compile_launcher()
+        fixture = Fixture()
+        keys = self.write('synthetic.keys', fixture.keys().encode())
+        java = ['java', '-cp', str(self.dir / 'classes'), 'dev.nxnative.android.NspJvmTest']
+        for kind, tid, data, selector in [('game', TID, GAME0, 'base'), ('dlc', DLC, DLCT, f'addon/{DLC:016x}')]:
+            with self.subTest(kind=kind):
+                extra = [fixture.ticket(tid)] if kind == 'dlc' else []
+                raw = build(kind, tid, 0, data, extra=extra, encode=fixture.encrypt)
+                source = self.write(kind + '.nsp', raw)
+                output = self.dir / (kind + '.nup')
+                args = java + ['decrypt', str(source), str(keys), str(output)]
+                needed = 'titlekek_00' if kind == 'dlc' else 'key_area_key_application_00'
+                for mode, keydata, message in [('wrong', fixture.keys(wrong=True), 'header_key'),
+                                               ('missing', fixture.keys(omit=needed), needed),
+                                               ('stop', fixture.keys(), 'stopped')]:
+                    keys.write_text(keydata)
+                    result = subprocess.run(args + [mode], capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0, mode)
+                    self.assertIn(message, result.stderr, result.stderr)
+                    self.assertFalse(output.exists(), mode)
+                # Alter a payload byte without disturbing the filesystem tables or CNMT.
+                count, strings = struct.unpack_from('<II', raw, 4)
+                size, = struct.unpack_from('<Q', raw, 0x18)
+                damaged = bytearray(raw)
+                damaged[0x10 + 24 * count + strings + size - 1] ^= 1
+                source.write_bytes(damaged)
+                result = subprocess.run(args + ['run'], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('SHA-256', result.stderr, result.stderr)
+                self.assertFalse(output.exists())
+                source.write_bytes(raw)
+                subprocess.run(args + ['run'], check=True)
+                package = nup.open_nup(output)
+                for name, value in data.items():
+                    self.assertEqual(package.read(package.node(f'{selector}/romfs/{name}')), value)
+                # Compare Java's view against the plaintext tree extracted by the independent Python reader.
+                plain = self.write('plain.nsp', build(kind, tid, 0, data))
+                folder = self.dir / 'expected'
+                nsp_extract.extract(plain, folder, say=lambda *a: None)
+                tree = folder / ('base' if kind == 'game' else f'dlc/{DLC:016X}/0')
+                subprocess.run(java + [str(output), selector, str(tree), f'{tid:016X}' if kind == 'game' else '-'], check=True)
+                if kind == 'game':
+                    subprocess.run(java + ['metadata', str(output), str(tree / 'control/icon_AmericanEnglish.dat')], check=True)
+
+    @unittest.skipUnless(shutil.which('openssl'), 'no OpenSSL for independent ciphertext fixtures')
+    def test_decrypt_sections_out_of_disk_order(self):
+        self.compile_launcher()
+        fixture = Fixture()
+        keys = self.write('synthetic.keys', fixture.keys().encode())
+        java = ['java', '-cp', str(self.dir / 'classes'), 'dev.nxnative.android.NspJvmTest']
+
+        def encode(blob):
+            if blob[0x205] == 0:  # Program: leave ExeFS in slot 0 and RomFS in slot 1.
+                start, middle = struct.unpack_from('<II', blob, 0x240)
+                end, = struct.unpack_from('<I', blob, 0x254)
+                new_middle = start + end - middle
+                reordered = bytearray(blob[:start * 512] + blob[middle * 512:end * 512] + blob[start * 512:middle * 512])
+                struct.pack_into('<II', reordered, 0x240, new_middle - int(overlap), end)
+                struct.pack_into('<II', reordered, 0x250, start, new_middle)
+                blob = reordered
+            return fixture.encrypt(blob)
+
+        for overlap in (False, True):
+            with self.subTest(overlap=overlap):
+                source = self.write('reordered.nsp', build('game', TID, 0, GAME0, encode=encode))
+                output = self.dir / ('overlap.nup' if overlap else 'reordered.nup')
+                result = subprocess.run(java + ['decrypt', str(source), str(keys), str(output), 'run'], capture_output=True, text=True)
+                if overlap:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('overlapping NCA sections', result.stderr)
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    package = nup.open_nup(output)
+                    self.assertEqual(package.read(package.node('base/exefs/main')), b'NSO0' + bytes(60))
+                    self.assertEqual(package.read(package.node('base/romfs/a.bin')), GAME0['a.bin'])
+
+    def test_packages(self):
+        self.compile_launcher()
         out = self.dir / 'dump'
         big = dict(GAME1, **{'big.bin': bytes(range(251)) * 9000, 'sub/more/e.bin': b'e' * 33})
         g = self.write('game.nsp', build('game', TID, 131072, big))

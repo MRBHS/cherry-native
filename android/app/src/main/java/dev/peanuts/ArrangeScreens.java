@@ -53,7 +53,7 @@ public final class ArrangeScreens extends Dialog {
         Context c = getContext();
         getWindow().setBackgroundDrawable(new ColorDrawable(0));
         getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;   // as the game's window
-        getWindow().setDecorFitsSystemWindows(false);
+        dev.nxnative.android.Compat.edgeToEdge(getWindow());
         FrameLayout root = new FrameLayout(c);
         root.addView(new Board(c), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         LinearLayout bar = new LinearLayout(c);
@@ -72,8 +72,7 @@ public final class ArrangeScreens extends Dialog {
         root.addView(bar, bp);
         setContentView(root);
         log("open");
-        WindowInsetsController ic = getWindow().getInsetsController();   // after setContentView: the window has no decor view before
-        if (ic != null) { ic.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); ic.hide(WindowInsets.Type.systemBars()); }
+        dev.nxnative.android.Compat.hideBars(getWindow());   // after setContentView: the window has no decor view before
     }
 
     /** Kept for this game and screen shape: the automatic layout leaves nothing saved, so a later change of the automatic one still reaches this game */

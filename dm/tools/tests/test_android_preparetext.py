@@ -17,6 +17,7 @@ ONDEVICE = REPO / 'android/app/src/ondevice/java/dev/nxnative/android'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/PrepareTextJvmTest.java'
 STUB = '''package dev.nxnative.android;
 public final class BuildConfig {
+    public static final String NX_FPS_PLANS = "";
     public static final String NX_PROFILES = "040074A01BF12000\\tDonkey Kong Bananza\\t22852\\tabcdef012345\\t458752 main=aa";
 }
 '''
@@ -32,6 +33,12 @@ class Words(unittest.TestCase):
             r = subprocess.run(['java', '-cp', t, 'dev.nxnative.android.PrepareTextJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertRegex(r.stdout, r'^ok \d+')
+
+    def test_progress_jvm(self):
+        with tempfile.TemporaryDirectory(prefix='prepareprogress_') as t:
+            test = TEST.with_name('PrepareProgressJvmTest.java')
+            subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', t, str(WORDS), str(ONDEVICE / 'PrepareProgress.java'), str(test)], check=True)
+            subprocess.run(['java', '-cp', t, 'dev.nxnative.android.PrepareProgressJvmTest'], check=True)
 
 
 class Wiring(unittest.TestCase):
@@ -70,7 +77,7 @@ class Wiring(unittest.TestCase):
 
     def test_try_anyway_relaxes_only_named_checks(self):
         src = (ONDEVICE / 'PackService.java').read_text(encoding='utf-8')
-        self.assertIn('DumpCheck.check(j.dump(), false, j.tryAnyway())', src)
+        self.assertIn('DumpCheck.check(j.dump(), false, j.tryAnyway(), j.program())', src)   # (and the job's program: a Switch 2 Edition's program 1 on the generic host)
         self.assertIn('j.tryAnyway() ? null : splitMatchesProfile(j, split)', src)
         self.assertIn('PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1")', src)
 

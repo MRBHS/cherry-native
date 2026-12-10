@@ -311,7 +311,7 @@ static const uint8_t *nup_z_get(romfs_img *m, uint64_t zi, char *why, size_t wn)
     int bad = 0; uint8_t mapped = 0;
     if (a->disk_min && z->size >= a->disk_min) {
         uint64_t t0 = dm_now_ns_nup();
-        if ((out = nup_z_disk(m->fd, z, &bad, why, wn))) { mapped = 1; LOG("fs NUP: a %.0f MiB compressed file of %s decompressed into a temporary file (%.1f s), mapped read-only", z->size / 1048576.0, a->what, (dm_now_ns_nup() - t0) / 1e9); }
+        if ((out = nup_z_disk(m->fd, z, &bad, why, wn))) { mapped = 1; LOGQ(fs, "fs NUP: a %.0f MiB compressed file of %s decompressed into a temporary file (%.1f s), mapped read-only", z->size / 1048576.0, a->what, (dm_now_ns_nup() - t0) / 1e9); }
         else if (bad) e = EIO;
     }
     if (mapped || e) {}
@@ -338,7 +338,7 @@ static const uint8_t *nup_z_get(romfs_img *m, uint64_t zi, char *why, size_t wn)
     if (e) { if (!mapped) free(out); out = NULL; }
     else {
         z->buf = out; z->mapped = mapped; z->refs++; z->used = ++a->clock; a->ndec++; if (!mapped) a->held += z->size; nup_z_trim(a);
-        if (!(a->ndec & 255)) LOG("fs NUP: %llu decompressions of the %llu compressed files of %s so far (a file the cache gave up is decompressed again at its next open)", (unsigned long long)a->ndec, (unsigned long long)a->nz, a->what);
+        if (!(a->ndec & 255)) LOGQ(fs, "fs NUP: %llu decompressions of the %llu compressed files of %s so far (a file the cache gave up is decompressed again at its next open)", (unsigned long long)a->ndec, (unsigned long long)a->nz, a->what);
     }
 #else
     if (e) { free(out); out = NULL; }

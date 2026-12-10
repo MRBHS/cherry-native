@@ -1,5 +1,5 @@
 # Provisional game profile of Resident Evil 4 (Switch, base game v0 + update v131072), SDK 5.4.0, NVN through nn::gfx. Written from a survey of the game files with
-# dm/games/profile_guess.py (Peanuts Native's); only that project has booted the game with it. Every key marked "guess" follows a rule or a sibling profile and is not measured. README.md beside this file.
+# dm/games/profile_guess.py (a fork's); only that project has booted the game with it. Every key marked "guess" follows a rule or a sibling profile and is not measured. README.md beside this file.
 # Format: see dm/games/README.md
 
 # ---- Identity ----

@@ -3,7 +3,7 @@
 # Vicarious Visions' Alchemy engine (build name Octane), SDK 8.2.0, NVN, Havok, FMOD, Bink 2; subsdk0 is the game's own GLSLC.
 # The shaders are whole GLSLC outputs in the shader .igz files of archives/shaders_nx.pak, an igArchive version 13 with LZMA blocks (shader_split.py iga_shaders),
 # and 12 more in main. The game compiles 2 more at run time with its own GLSLC: captured on a device with DM_GLSLC_CAPTURE, the /glslc_capture/ rows (README.md).
-# Status: provisional; plays on an AYN Thor in Peanuts Native (whose host drives a second audio renderer, which this one does not yet: README.md), not run with this
+# Status: provisional; plays on an AYN Thor in a fork (whose host drives a second audio renderer, which this one does not yet: README.md), not run with this
 # tree's build; the memory values are the survey's guess (dm/games/profile_guess.py), not measured
 
 # ---- Identity ----

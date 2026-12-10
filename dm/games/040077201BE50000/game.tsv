@@ -40,3 +40,10 @@ shader_note	Kirby Air Riders shaders
 # The game fills textures from the CPU in place while it plays, with no NVN call over the texels: without both keys some props and panels stay all-zero ASTC, which Metal decodes as magenta
 tex_flush_upload	on
 tex_dirty_upload	on
+
+# ---- Recommended on the Adreno 740 (Snapdragon 8 Gen 2: the AYN Thor and others) ----
+# Until 0.3.51-aw208 the launcher set these in code for the AYN Thor only (ThorProfile.addKirbyDefaults, from the first Thor build, 2026-11-18, not measured one by one).
+# Each is now a Game settings option with its value, marked Recommended; the player's own choice stays
+option	DM_VK_GPL	Pipeline libraries off	A missing pipeline is built whole and optimized instead of linked quickly from parts (slower to build, faster to draw)	restart value=0
+option	DM_VK_CHUNK	Submission parts of 96 draws	A long frame goes to the GPU in parts of 96 draws instead of 600, so the GPU starts sooner	restart value=96
+# Any driver on this GPU: the AYN Thor's settings for this game until aw208 (README.md; the race smooth with them on aw207, 2026-11-30)

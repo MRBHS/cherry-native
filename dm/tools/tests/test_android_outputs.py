@@ -35,7 +35,8 @@ class NoFolderRename(unittest.TestCase):
         self.assertIn('Outputs.begin(split)', s)
         self.assertIn('Outputs.finish(split)', s)
         self.assertIn('Outputs.complete(split)', s)
-        self.assertNotIn('Files.move(', s)
+        # The only move left is the imported output's staging file to its final name (a file, not a folder)
+        self.assertEqual(s.count('Files.move('), s.count('Files.move(staging.toPath(), new File(captured, name).toPath()'))
 
 
 class OutputsThatWent(unittest.TestCase):
@@ -56,6 +57,27 @@ class OutputsThatWent(unittest.TestCase):
         fake = (SRC.parent / 'FakeEngine.java').read_text(encoding='utf-8')
         self.assertIn('".android.key"', fake, 'the simulated rewrite writes the key the check looks for')
 
+    def test_stale_pack_requeues_invalidated_steps_once(self):
+        service = PACK_SERVICE.read_text()
+        self.assertIn('int STALE_CODE = 3;', service)
+        self.assertIn('int STALE_SURVEY = 4;', service)
+        self.assertLess(service.index('retriedRewrite = false;'), service.index('while ((i = j.next()) >= 0)'))
+        retry = service[service.index('if (i == Job.PACK && (code == STALE_CODE || code == STALE_SURVEY) && !retriedRewrite)'):service.index('if (code != 0)', service.index('Log.i(TAG, s + ": exit "'))]
+        self.assertIn('retriedRewrite = true;', retry)
+        self.assertIn('j.retryRewrite(code == STALE_SURVEY);', retry)
+        self.assertIn('save(j, true);', retry)
+        self.assertIn('return "interrupted";', retry)
+        job = (SRC.parent / 'Job.java').read_text()
+        retry = job.split('synchronized void retryRewrite(boolean staleSurvey)', 1)[1].split('\n    }', 1)[0]
+        self.assertIn('o.put("redo_code", true)', retry)
+        before, conditional = retry.split('if (staleSurvey) {')
+        survey, after = conditional.split('}', 1)
+        self.assertIn('o.remove("shader_cache")', survey)
+        self.assertEqual([line.strip() for line in survey.splitlines() if 'stepState(' in line],
+                         ['stepState("split", "pending");', 'stepState("shaders", "pending");'])
+        self.assertEqual([line.strip() for line in (before + after).splitlines() if 'stepState(' in line],
+                         ['stepState("rewrite", "pending");', 'stepState("pack", "pending");'])
+
 
 
 class ShaderResultsInAppStorage(unittest.TestCase):
@@ -69,8 +91,7 @@ class ShaderResultsInAppStorage(unittest.TestCase):
         self.assertIn('xlate = j.results(this)', s)
         self.assertIn('PackEngine.setenv("DMSH_VK_RESULTS", xlate.getPath())', s)
         job = (SRC.parent / 'Job.java').read_text(encoding='utf-8')
-        self.assertIn('Outputs.results(dir(), resultRoot(c), titleId())', job)
-        self.assertIn('generation.isEmpty() ? c.getNoBackupFilesDir() : new File(c.getNoBackupFilesDir(), "repair-" + generation)', job)
+        self.assertIn('Outputs.results(dir(), c.getNoBackupFilesDir(), cacheKey())', job)
         ondevice = (SRC.parent / 'Ondevice.java').read_text(encoding='utf-8')
         self.assertIn('j.deleteResults(a)', ondevice, "Delete working files deletes them too")
 

@@ -27,6 +27,7 @@ FE = '04007EF01F8AE000'
 OOT = '0400486024DEC000'   # its rows: the driver on Qualcomm's own driver, the preset and vegetation on any Adreno (the no-stored-facts case)
 STUB = '''package dev.nxnative.android;
 public final class BuildConfig {
+    public static final String NX_FPS_PLANS = "";
     public static final String NX_PROFILES = "";
 }
 '''

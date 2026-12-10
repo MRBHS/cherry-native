@@ -10,7 +10,8 @@ static void t_keys(void) {
     // by position: Android's bottom / right / left / top are the Switch's B / A / Y / X
     CHECK(nxin_key_button(AK_BUTTON_A, 0) == DM_BTN_B && nxin_key_button(AK_BUTTON_B, 0) == DM_BTN_A, "A / B by position");
     CHECK(nxin_key_button(AK_BUTTON_X, 0) == DM_BTN_Y && nxin_key_button(AK_BUTTON_Y, 0) == DM_BTN_X, "X / Y by position");
-    CHECK(nxin_key_button(AK_BUTTON_A, 1) == DM_BTN_A && nxin_key_button(AK_BUTTON_Y, 1) == DM_BTN_Y, "by label");
+    CHECK(nxin_key_button(AK_BUTTON_A, 1) == DM_BTN_A && nxin_key_button(AK_BUTTON_B, 1) == DM_BTN_B
+          && nxin_key_button(AK_BUTTON_X, 1) == DM_BTN_X && nxin_key_button(AK_BUTTON_Y, 1) == DM_BTN_Y, "all four Thor face buttons by label");
     CHECK(nxin_key_button(AK_BUTTON_A, 2) == DM_BTN_A && nxin_key_button(AK_BUTTON_B, 2) == DM_BTN_B
           && nxin_key_button(AK_BUTTON_X, 2) == DM_BTN_Y && nxin_key_button(AK_BUTTON_Y, 2) == DM_BTN_X, "A / B by label, X / Y by position");
     static const struct { int k; uint64_t b; } m[] = {
@@ -169,6 +170,9 @@ static void t_map(void) {
     nxin_map_parse(&m, "DPAD_LEFT=Y,BUTTON_R2=MINUS", bad, sizeof bad);
     nxin_pad q = {.map = &m}; nxin_pad_axis(&q, AA_HAT_X, -1); nxin_pad_axis(&q, AA_RTRIGGER, 1); nxin_pad_out(&q, 0.1f, &b, &lx, &ly, &rx, &ry);
     CHECK(b == (DM_BTN_Y | DM_BTN_MINUS) && !*bad, "the hat and the analog trigger by the map: %#llx", (unsigned long long)b);
+    nxin_map_parse(&m, "BUTTON_A=ZL,BUTTON_X=NONE", bad, sizeof bad);
+    CHECK(nxin_pad_button(&p, AK_BUTTON_A, 1) == DM_BTN_ZL && nxin_pad_button(&p, AK_BUTTON_X, 1) == 0
+          && nxin_pad_button(&p, AK_BUTTON_B, 1) == DM_BTN_B && nxin_pad_button(&p, AK_BUTTON_Y, 1) == DM_BTN_Y, "custom bindings override the Thor defaults");
     CHECK(nxin_map_parse(&m, "", bad, sizeof bad) == 0 && m.set == 0 && nxin_map_parse(&m, NULL, NULL, 0) == 0, "empty");
     for (int i = 0; i < NXIN_SRC_N; i++) CHECK(nxin_src_of_key(src_keys[i]) == i, "source %s", nxin_src_names[i]);
     for (int i = 0; i < 16; i++) { char spec[32]; snprintf(spec, sizeof spec, "BUTTON_A=%s", nxin_switch_names[i]); nxin_map_parse(&m, spec, bad, sizeof bad); CHECK(m.to[0] == 1ull << i, "%s", spec); }

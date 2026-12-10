@@ -158,7 +158,7 @@ final class LayerWatch {
         headroomAt = now;
         android.os.PowerManager pm = c.getSystemService(android.os.PowerManager.class);
         if (pm == null || android.os.Build.VERSION.SDK_INT < 30) return lastHeadroom = Float.NaN;
-        try { return lastHeadroom = pm.getThermalHeadroom(10); } catch (RuntimeException e) { return lastHeadroom = Float.NaN; }
+        try { return lastHeadroom = dev.nxnative.android.Compat.headroom(pm, 10); } catch (RuntimeException e) { return lastHeadroom = Float.NaN; }
     }
 
     /** The build's pace now (LayerGuard.pace: heat, battery under 15 % and not charging; pending requests and the game's age let a warm phone build with one worker) */

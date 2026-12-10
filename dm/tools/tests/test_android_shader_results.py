@@ -2,6 +2,7 @@
 vk_android_build.py translates them again instead of failing on them every time (DMSH_VK_REQUIRE_ALL). The result files here are written in the tool's own layout
 (vk_android_build.py write_result: its RESULT_MAGIC, read from the source, the JSON head's length as uint32 LE, the head, the modules). Skipped without a JDK."""
 import json
+import os
 import re
 import shutil
 import struct
@@ -73,13 +74,46 @@ class Retry(unittest.TestCase):
         (d / '0000000000000011.r').write_bytes(magic() + struct.pack('<I', len(j)) + j)
         self.assertEqual([g[:2] for g in self.run_on(d)], [['0000000000000011', 'translation failed']])
 
+    def seed(self, cache, title, step):
+        r = subprocess.run(['java', '-cp', str(self.classes), 'dev.nxnative.android.ShaderResultsJvmTest', 'seed', str(cache), title, step], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_a_new_build_starts_from_the_newest_other_build_of_its_game(self):
+        p = self.tmp / 'prepare'
+        older, newer = p / '0100F43008C44000-1-bb' / 'shaders', p / '0100F43008C44000-0-aa' / 'shaders'
+        older.mkdir(parents=True); newer.mkdir(parents=True)
+        (older / 'x.r').write_bytes(b'older')
+        (newer / '00000000000000aa.r').write_bytes(b'kept'); (newer / 'proofs.json').write_text('{}'); (newer / '00000000000000bb.r.7.tmp').write_bytes(b'')
+        os.utime(older, (1, 1))
+        (p / '0100000000010000-0-cc' / 'shaders').mkdir(parents=True)   # another game's
+        (p / '0100000000010000-0-cc' / 'shaders' / 'y.r').write_bytes(b'other game')
+        mine = p / '0100F43008C44000-393216-dd'
+        self.assertIn('starts from 0100F43008C44000-0-aa: 2 files, 2 linked', self.seed(mine, '0100F43008C44000', 'shaders'))
+        self.assertEqual(sorted(f.name for f in (mine / 'shaders').iterdir()), ['.seeded', '00000000000000aa.r', 'proofs.json'])
+        self.assertEqual((mine / 'shaders' / '00000000000000aa.r').stat().st_ino, (newer / '00000000000000aa.r').stat().st_ino)   # linked, not copied
+        self.assertFalse((mine / '.shaders.seed').exists())
+        self.assertEqual(self.seed(mine, '0100F43008C44000', 'shaders'), 'seed null')   # its own folder now: left as it is
+        self.assertEqual(self.seed(p / '0100000000020000-0-ee', '0100000000020000', 'shaders'), 'seed null')   # no other build of that game
+        self.assertEqual(self.seed(mine, '0100F43008C44000', 'split'), 'seed null')   # no build has that step's folder
+        early = p / '0100F43008C44000-262144-ff'   # a step begun without a seed, paused after one result: the other build's results take its place
+        (early / 'shaders').mkdir(parents=True); (early / 'shaders' / '00000000000000cc.r').write_bytes(b'own')
+        self.assertIn('replacing 1 of its own', self.seed(early, '0100F43008C44000', 'shaders'))
+        self.assertEqual(sorted(f.name for f in (early / 'shaders').iterdir()), ['.seeded', '00000000000000aa.r', 'proofs.json'])
+        self.assertEqual(sorted(f.name for f in early.iterdir()), ['shaders'])
+        far = p / '0100F43008C44000-458752-ab'   # an unseeded run with more results than the other build: kept
+        (far / 'shaders').mkdir(parents=True)
+        for k in ('1', '2', '3'): (far / 'shaders' / f'{k}.r').write_bytes(b'own')
+        self.assertEqual(self.seed(far, '0100F43008C44000', 'shaders'), 'seed null')
+        self.assertEqual(len(list((far / 'shaders').iterdir())), 3)
+
 
 class Layout(unittest.TestCase):
     def test_magic_and_order(self):   # the app reads the tool's layout: the same magic, and "st" written before the reflection
         src = SRC.read_text(encoding='utf-8')
         self.assertIn(f'"{magic().decode()}"', src)
         tool = TOOL.read_text(encoding='utf-8')
-        head = re.search(r"h = \{'vk': TOOLS.*?\}", tool, re.S).group(0)
+        head = re.search(r"h = \{'vk': VKV.*?\}", tool, re.S).group(0)   # stamped with the library version (VKV), not the tools digest
         self.assertLess(head.index("'st'"), head.index("'refl'"))
 
 

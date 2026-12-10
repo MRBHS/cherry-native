@@ -76,6 +76,18 @@ class PathList(unittest.TestCase):
         self.assertEqual(len(plain), 2)
         self.assertEqual(self.split('odd', rom, main), plain, 'the same shaders from the same files under another name')
 
+    def test_split_reads_only_selected_compiler_outputs(self):
+        from dm.tools.tests.test_unity_text_glslc import glslc_output
+        rom, main = self.dump('dump', 1)
+        captures = Path(rom).parent / 'glslc_capture'
+        captures.mkdir()
+        wanted = captures / '12ab000000000000.glslc'
+        wanted.write_bytes(glslc_output())
+        sources = self.split('all', rom, main)
+        self.assertIn(f'/glslc_capture/{wanted.name}#GLSLC@0x0', sources)
+        (captures / '0000000000000000.glslc').touch()
+        self.assertEqual(self.split('selected', rom, main, '', str(wanted)), sources)
+
     def test_two_versions_and_dlc_named_with_commas(self):
         r0, m0 = self.dump(ODD, 1)
         r1, m1 = self.dump('v65536, update', 2)

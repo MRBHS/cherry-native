@@ -59,7 +59,7 @@ public final class FolderKinds {
                 @Override public CharSequence state(android.content.Context c, String path) {
                     String l = FrontendMedia.layout(FrontendMedia.systemDir(new java.io.File(path)));
                     if (l != null) return l;
-                    return android.os.Environment.isExternalStorageManager() ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_no_es_de_or_cocoon_pictures) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_allow_all_files_access_to_read);
+                    return dev.nxnative.android.Compat.allFiles() ? dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_no_es_de_or_cocoon_pictures) : dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui296_allow_all_files_access_to_read);
                 }
             });
 

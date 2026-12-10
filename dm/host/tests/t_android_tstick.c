@@ -29,12 +29,12 @@ int main(void) {
     // Turnip T30 on an Adreno 740: the driver says 33.11 ns
     double m = run(19.2e6, 200000, 0, 0, 20, 0);
     CHECK(m > 0 && fabs(m / real - 1) < 0.001, "measured %.3f ns a tick against %.3f", m, real);
-    CHECK(vktk_pick(33.11, m) == m, "a driver's period 36 %% off: the measured tick is used");
+    CHECK(vktk_pick(33.11, m, 60) == m, "a driver's period 36 %% off: the measured tick is used");
     CHECK(fabs(m / 33.11 - 1.573) < 0.003, "the factor its GPU times were low by: %.3f", m / 33.11);
     // a driver whose period is right keeps it to the digit
-    CHECK(vktk_pick(52.08, m) == 52.08, "within the tolerance: the driver's period (%.4f measured)", m);
-    CHECK(vktk_pick(52.08, 52.08 * 1.019) == 52.08 && vktk_pick(52.08, 52.08 * 1.021) != 52.08 && vktk_pick(52.08, 52.08 * 0.979) != 52.08, "the tolerance's edges");
-    CHECK(vktk_pick(52.08, 0) == 52.08 && vktk_pick(0, 50) == 0, "nothing measured, or no period: the driver's");
+    CHECK(vktk_pick(52.08, m, 60) == 52.08, "within the tolerance: the driver's period (%.4f measured)", m);
+    CHECK(vktk_pick(52.08, 52.08 * 1.019, 60) == 52.08 && vktk_pick(52.08, 52.08 * 1.021, 60) != 52.08 && vktk_pick(52.08, 52.08 * 0.979, 60) != 52.08, "the tolerance's edges");
+    CHECK(vktk_pick(52.08, 0, 60) == 52.08 && vktk_pick(0, 50, 60) == 0, "nothing measured, or no period: the driver's");
     // not before VKTK_N windows are in
     CHECK(run(19.2e6, 200000, 0, 0, 9, 0) == 0 && run(19.2e6, 200000, 0, 0, 11, 0) > 0, "five windows of two seconds");
     // a completion processed 5 ms late every time: the same at both ends of a window
@@ -48,7 +48,20 @@ int main(void) {
     CHECK(fabs(m / real - 1) < 0.001, "samples out of order: %.3f", m);
     // a 1 ns counter (a driver that reports nanoseconds)
     m = run(1e9, 200000, 0, 0, 20, 0);
-    CHECK(fabs(m - 1) < 0.001 && vktk_pick(1.0, m) == 1.0, "a nanosecond counter: %.4f", m);
+    CHECK(fabs(m - 1) < 0.001 && vktk_pick(1.0, m, 1.1) == 1.0, "a nanosecond counter: %.4f", m);
+    // A run reported 1855.98 ns/tick with the driver at 52.08. A submission covering 1,056,000 ticks and completing in 60 ms
+    // can take at most 56.82 ns per tick, regardless of how long the host waited to see the first and last completions in a window.
+    { vktk bad = {0}, good = {0}; double slow = 0, clean = 0;
+      for (int i = 0; i <= VKTK_N; i++) {
+          uint64_t h = 1000000000000ull + (uint64_t)i * VKTK_WINDOW_NS;
+          uint64_t b = 2000000 + (uint64_t)i * (uint64_t)(VKTK_WINDOW_NS / 1855.98);
+          uint64_t g = 2000000 + (uint64_t)i * 38400000;
+          slow = vktk_sample(&bad, b - 1056000, b, h - 60000000, h);
+          clean = vktk_sample(&good, g - 1056000, g, h - 60000000, h);
+      }
+      CHECK(fabs(slow - 1855.98) < 0.01 && fabs(bad.upper_ns - 56.82) < 0.01, "reproduced calibration %.2f ns, upper bound %.2f ns", slow, bad.upper_ns);
+      CHECK(vktk_pick(52.08, slow, bad.upper_ns) == 52.08, "an impossible estimate must not replace the driver period");
+      CHECK(fabs(clean - real) < 0.001 && vktk_pick(33.11, clean, good.upper_ns) == clean, "the same bound accepts a valid correction: %.3f", clean); }
     // a counter that went back (a reset): the window starts again once it is long past, and the measure still comes
     { vktk k = {0}; double x = 0; uint64_t host = 5000000000ull;
       for (int i = 0; i < 110; i++) { host += 100000000; x = vktk_add(&k, 1000000000ull + (uint64_t)i * 1920000, host); }   // 11 s: all five windows

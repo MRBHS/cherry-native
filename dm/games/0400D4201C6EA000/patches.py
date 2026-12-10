@@ -18,7 +18,7 @@ _MTF_WIDE = 38   # OBS_MTF_WIDE in dm/host/dm.h
 # 1.1.1 nro0: no glyph lost on frames the game does not draw (the half-rate mode fps_half_draw sets for a 30 fps cap; #302; dm/host/android/mtf_glyph.c). One observation gate on the
 # glyph upload callback's store that marks the dirty-rect ring consumed (nro0+0x11ded2c, str w8,[x26,#4]): with the frame's draw flag at 0 the callback writes the read index into w8,
 # so the rects stay pending for the next drawn frame. The original word is position independent and checked by the rewriter
-_MTF_GLYPH = 40   # OBS_MTF_GLYPH in dm/host/dm.h
+_MTF_GLYPH = 41   # OBS_MTF_GLYPH in dm/host/dm.h (upstream: 40, which is OBS_KIRBY_PREVIEW_BUFFER in this fork)
 OBS = {
   '250a510a934129cb38e930c9a29082b6': [
     # HELD OUT of 0.3.40 (the skip costs the game's sound; README.md): the two _MTF_SKIP rows (0x11f8624, 0x11f932c) are in commit bd4f23f58

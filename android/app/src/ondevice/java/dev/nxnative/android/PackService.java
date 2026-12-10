@@ -56,6 +56,8 @@ import java.util.regex.Pattern;
  * The launcher binds with a Messenger (MSG_REGISTER with replyTo) and gets MSG_STATE messages, data "job" = job.json's text, as the job changes.
  */
 public final class PackService extends Service {
+    /** The foreground type a build runs as: Android 14+'s specialUse, which has no daily limit. dataSync's 6 hours a day cut a build off at 99 % and then refused every new start */
+    static final int FG_TYPE = android.os.Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
     static final String ACTION_START = "dev.nxnative.android.pack.START", ACTION_PAUSE = "dev.nxnative.android.pack.PAUSE";
     /** Go on anyway: the heat pause is lifted (PackPolicy) until the job stops in this service; EXTRA_FROM says who asked */
     static final String ACTION_GO_ON = "dev.nxnative.android.pack.GO_ON";
@@ -211,7 +213,7 @@ public final class PackService extends Service {
             //   the background, and a service that stops with a foreground start unanswered ends the process
             boolean ending = worker != null;
             int id = ending && !checkRunning ? NOTE : NOTE_CHECK;   // a job's end to post: its notification is the one in the foreground
-            try { startForeground(id, id == NOTE ? note(job) : note((Job) null), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC); }
+            try { startForeground(id, id == NOTE ? note(job) : note((Job) null), FG_TYPE); }
             catch (RuntimeException e) { Log.w(TAG, "check: startForeground refused: " + e); }
             if (!ending) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId); }
             return START_NOT_STICKY;
@@ -247,7 +249,7 @@ public final class PackService extends Service {
             if (check) {
                 checking = false;
                 boolean waiting = !afterUpgrade.isEmpty();   // a job's start waits already: its notification stays in the foreground, and the service with it
-                try { startForeground(waiting ? NOTE : NOTE_CHECK, note(waiting ? job : null), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC); } catch (RuntimeException e) { Log.w(TAG, "check: startForeground refused: " + e); }
+                try { startForeground(waiting ? NOTE : NOTE_CHECK, note(waiting ? job : null), FG_TYPE); } catch (RuntimeException e) { Log.w(TAG, "check: startForeground refused: " + e); }
                 if (!waiting) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId); }
                 return START_NOT_STICKY;
             }
@@ -305,7 +307,7 @@ public final class PackService extends Service {
                 ApplicationExitInfo exit = ExitWatch.exitInfo(this, android.app.Application.getProcessName(), j.packPid(), j.updated());   // PEANUTS
                 int reason = exit == null ? ExitNotice.NONE : exit.getReason();
                 int status = exit == null ? 0 : exit.getStatus();
-                boolean reduce = ExitNotice.reducePackWorkers(reason, status, ActivityManager.isLowMemoryKillReportSupported());
+                boolean reduce = ExitNotice.reducePackWorkers(reason, status, (android.os.Build.VERSION.SDK_INT >= 30 && ActivityManager.isLowMemoryKillReportSupported()));
                 if (reduce) j.memLevelUp();
                 String detail = exit == null ? "Android has no matching exit record"
                         : dev.peanuts.build.BuildLogBundle.reason(reason) + ", status " + status + ", " + exit.getRss() / 1024 + " MB resident";
@@ -348,7 +350,7 @@ public final class PackService extends Service {
     private boolean startForeground(Job j) {
         try {
             // PEANUTS: the check's own notification from its start to its end's post (checkRunning: its finally clears `checking`, then works on for seconds)
-            startForeground(checking || checkRunning ? NOTE_CHECK : NOTE, note(j), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            startForeground(checking || checkRunning ? NOTE_CHECK : NOTE, note(j), FG_TYPE);
             if (!checking && !checkRunning) nm.cancel(NOTE_CHECK);   // PEANUTS: a job that took the service from the check: the check's goes (Android cancels it too when the foreground id changes)
             return true;
         } catch (RuntimeException e) {   // ForegroundServiceStartNotAllowedException, or the type's time limit used up
@@ -415,7 +417,7 @@ public final class PackService extends Service {
     /** The thermal headroom now (getThermalHeadroom: 1.0 is SEVERE), NaN when the phone has none or it was asked less than a second ago */
     private float headroom() {
         try {
-            return pm.getThermalHeadroom(0);
+            return dev.nxnative.android.Compat.headroom(pm, 0);
         } catch (RuntimeException e) {
             return Float.NaN;
         }
@@ -916,7 +918,7 @@ public final class PackService extends Service {
                         : ShaderLibs.absentOptional(new File(PackNative.repo(), "dm/games/" + j.titleId()), new File(split, "shader_map.tsv"), j.version());
                 if (absent != null) {
                     if (selected == null) selected = new java.util.ArrayList<>(new java.util.TreeSet<>(ShaderLibs.mapKeys(new File(PackNative.repo(), "dm/games/" + j.titleId() + "/shader_map.tsv"))));
-                    selected.removeAll(absent);
+                    selected.removeAll(new java.util.HashSet<>(absent));   // a list searched through a list: 45 s for the 17,653 of Tears of the Kingdom
                     // vk_android_build.py adds the pixel shaders paired with the selected vertex shaders from the whole profile: it is told which ones this dump lacks
                     File excluded = new File(od, "absent-shaders.tsv");
                     Files.write(excluded.toPath(), absent, StandardCharsets.UTF_8);
@@ -974,7 +976,7 @@ public final class PackService extends Service {
                 // (pack_android.py --optional-shaders); the game builds its shaders while it plays (android/SHADERS.md "Prepare without shaders")
                 if (j.codeOnly()) {
                     argv = java.util.Arrays.copyOf(argv, argv.length + 1);
-                    argv[argv.length - 1] = "--optional-shaders";
+                    argv[argv.length - 1] = Chains.s1(j.titleId()) ? "--no-shaders" : "--optional-shaders";   // the Switch 1 packer (s1/scripts) has no --optional-shaders and stopped at it
                 }
                 break;
             }
@@ -1491,8 +1493,9 @@ public final class PackService extends Service {
     private Notification note(Job j) {
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Notification.Builder b = new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_launcher_monochrome).setOnlyAlertOnce(true)
-                .setCategory(Notification.CATEGORY_PROGRESS).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                .setCategory(Notification.CATEGORY_PROGRESS)
                 .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        if (android.os.Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);   // (Android 12+; before it the notification shows at once anyway)
         String name = j == null ? Tx.s(R.string.prepare_a_game) : j.name();
         String sim = engine.simulated() ? Tx.s(R.string.prepare_simulated) : "";
         if (j == null) return b.setContentTitle(Tx.s(R.string.prepare_preparing_name, name) + sim).setContentText(Tx.s(R.string.prepare_starting)).build();

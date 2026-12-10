@@ -90,7 +90,7 @@ void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_
 typedef struct {
     VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q; uint32_t qf;
     VkPhysicalDeviceProperties props; VkPhysicalDeviceMemoryProperties memp;
-    int placed, placed_range, unmap_reserve, fd_alias, bda, uab, display_timing, has_android_surface;
+    int placed, placed_range, unmap_reserve, fd_alias, bda, uab, nu_sampled, display_timing, has_android_surface;
     int mem_budget;                                 // VK_EXT_memory_budget: the texture cache's limit reads the image heap's budget and usage (vka_tex.c, vka_texlimit.h)
     void *perf_hint;                                // vkQueueSetPerfHintQCOM (VK_QCOM_queue_perf_hint), NULL without it: vka_gpu_floor
     // The draw path's device facts: push descriptors (and how many a set may hold), vertex input dynamic state, robustness2's null descriptors, 8-bit indices,
@@ -100,6 +100,7 @@ typedef struct {
     int draw_count;                                 // drawIndirectCount (Vulkan 1.2): an indirect-count multi-draw's count read by the GPU (vka_draw.c vka_mdi_gpu)
     int push_desc, vin_dyn, null_desc, idx8, divisor, logic_op, dual_src, geom, tess, depth_clamp, fill_lines, depth_bias_clamp, multi_vp, a2c;
     int vstores, fstores;   // vertexPipelineStoresAndAtomics, fragmentStoresAndAtomics: texture-use feedback of the pool (vka_tex.c "Texture pool reads") writes from those stages
+    int int64;                                      // shaderInt64 (Asterwake 1.0.13): 0 on Qualcomm's 512.676; modules that declare Int64 only for physical pointers are lowered
     // NVN2 task and mesh programs (VK_EXT_mesh_shader: mesh = meshShader, task = taskShader too; DM_VK_MESH=0 leaves it off): their shaders are refused without it (vka_shader.c refusal)
     // and their draws skipped. mesh_inv / task_inv: the largest workgroup (maxMeshWorkGroupInvocations / maxTaskWorkGroupInvocations); mesh_out_v / mesh_out_p: the most vertices /
     // primitives a mesh workgroup may output; task_payload: maxTaskPayloadSize; task_groups / mesh_groups: maxTaskWorkGroupCount[0] / maxMeshWorkGroupCount[0] (a draw's count)
@@ -278,10 +279,18 @@ typedef struct { VkDeviceMemory dm; uint64_t off, size; void *blk; uint32_t unit
 VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *mr, vka_imem *m);   // allocated and bound, or the error with nothing allocated
 VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequirements *mr, const void *key, uint32_t klen, vka_imem *m, int *fresh);   // bound to the zeroed allocation of its key (vka_zshare.h)
 uint64_t vka_imem_zbytes(void); uint64_t vka_imem_zbytes_nolock(void);   // bytes of the zero-shared allocations
+uint64_t vka_fb_bytes(void);   // bytes of the pools mapped from the file now (vka_mem.c; out of MemAvailable in the texture cache's rule)
 void vka_imem_zowned(void);   // a zero-shared image got memory of its own (vka_tex.c img_own): counted for the stats line
 void vka_imem_free(vka_imem *m);   // after vkDestroyImage, once the GPU is done with the image
 void vka_imem_stats(char *b, size_t n);
 uint64_t vka_imem_allocations(void);   // VkDeviceMemory objects the images hold (blocks + dedicated)
+// Ported from Asterwake 1.0.13 (GPL-3.0): fullest-first block placement, DM_VK_IMGMEM_BLOCK_MB, block info for the RAM saver
+typedef struct { uint32_t runs, type; uint64_t used, room; int spare; } vka_imem_blkinfo;
+int vka_imem_blk_info(const vka_imem *m, vka_imem_blkinfo *o);   // m's block: its images, used and free bytes, memory type, whether emptying it frees it (0: m is not in a block)
+uint64_t vka_imem_slack(void);   // bytes free in the blocks
+uint64_t vka_imem_cache_bytes(uint64_t *slack);   // allocated image memory and the free bytes in its blocks
+void vka_imem_avoid(const void *const *blks, int n);   // blocks no image is placed in until the next call (n 0: none; at most 16)
+void vka_imem_made(uint64_t out[5]);   // dedicated allocations (count, bytes, ns) and blocks (count, ns) made since start
 typedef struct vka_img {
     uint64_t serial; const uint8_t *mem; nvn_texdesc d; nvn_texlayout L;
     VkImage img; vka_imem m; vka_fmt f; VkImageUsageFlags usage; VkImageAspectFlags aspect;
@@ -550,7 +559,13 @@ typedef struct vka_shader {
     vkrs_fb rs_fb;                      // PEANUTS: the 2D textures it fetches from or sizes by pixel (vkrs_spv_scan, #703): the ones rs_fetch_fix brings to one scale
     vkid_tab idecl;                     // PEANUTS: its set 0 shader images that declare a format (vka_imgdecl.h): viewed in that format (vka_draw.c)
     uint8_t rs_fetch;                   // PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on
+    int pins;                           // pipeline builds holding its modules now (vka_shader_pin / vka_shader_unpin, under vka_shader.c's g_mu)
+    uint8_t keep_mods;                  // its modules cannot be made again from the library (a remapped, instanced or compute-converted copy): never given back
 } vka_shader;
+// Shader modules only while a pipeline is built from them (DM_VK_MOD_RELEASE, vka_shader.c): a build pins its shaders before it asks for modules and unpins them once
+// the driver has answered; the last unpin gives the shader's modules back to the driver, and the next build makes them again from the library
+void vka_shader_pin(vka_shader *const *sh, int n);
+void vka_shader_unpin(vka_shader *const *sh, int n);
 // An instanced variant's key (vka_draw.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform
 // binding it was made for, which a pipeline key does not record: the prewarm list records the base key and the binding instead (pwrec.inst)
 #define VKA_INST_KEY_XOR 0x494e5354494e5354ull
@@ -582,6 +597,7 @@ uint32_t *vka_shader_memu_words(vka_shader *s, size_t *nb, char *err, size_t err
 vka_shader *vka_shader_by_key(uint64_t key);   // the game library's shader of key (the library loaded first if needed); NULL = not there or refused
 VkShaderModule vka_shader_module(vka_shader *s, int variant);
 vka_shader *vka_shader_remap(vka_shader *s, uint64_t map);   // a pixel shader with its inputs moved / made constant for another mesh module (vka_spv_input_remap), NULL = refused
+void vka_shader_i64_hook(void);               // vka_dev.c (Asterwake 1.0.13): on a device without shaderInt64, physical pointers made without 64-bit integers (vka_spv_i64_ptr)
 void vka_shader_pfb_hook(void);               // vka_dev.c, once the device's functions are loaded: modules made from then on report their pool reads (vka_tex_pfb_flags)
 VkShaderModule vka_shader_pfb_pick(VkShaderModule m, int a2c, int alpha_func);   // a pixel module given early tests, or its twin without them for a pipeline that needs late ones
 uint32_t vka_shader_sg_pin(int stage);              // DMSH_VK_STAGE_*: the subgroup size its subgroup shaders' pipelines require (vka_shader.c sg_plan), 0 = none

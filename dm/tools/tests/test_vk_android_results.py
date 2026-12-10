@@ -15,14 +15,14 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 TOOLS = REPO / 'dm/gfx/tools'
-NAMES = ('ResultCut', 'Stored', 'stored_bytes', 'result_path', 'result_file', 'result_head', 'write_result', 'read_result', 'sync_results', '_tmp_owner_gone')
+NAMES = ('ResultCut', 'Stored', 'stored_bytes', 'StoredRefl', 'refl_of', 'result_path', 'result_file', 'result_head', 'write_result', 'read_result', 'sync_results', '_tmp_owner_gone')
 
 
 def vk_functions(res):
     src = (TOOLS / 'vk_android_build.py').read_text()
     keep = [n for n in ast.parse(src).body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in NAMES
             or isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'RESULT_MAGIC' for t in n.targets)]
-    ns = {'os': os, 'sys': sys, 'json': json, 'struct': struct, 'RES': str(res), 'TOOLS': 'vk0', 'INPUTS': 'in0', 'RAW': False, 'VAL_ID': 'val0',
+    ns = {'os': os, 'sys': sys, 'json': json, 'struct': struct, 'RES': str(res), 'TOOLS': 'tools0', 'VKV': 'vk0', 'INPUTS': 'in0', 'RAW': False, 'VAL_ID': 'val0',
           'STAGE_OF': {}, 'VK': {'CODEC_ZSTD': 1}, 'zstd': None}
     exec(compile(ast.Module(body=keep, type_ignores=[]), 'vk_android_build.py', 'exec'), ns)
     return ns
@@ -46,7 +46,9 @@ class Results(unittest.TestCase):
         self.assertEqual(self.ns['result_file'](str(p))[1], False)
         self.assertEqual(self.ns['result_head'](str(p))['ps_inputs'], ['in0'])
         key, st, _, (refl, mods) = self.ns['read_result']('00000000000000aa')
-        self.assertEqual((key, st, refl), ('00000000000000aa', 'ok', {'stage': 'ps'}))
+        self.assertIsInstance(refl, self.ns['StoredRefl'])   # left in the file until the library needs it: a large game's reflections took 4.4 GB as dicts
+        self.assertEqual((key, st, self.ns['refl_of'](refl)), ('00000000000000aa', 'ok', {'stage': 'ps'}))
+        self.assertEqual(self.ns['read_result']('00000000000000aa', in_memory=True)[3][0], {'stage': 'ps'})
         self.assertEqual([self.ns['stored_bytes'](m[2]) for m in mods], [b'\x03\x02\x23\x07' * 8, b'\x03\x02\x23\x07' * 3])
         self.assertEqual([n for n in os.listdir(self.res)], ['00000000000000aa.r'])   # no temporary file left
 
@@ -67,10 +69,16 @@ class Results(unittest.TestCase):
         with open(p, 'ab') as f: f.write(b'\0' * 16)
         self.assertEqual(self.ns['result_file'](str(p)), (None, True))
 
-    def test_stale_is_not_cut(self):   # another build's result: rebuilt, but not reported as cut
+    def test_stale_is_not_cut(self):   # another library version's result: rebuilt, but not reported as cut
         p = self.write('00000000000000ee')
-        self.ns['TOOLS'] = 'vk1'
+        self.ns['VKV'] = 'vk1'
         self.assertEqual(self.ns['result_file'](str(p)), (None, False))
+
+    def test_same_version_other_tools_kept(self):   # tools vk_android_same.tsv maps to the same version: the result is still valid (a phone's layer is not rebuilt)
+        p = self.write('00000000000000ec')
+        self.ns['TOOLS'] = 'tools1'
+        h, cut = self.ns['result_file'](str(p))
+        self.assertEqual((h['key'], cut), ('00000000000000ec', False))
 
     def test_failure_without_modules(self):
         self.ns['STAGE_OF']['00000000000000ff'] = 'vs'

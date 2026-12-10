@@ -10,6 +10,7 @@ import builtins
 import errno
 import fnmatch
 import functools
+import hashlib
 import io
 import mmap as _mmap
 import os as _os
@@ -183,6 +184,28 @@ def stat(path, **kwargs):
     return _entry_stat(image, image.find(relative))
 
 
+def refresh_mounts():
+    # Some document providers report the same stat after replacing the package.
+    # Reopen its directory and per-member digests for each Prepare.
+    _image.cache_clear()
+    _nup._open.cache_clear()
+
+
+def file_identity(path):
+    """Resume identity for a physical file or a member of an image / picked package."""
+    resolved = _resolve(path)
+    st = resolved[0].stat if resolved else _os.stat(path)
+    identity = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    if resolved:
+        image, relative = resolved
+        node = image.find(relative)
+        if isinstance(image, _NupView) and not image.nup.synthetic:
+            return (*identity, image.nup.record(node)[3].hex())
+        identity += (image.ino(node), image.entry(node)[1])
+    if st.st_ino and st.st_ctime_ns % 1_000_000_000 and _os.name != 'nt': return identity
+    with open(path, 'rb') as f: return (*identity, hashlib.file_digest(f, 'sha256').hexdigest())
+
+
 def _entry_stat(image, k):
     _, b, _, _, t, _ = image.entry(k); s = image.stat
     return SimpleNamespace(st_mode=(_stat.S_IFREG | 0o444) if t else (_stat.S_IFDIR | 0o555), st_size=b if t else 0,
@@ -322,6 +345,17 @@ class _Map:
     def close(self): self.view.release(); self.mapping.close()
     def __enter__(self): return self
     def __exit__(self, *args): self.close()
+
+
+class _BytesMap(_mmap.mmap):
+    # Match bytes and the virtual _Map for multi-byte shader marker searches.
+    def __contains__(self, value): return self.find(value) >= 0
+
+
+def mapped_bytes(f):
+    fd = f.fileno()
+    if fd in _fd_ranges: return mmap.mmap(fd, 0, access=_mmap.ACCESS_READ)
+    return _BytesMap(fd, 0, access=_mmap.ACCESS_READ)
 
 
 class _Mmap:

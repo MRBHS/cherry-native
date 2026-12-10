@@ -49,7 +49,14 @@ class EncoderWait(unittest.TestCase):
         #include <time.h>
         #include <unistd.h>
         typedef void *VkCommandBuffer;
-        enum { E_WRAP = 0, E_CALL = 1 };
+        enum { E_WRAP = 0, E_CALL = 1, E_N };
+        static _Atomic int lost, g_enc_tid;
+        static _Atomic uint32_t g_tail_every = 16384;
+        static uint64_t g_kn[E_N], g_kt[E_N], g_ktn[E_N];
+        #define KADD(arr, i, val) ((arr)[i] += (val))
+        #define enc_cnt() mono_ns()
+        #define vka_fp_host(name) ((void)0)
+        static int vka_hung(void) { return atomic_load(&lost); }
         #define VRED(...) do { fprintf(stderr, __VA_ARGS__); abort(); } while (0)
         static void vka_perf_thread(int nice) { (void)nice; }
         '''
@@ -107,6 +114,12 @@ class EncoderWait(unittest.TestCase):
             for (; seq < 250000; seq++) record(seq);
             wait_tail(g_ph); idle();
             assert(atomic_load(&g_tail) == g_ph && expected == seq && g_ph > RING * 4);
+            // Loss before pending GPU callbacks are published: still acknowledge them
+            // to a waiting producer while making no more driver calls.
+            g_batch = RING * 2; g_pub = g_ph;
+            for (uint64_t i = 0; i < 100; i++) record(seq + i);
+            atomic_store(&lost, 1); wait_tail(g_ph); idle();
+            assert(expected == seq && atomic_load(&g_tail) == g_ph);
             puts("production ring: deadlines, zero spin, sleep/wake, flush, capacity and wrap passed");
             return 0;
         }

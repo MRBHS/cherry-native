@@ -228,7 +228,7 @@ public final class Hud {
      */
     private static int screenWidth(Context c, android.util.DisplayMetrics dm) {
         if (c instanceof android.app.Activity) {
-            int w = ((android.app.Activity) c).getWindowManager().getCurrentWindowMetrics().getBounds().width();
+            int w = dev.nxnative.android.Compat.windowBounds(((android.app.Activity) c)).width();
             if (w > 0) return w;
         }
         return Math.max(dm.widthPixels, dm.heightPixels);

@@ -78,7 +78,7 @@ static void rfind(void) {
     g_cap_w = g_row->max_w; g_cap_h = g_row->max_h; g_cap_pool = dm_rt_pool_max_render(&g_cap_w, &g_cap_h);
     rout_t o = rset_eval(&g_pend);
     atomic_store(&g_max_res, o.max_res);
-    LOG("[res] render configurations: main+%#llx, %u of them; settings output %ux%u, render scale %d %%, %s; max_render %ux%u (%s)%s%s", (unsigned long long)g_row->table,
+    LOGQ(hle, "[res] render configurations: main+%#llx, %u of them; settings output %ux%u, render scale %d %%, %s; max_render %ux%u (%s)%s%s", (unsigned long long)g_row->table,
         g_row->n, g_pend.ow, g_pend.oh, g_pend.pct, g_pend.quality ? "quality" : "performance", g_cap_w, g_cap_h, g_cap_pool ? "rt_pool's: a larger pool is written" : "render_cfg's",
         g_dbg_max >= 0 ? ", DM_MAX_RES" : "", g_uncapped ? ", uncapped (DM_RENDER_UNCAPPED)" : "");
 }
@@ -131,7 +131,7 @@ static int rcfg_write(unsigned ow, unsigned oh, unsigned rw, unsigned rh) {
     int nh = 0; for (unsigned i = 0; i < r->n; i++) nh += where[i] == 1;
     if (nh != g_where_nh) {
         uint64_t lo, hi; alias_range(&lo, &hi); g_where_nh = nh;
-        LOG("[res] configurations: %u in the guest heap, %u in the alias region %#llx-%#llx (configuration 0 at %#llx)", nh, r->n - nh, (unsigned long long)lo, (unsigned long long)hi,
+        LOGQ(hle, "[res] configurations: %u in the guest heap, %u in the alias region %#llx-%#llx (configuration 0 at %#llx)", nh, r->n - nh, (unsigned long long)lo, (unsigned long long)hi,
             (unsigned long long)cfg[0]);
     }
     uint32_t o[2] = {ow, oh}, n[2] = {rw, rh};
@@ -157,7 +157,7 @@ int dm_render_perf_mode(void) {
     atomic_store(&g_max_res, o.max_res);   // lowered (or kept) now that the game reads the configurations again
     if (ok && (!g_have_logged || memcmp(&s, &g_logged, sizeof s))) {
         g_logged = s; g_have_logged = 1;
-        LOG("[res] output %ux%u, render %ux%u (%d %%), graphics quality %s (performance mode %s), max-res %d, clamped %s: %u configurations written", s.ow, s.oh, o.rw, o.rh, s.pct,
+        LOGQ(hle, "[res] output %ux%u, render %ux%u (%d %%), graphics quality %s (performance mode %s), max-res %d, clamped %s: %u configurations written", s.ow, s.oh, o.rw, o.rh, s.pct,
             s.quality ? "quality" : "performance", o.perf ? "Boost" : "Normal", o.max_res, o.clamped ? "y" : "n", g_row->n);
     }
     pthread_mutex_unlock(&g_rl);
@@ -175,14 +175,14 @@ static void pend_set(rset_t s, const char *src) {
     rout_t o = rset_eval(&s);
     int was = atomic_load(&g_max_res);
     if (o.max_res > was) atomic_store(&g_max_res, o.max_res);
-    LOG("[res] pending: output %ux%u, render scale %d %%, %s; max-res %d%s; from %s", s.ow, s.oh, s.pct, s.quality ? "quality" : "performance", o.max_res,
+    LOGQ(hle, "[res] pending: output %ux%u, render scale %d %%, %s; max-res %d%s; from %s", s.ow, s.oh, s.pct, s.quality ? "quality" : "performance", o.max_res,
         o.max_res > was ? " (raised now)" : o.max_res < was ? " (lowered when written)" : "", src);
     unsigned uw, uh, tw, th;
     if (o.clamped) {
         rcfg_render(s.ow, s.oh, s.pct, 0, 0, &uw, &uh);
         if (dm_rt_pool_top(&tw, &th) && uw <= tw && uh <= th) {
             g_next_start++;
-            LOG("[res] render %ux%u is above this run's max_render %ux%u (the render-target pool it started with): %ux%u until then; applies in full at the next start", uw, uh,
+            LOGQ(hle, "[res] render %ux%u is above this run's max_render %ux%u (the render-target pool it started with): %ux%u until then; applies in full at the next start", uw, uh,
                 g_cap_w, g_cap_h, o.rw, o.rh);
         }
     }

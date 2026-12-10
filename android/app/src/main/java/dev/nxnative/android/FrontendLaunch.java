@@ -29,7 +29,7 @@ public final class FrontendLaunch extends Activity {
         String tid = Frontend.titleId(i.getStringExtra("title_id"));
         Game pg = tid == null ? pickedGame(i) : null;   // a .nup used where it is, named by its document or by a path the app cannot open
         if (pg != null) { byGame(pg); return; }
-        if (!Environment.isExternalStorageManager() && !copiedGame(tid)) {   // a game copied into the app (GameCopy) needs no All files access
+        if (!dev.nxnative.android.Compat.allFiles() && !copiedGame(tid)) {   // a game copied into the app (GameCopy) needs no All files access
             Toast.makeText(this, Tx.s(R.string.err_turn_on_all_files_access, getString(R.string.app_name)), Toast.LENGTH_LONG).show();
             home(null);
             return;
@@ -72,7 +72,7 @@ public final class FrontendLaunch extends Activity {
         if (p == null && u != null) p = u.getLastPathSegment();
         if (p == null) return null;
         File f = new File(Frontend.normal(p));
-        if (Environment.isExternalStorageManager() && f.canRead()) return null;   // a path the app reads: as any game
+        if (dev.nxnative.android.Compat.allFiles() && f.canRead()) return null;   // a path the app reads: as any game
         return PickedNup.byName(this, f.getName());
     }
 

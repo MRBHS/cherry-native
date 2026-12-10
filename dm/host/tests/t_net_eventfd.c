@@ -10,7 +10,7 @@ static int checks, fails;
 #define CHECK(c, s) do { checks++; int ok_ = !!(c); fails += !ok_; printf("%s %s\n", ok_ ? "✓" : "✗", s); } while (0)
 static uint64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000; }
 static int g_wfd;
-static void *late_write(void *p) { (void)p; dm_guest_sleep_ns(50000000); h_sk_EventFdWrite(g_wfd, 3); return NULL; }
+static void *late_write(void *p) { (void)p; dm_guest_sleep_ns(150000000); h_sk_EventFdWrite(g_wfd, 3); return NULL; }   // after the poll's first 100 ms slice
 
 int main(void) {
     uint64_t v = 0;
@@ -44,7 +44,7 @@ int main(void) {
     g_wfd = fd; pthread_t th; pthread_create(&th, NULL, late_write, NULL);
     t0 = now_ms();
     int got = dm_sk_poll(p, 2, 2000);
-    CHECK(got == 1 && p[0].revents == SK_POLLIN && now_ms() - t0 < 1000, "a write from another thread wakes the poll");
+    CHECK(got == 1 && p[0].revents == SK_POLLIN && now_ms() - t0 < 1000, "a write from another thread, after the first 100 ms slice, wakes a 2000 ms poll");
     pthread_join(th, NULL);
     CHECK(h_sk_EventFdRead(fd, &v) == 0 && v == 3, "and its value is read");
 

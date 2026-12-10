@@ -39,7 +39,7 @@ public final class BottomScreen extends Presentation {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         getWindow().setFormat(PixelFormat.TRANSLUCENT);
         getWindow().setBackgroundDrawable(new ColorDrawable(0));
-        getWindow().setDecorFitsSystemWindows(false);
+        dev.nxnative.android.Compat.edgeToEdge(getWindow());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);   // the whole screen, under a navigation bar if the display has one
         getWindow().setNavigationBarColor(0);
         getWindow().setStatusBarColor(0);

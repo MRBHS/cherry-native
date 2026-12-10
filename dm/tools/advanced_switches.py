@@ -27,6 +27,7 @@ Columns (tab separated, '#' lines and empty lines skipped, the first other line 
 """
 from pathlib import Path
 import re
+import xml.etree.ElementTree as ET
 import sys
 
 REPO = Path(__file__).resolve().parents[2]
@@ -109,6 +110,10 @@ def profile_keys():
 def java_strings():
     out = []
     for p in (REPO / 'android/app/src/main/java').rglob('*.java'): out.append(p.read_text(errors='replace'))
+    source = '\n'.join(out)
+    used = set(re.findall(r'R\.string\.(\w+)', source))
+    strings = ET.parse(REPO / 'android/app/src/main/res/values/strings.xml')
+    out.extend('"' + (s.text or '') + '"' for s in strings.findall('string') if s.get('name') in used)
     return '\n'.join(out)
 
 

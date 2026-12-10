@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The run-time shader layer of a game: the shaders its play asked for and the prepared library lacks, built into a small library of their own.
 
-    python3 shader_layer.py --game <title ID> --root <layer folder> [--build]
+    python3 shader_layer.py --game <title ID> --root <layer folder> [--build [--live]]
 
 The host (dm/gfx/vk_android/vka_shader.c, DM_VK_LAYER) writes, for a program with a shader the library lacks, the control section and code of each of the program's stages
 to <layer folder>/req/<key>.ctl and <key>.code, and the pairs (vertex key, pixel key) of its stages to <layer folder>/req/pairs.tsv. This tool makes a package of those records, a
@@ -13,7 +13,7 @@ lib/v-<V>/built.tsv: two apps of other versions sharing a pack folder do not set
 Without --build it only makes the package and the profile (--work, for tests). Exit code: the build's, 2 on a bad request, 3 when the layer folder is past --max-bytes.
 
 Speed (android/SHADERS.md, "Build order and cost"): a run builds the requests in the order the game asked for them (the .ctl files' times), a program's vertex and pixel shaders
-together, at most --batch new ones (default max(64, half of those already built)), so the first library appears after one small batch and later runs grow with the layer. The
+together, at most --batch new ones (default max(64, half of those already built)). With --live the build publishes the growing library after each small group of programs. The
 layer's profile tables change with every new request, which changes the profile's inputs digest that each result file is stamped with: without care every run would translate
 every request again. carry_results moves the results of the last run over to the new digest when nothing a shader's translation reads has changed (the game's own inputs the
 same, and for a vertex shader the same pixel shaders paired with it among the layer's keys); the others are translated again. The state it compares with is saved before the
@@ -46,6 +46,24 @@ VERIFY_BATCH = 32            # new shaders a verify run translates at most (a ke
 BATCH_MIN = 64               # new shaders a run builds at least (programs stay whole, so a run may take a few more)
 
 
+def play_cores():
+    """A game plays (LayerService runs this at nice 10): every thread of the packer's process to the cores under 75 % of the top clock, the ones the game pins
+    nothing to (nxlaunch.c Native_pinThreads: middle and top cores). dm_pack.c pins each run to the faster cores, and a Prepare service in the foreground puts
+    :pack in the every-core cpuset, so the translator ran on the game's cores (aw144, Thor: Cpus_allowed_list 3-7). No-op off Linux and at normal priority."""
+    # ponytail: once per run; a cpuset change in the middle of a run (Android resets the masks then) keeps the reset masks until the next run
+    if not hasattr(os, 'sched_setaffinity') or os.getpriority(os.PRIO_PROCESS, 0) < 10: return
+    khz = {}
+    for c in range(os.cpu_count() or 0):
+        try: khz[c] = int(Path(f'/sys/devices/system/cpu/cpu{c}/cpufreq/cpuinfo_max_freq').read_text())
+        except (OSError, ValueError): pass
+    little = {c for c, k in khz.items() if k * 4 < max(khz.values()) * 3}
+    if not little: return   # (no little cores: the scheduler places it)
+    for t in os.listdir('/proc/self/task'):
+        try: os.sched_setaffinity(int(t), little)
+        except OSError: pass   # (a thread that ended meanwhile)
+    print(f'[layer] a game plays: the packer on cores {sorted(little)}, the faster ones stay with the game', flush=True)
+
+
 def chain_version():
     """DMSH_VK_CHAIN of these tools (dm/gfx/nvn/dmsh_chain_vk.h, which the APK's tools.zip carries): the layer's lib/v-<V>/; None when the header cannot be read"""
     try: m = re.search(r'#define DMSH_VK_CHAIN "([0-9a-f]+)"', (HERE.parent / 'nvn' / 'dmsh_chain_vk.h').read_text())
@@ -54,7 +72,7 @@ def chain_version():
 
 
 def read_requests(req, game, now=None, grace=GRACE_S):
-    """({key: (control, code, stage)} in the order the game asked for them (the .ctl file's time, then the key), [problems], [(vertex key, pixel key)]) of a request folder.
+    """({key: (control, code, stage)} in the order the game asked for them (the .ctl file's time: when a run last asked for it, then the key), [problems], [(vertex key, pixel key)]) of a request folder.
     A pair of files whose bytes do not hash to the name (a control file cut short when the game's process was stopped, a code file gone) is a problem; when it is older than
     grace seconds its files are removed, so the host writes the request again when the game next asks for the program (it skips a key whose .ctl exists); a younger one may be
     being written and is left for the next run"""
@@ -73,7 +91,11 @@ def read_requests(req, game, now=None, grace=GRACE_S):
                 ctl, code = c.read_bytes(), code_p.read_bytes()
                 if S.skey(ctl, code) != key: why = f'its bytes hash to {S.skey(ctl, code)}'
                 elif not (st := S.glslc_stage(ctl, code)): why = 'no stage'
-                else: out[key] = (ctl, code, st)
+                else:
+                    if not S.nvn2_ctl(ctl):
+                        why = S.check(key, st, ctl, code)
+                        if not why and st == 'cs' and not all(S.compute_facts(ctl)['local']): why = 'empty compute workgroup'
+                    if not why: out[key] = (ctl, code, st)
         except Exception as e: why = f'{type(e).__name__}: {e}'   # (a file cut short can fail any of the readers: struct.error, IndexError, ...)
         if why is None: continue
         if now - mt >= grace:
@@ -118,10 +140,14 @@ def settled(row, version):
 
 def pick(reqs, pairs, built, version, batch=None):
     """The keys of this run, in the order asked: every request already built (the library is written from all of them; their result files make that cheap) and, of the
-    rest, at most batch new ones in the order the game asked (default max(BATCH_MIN, half the built ones)), each with the shaders paired with it among the requests, so a
+    rest, at most batch new ones, the newest asked first (default max(BATCH_MIN, half the built ones)), each with the shaders paired with it among the requests, so a
     program's stages come in the same run. A failure settled for this version is left out. → [keys]"""
     done = [k for k in reqs if built.get(k, ('',))[0] == 'ok']
-    new = [k for k in reqs if not settled(built.get(k), version)]
+    # Compute shaders first: a missing one skips its dispatches, whose results the rest of the frame reads (a tinted, blocky picture), where a missing draw shader hides one
+    # object. Castle Town with DM_VK_LAYER_DROP=30 (2026-11-27): three dropped compute shaders queued behind 68 older requests, the square pink for minutes. Then the newest asked
+    # (the host gives a request the time it is asked again, vka_layerreq.h): what is missing where the player is goes before older runs' requests (Ocarina after a chain move,
+    # 2026-11-28: 929 requests, the few missing in that room queued behind the rest)
+    new = sorted((k for k in reversed(list(reqs)) if not settled(built.get(k), version)), key=lambda k: not (reqs[k] and reqs[k][2] == 'cs'))
     batch = max(BATCH_MIN, len(done) // 2) if batch is None else batch
     mate = {}
     for v, p in pairs: mate.setdefault(v, []).append(p); mate.setdefault(p, []).append(v)
@@ -164,7 +190,18 @@ def make_inputs(game, reqs, pairs, work):
         name = f'{st}_req.bin'
         (pkg / name).write_bytes(b''.join(bytes(r) for _, r in recs))
         rows += [f'{name}\t{i}\t{LONG[st]}\t{k}\trequested at run time' for i, (k, _) in enumerate(recs)]
+    # A compute shader missing from the split also lacks its facts row. Its control supplies the workgroup and shared memory.
+    facts = {k: S.compute_facts(ctl) for k, (ctl, _, st) in reqs.items() if st == 'cs' and not S.nvn2_ctl(ctl)}
+    if facts:
+        src = game.table('shader_facts.tsv')
+        if src.is_file():
+            for line in src.read_text().splitlines():
+                if line.strip() and not line.startswith('#'):
+                    key, row = line.split('\t', 1)
+                    facts.setdefault(key, {}).update(json.loads(row))   # preserve the profile's answers, including manual overrides
+        (prof / 'shader_facts.tsv').write_text(''.join(k + '\t' + json.dumps(facts[k], sort_keys=True, separators=(',', ':')) + '\n' for k in sorted(facts)))
     for f in game.dir.iterdir():
+        if f.name == 'shader_facts.tsv' and facts: continue
         if f.name not in OWN: (prof / f.name).symlink_to(f)
     (prof / 'shader_map.tsv').write_text('package\tindex\tstage\tdm_ctl_sha16\tsource\n' + '\n'.join(rows) + '\n')
     old = game.table('shader_pairs.tsv'); keep = [ln for ln in old.read_text().splitlines() if ln.strip() and not ln.startswith('#')] if old.is_file() else []
@@ -236,6 +273,7 @@ class PhaseClock:
         self.t0, self.c0 = clock(), cpu()
         self.at = {}          # phase -> (wall, user, system) at its first progress line
         self.marks = []       # (name, wall, user, system) the tool sets itself (mark)
+        self.first_library = None
         self._buf = ''
 
     def mark(self, name):
@@ -246,6 +284,7 @@ class PhaseClock:
         self._buf += text
         *lines, self._buf = self._buf.split('\n')
         for l in lines:
+            if self.first_library is None and l.startswith('live: library with '): self.first_library = self.clock()
             m = re.match(r'progress \d+ \d+ (\w+)', l)
             if m and m.group(1) in self.PHASES and m.group(1) not in self.at:
                 u, sy = self.cpu(); self.at[m.group(1)] = (self.clock(), u, sy)
@@ -273,6 +312,7 @@ class PhaseClock:
             parts.append(f'{n} {w:.1f} s' + (f' (cpu {c:.1f})' if n == 'translate' else ''))
         done = self.at.get('done')
         parts.append(f'after {t1 - done[0]:.1f} s' if done else f'tail {t1 - (pts[-1][1][0] if pts else self.t0):.1f} s')
+        if self.first_library is not None: parts.append(f'first library at {self.first_library - self.t0:.1f} s')
         for n, w, u, sy in self.marks: parts.append(f'{n} at {w - self.t0:.1f} s')
         n = f'{shaders} shader{"" if shaders == 1 else "s"}'
         rate = f', {shaders / (t1 - self.t0):.2f}/s' if shaders and t1 > self.t0 else ''
@@ -301,18 +341,23 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--game', required=True); ap.add_argument('--root', required=True); ap.add_argument('--work')
     ap.add_argument('--build', action='store_true')
+    ap.add_argument('--live', action='store_true', help='publish small groups of requested programs as they finish during play')
     ap.add_argument('--batch', type=int, help='new shaders this run builds at most (default max(64, half of those already built))')
     ap.add_argument('--kept', help='the folder of a library kept by a sample (shader_sample.py: v-<V> with sampled-keep.json): the requests of shaders it has are not built by an ordinary run; with --verify they are, and compared with it')
     ap.add_argument('--verify', action='store_true', help='with --kept: build the requests the kept library covers (at most --verify-batch new ones) and compare them with its entries')
     ap.add_argument('--verify-batch', type=int, default=VERIFY_BATCH)
+    ap.add_argument('--xlate-batch', type=int, default=0, help='shaders a translator call (DMSH_VK_BATCH for this run; 0: the build\'s default, 64): the launcher\'s background verify takes 16, so a stop (a game starts) lands within seconds')
     ap.add_argument('--max-bytes', type=int, default=0, help='no build when the layer folder holds more than this (the app\'s quota, LayerGuard); 0: no limit')
     a = ap.parse_args(argv)
+    laps = []   # where the setup's time goes (the line before the build): the phone's runs took 3 s of it, the Mac's under 1 s
+    def lap(name): laps.append((name, time.time()))
+    play_cores()
     game = G.load(a.game)
     root = Path(a.root)
     version = chain_version() or ''
     if a.max_bytes and (used := layer_bytes(root, version)) > a.max_bytes:
         print(f'[RED] shader_layer: the layer folder holds {used >> 20} MB, past its quota of {a.max_bytes >> 20} MB: nothing is built'); return 3
-    reqs, bad, pairs = read_requests(root / 'req', game)
+    lap('quota'); reqs, bad, pairs = read_requests(root / 'req', game); lap('requests')
     for b in bad: print(f'[RED] shader_layer: {b}', file=sys.stderr)
     if not reqs: print('shader_layer: no requests'); return 2 if bad else 0
     built = read_built(root, version)
@@ -333,11 +378,11 @@ def main(argv=None):
     if not todo: print(f'shader_layer: {len(reqs)} requests, every one settled'); return 0
     run = {k: reqs[k] for k in keys}; run_pairs = [(v, p) for v, p in pairs if v in run and p in run]
     work = Path(a.work) if a.work else Path(tempfile.gettempdir()) / f'shader_layer_{game.id}'   # (not under root: the phone's shared storage takes no symlinks; TMPDIR is the app's cache)
-    pkg, profs = make_inputs(game, run, run_pairs, work)
+    lap('pick'); pkg, profs = make_inputs(game, run, run_pairs, work); lap('package')
     print(f'shader_layer: {len(run)} shaders ({len(todo)} new of the {len(reqs) - (len(run) - len(todo))} not built yet, in the order asked), {len(run_pairs)} pairs, package {pkg}')
     if not a.build: return 0
     game_in, layer_in = dmsh_chain.inputs(game), dmsh_chain.inputs(G.Game(profs / game.id))
-    partners = vs_partners(profs / game.id, run)
+    partners = vs_partners(profs / game.id, run); lap('digests')
     lib = root / 'lib'; lib.mkdir(exist_ok=True)
     vdir = lib / f'v-{version}'
     try: state = json.loads((vdir / STATE).read_text())
@@ -346,11 +391,14 @@ def main(argv=None):
     if c or r: print(f'shader_layer: {c} results of the last run kept for the new request tables, {r} vertex shaders with new pairs translated again')
     # The state of this run, before it starts: every result it writes has this digest and, for a vertex shader, these pairs, so a run killed half way (lmkd, a Prepare that
     # stopped it) leaves results the next run carries over; saved after the carry, which made the results of the last state this one's
-    save_state(vdir, game_in, layer_in, partners)
+    lap('carry'); save_state(vdir, game_in, layer_in, partners); lap('state')
+    print('shader_layer setup: ' + ', '.join(f'{n} {t - (laps[i - 1][1] if i else T0):.2f} s' for i, (n, t) in enumerate(laps)) + '; the build\'s own start follows', flush=True)
     env = {'DM_GAME': game.id, 'DM_GAMES_DIR': str(profs), 'DM_GAMES_FIRST': '1', 'DMSH_VK_KEEP': '1', 'DMSH_VK_DELTA_FROM': '', 'DMSH_VK_REQUIRE_ALL': '', 'DMSH_VK_RESULTS': ''}   # (a failed shader is left out of the layer, not a stop for the others)
+    env['DMSH_VK_LIVE'] = '1' if a.live else '0'
+    if a.xlate_batch > 0: env['DMSH_VK_BATCH'] = str(a.xlate_batch)   # (put back after the run, with the rest of env)
     clock = PhaseClock(clock=time.time); clock.t0 = T0   # (the run's start: argument parsing, the request list and the package are "setup")
     mem0 = clock.meminfo(); out0 = sys.stdout; sys.stdout = _Tee(out0, clock)
-    try: rc = run_build(str(pkg), str(lib), env)
+    try: rc = run_build(str(pkg), str(lib), env, keys)
     finally: sys.stdout = out0
     shutil.rmtree(work, ignore_errors=True)
     if rc == 0: write_built(root, keys, version)
@@ -370,14 +418,14 @@ def save_state(vdir, game_in, layer_in, partners):
     tmp = vdir / (STATE + '.tmp'); tmp.write_text(json.dumps({'game': game_in, 'layer': layer_in, 'vs': partners})); os.replace(tmp, vdir / STATE)
 
 
-def run_build(pkg, lib, env):
+def run_build(pkg, lib, env, order=None):
     """vk_android_build.py in this process (the phone's app may not start programs: android/ONDEVICE.md, No subprocesses), as `python3 vk_android_build.py --target vulkan pkg lib` with env
-    added to the environment; the environment and sys.argv are put back"""
+    added to the environment; the environment and sys.argv are put back. Pass pick()'s order directly: the package and profile map are sorted and stamp the library."""
     tool = str(HERE / 'vk_android_build.py')
     saved = {k: os.environ.get(k) for k in env}; argv0 = sys.argv
     os.environ.update(env); sys.argv = [tool, '--target', 'vulkan', pkg, lib]
     try:
-        runpy.run_path(tool, run_name='__main__'); return 0
+        runpy.run_path(tool, run_name='__main__', init_globals={'VK_BUILD_ORDER': order}); return 0
     except SystemExit as e:
         if e.code is None or e.code == 0: return 0
         if isinstance(e.code, int): return e.code

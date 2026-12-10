@@ -7,6 +7,7 @@
 #define TLS_SIZE 8192
 #define TLR_SIZE 0x200
 #define THREAD_OBJ_SIZE 0x400
+__thread dm_guest_local_memory dm_guest_local;
 static pthread_key_t g_keyown;   // raw pointers of the TLS block / thread-local region this thread allocated (see the end of guest_thread_init)
 static pthread_once_t g_keyown_once = PTHREAD_ONCE_INIT;
 static void own_free(void *p) { void **own = p; free(own[0]); free(own[1]); free(own); }
@@ -25,6 +26,8 @@ void guest_thread_init(void) {
     dm_slot_set(tls, own[0]); dm_slot_set(tlr, tlr);
     void **prev = pthread_getspecific(g_keyown); if (prev) own_free(prev);   // re-initialised on the same thread: free the previous set first (the new one is what the slots now point to)
     pthread_setspecific(g_keyown, own);
+    dm_guest_local.tls = (dm_guest_span){(uintptr_t)own[0], TLS_SIZE};
+    dm_guest_local.tlr = (dm_guest_span){(uintptr_t)tlr, TLR_SIZE + THREAD_OBJ_SIZE};
 }
 // The thread's kernel ID at TLR[0x110], the one svcGetThreadId answers (hle_thread.c's thr_t id, never 0: 0 is the owner word of an unlocked mutex). Without it every
 // unlocked SDK 22 mutex reads as the caller's and the first heap lock aborts (docs/reference/threads.md)
@@ -53,8 +56,14 @@ void dm_gate_nested(uint64_t sp) { die("SVC gate entered on its own gate stack (
 __attribute__((noinline)) void guest_gate_stack(int own_stack) {
     pthread_once(&g_gslot_once, gslot_key_init);
     uint8_t *top;
+    dm_guest_local.main_stack = (dm_guest_span){0};
     if (own_stack) top = (uint8_t *)__builtin_frame_address(0);   // this function's frame record: everything above it is the caller's frame, everything below is free once the guest runs elsewhere
     else {
+        uint64_t end, size;
+        plat_thread_stack(&end, &size);
+        uintptr_t base = end - size, guest_top = (uintptr_t)__builtin_dwarf_cfa();
+        if (guest_top > base && guest_top <= end)
+            dm_guest_local.main_stack = (dm_guest_span){base, guest_top - base};
         uint8_t *m = mmap(NULL, GATE_STACK_SIZE + 16384, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
         if (m == MAP_FAILED || mprotect(m, 16384, PROT_NONE)) die("cannot map a gate stack (errno %d)", errno);   // guard page at the bottom
         top = m + 16384 + GATE_STACK_SIZE;

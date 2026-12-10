@@ -1,5 +1,5 @@
 # Provisional game profile of Monster Sanctuary (Switch, update v524288 over the base game), Unity 2018.4.23f1 IL2CPP with FMOD, SDK 9.4.1, NVN.
-# Written by Peanuts Native from a survey of the game files (scripts/build_ipa_from_nsp.py with dm/games/profile_guess.py) and packed on a PC; played in Peanuts Native on
+# Written by a fork from a survey of the game files (scripts/build_ipa_from_nsp.py with dm/games/profile_guess.py) and packed on a PC; played in a fork on
 # an AYN Thor with nothing measured, not run with this tree's build. The keys below are the survey's guesses, not measured. README.md beside this file.
 # Format: see dm/games/README.md
 

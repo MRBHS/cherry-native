@@ -2,7 +2,7 @@
 
 Update 1.4.2.0 (v851968) over the base game, with 27 small DLC packages, SDK 16.2.0. **Unity 2021.3.26f1** (IL2CPP) with Wwise, rendering with **NVN**. Modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`. The closest profile is [Sea of Stars](../01008C0016544000/README.md) (Unity 2021.3.25f1): it has the very same `sdk` and `subsdk0` builds.
 
-**Status (current): provisional; played on Android in Peanuts Native, not run with this tree's build.** Peanuts Native (igawa6/peanuts-native) wrote the profile and ran it on an AYN Thor (Turnip): with the corrected memory layout a 15-minute session went through the opening, outdoor movement and menus (median 29.9 fps, peak logged footprint about 2.4 GiB), without a recorded crash or pool refusal, and a manual save loaded after an app restart. Later quests and longer sessions remain unverified. No readiness rows: the game is not marked as supported on Android.
+**Status (current): provisional; played on Android in a fork, not run with this tree's build.** A fork wrote the profile and ran it on an AYN Thor (Turnip): with the corrected memory layout a 15-minute session went through the opening, outdoor movement and menus (median 29.9 fps, peak logged footprint about 2.4 GiB), without a recorded crash or pool refusal, and a manual save loaded after an app restart. Later quests and longer sessions remain unverified. No readiness rows: the game is not marked as supported on Android.
 
 ## Builds
 
@@ -39,9 +39,9 @@ Packed on Linux (`scripts/pack_android.py`), the `.nup`, the split and the pack 
 
 ## Frame rate
 
-[FPSLocker Warehouse](https://github.com/masagrator/FPSLocker-Warehouse/blob/v4/README.md) lists the exact `B74DFD27FC9DA1B4` build (1.4.2.0) as needing no game-code patch above 30 fps. `present_interval display` lets the host's limiter select the rate instead of following the game's two-vsync request. `fps_limit 60` makes 60 fps the Android default; lower caps remain selectable (this tree's frame limit goes from 10 to 60). Peanuts Native's launcher also offers experimental 90 and 120 targets (its `fps_limit_max`, not in this tree). No engine-memory or executable patch is required.
+[FPSLocker Warehouse](https://github.com/masagrator/FPSLocker-Warehouse/blob/v4/README.md) lists the exact `B74DFD27FC9DA1B4` build (1.4.2.0) as needing no game-code patch above 30 fps. `present_interval display` lets the host's limiter select the rate instead of following the game's two-vsync request. `fps_limit 60` makes 60 fps the Android default; lower caps remain selectable (this tree's frame limit goes from 10 to 60). A fork's launcher also offers experimental 90 and 120 targets (its `fps_limit_max`, not in this tree). No engine-memory or executable patch is required.
 
-Measured in Peanuts Native: a bounded Turnip test of the 60 target reached roughly 59–60 fps after loading/warm-up in the tested outdoor view, with lower samples during loading and warm-up. This does not establish a locked 60 fps throughout town or later gameplay. Matched timed movement/camera inputs at 30 and 60 ended at visually similar positions, with no obvious double-speed movement; this is not a full physics test. At 120 on a 120 Hz panel, inventory rose to about 119 fps while the outdoor view stayed around 57 fps. Full physics correctness is unverified.
+Measured in a fork: a bounded Turnip test of the 60 target reached roughly 59–60 fps after loading/warm-up in the tested outdoor view, with lower samples during loading and warm-up. This does not establish a locked 60 fps throughout town or later gameplay. Matched timed movement/camera inputs at 30 and 60 ended at visually similar positions, with no obvious double-speed movement; this is not a full physics test. At 120 on a 120 Hz panel, inventory rose to about 119 fps while the outdoor view stayed around 57 fps. Full physics correctness is unverified.
 
 ## Found on this game
 
@@ -65,6 +65,6 @@ The rewriter took all three modules without an error.
 
 ## Open
 
-- Later quests and longer memory behavior, depth correctness, sound quality (Wwise), DLC completeness. Opening-town movement, basic menus and manual save/reload have bounded coverage, in Peanuts Native only.
+- Later quests and longer memory behavior, depth correctness, sound quality (Wwise), DLC completeness. Opening-town movement, basic menus and manual save/reload have bounded coverage, in a fork only.
 - Minimum memory sizes have not been established. The tested layout fixes the observed opening pool exhaustion; no `mem_used` adjustment or allocator patch was needed for that scene.
 - `bf_want.tsv`, `pso_pairs.tsv` and `pso_manifest.tsv` are empty. No `patches.py`.

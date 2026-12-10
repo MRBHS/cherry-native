@@ -75,10 +75,10 @@ def check_row(g, words, o=None):
         elif k == 'fps_cap': take(PACE if o['limited'] else CAPS)
         elif k == 'drs': take(DRS, o['drs'])
         elif k == 'vegetation': take(ON_OFF, o['vegetation'])
+        elif k in ('keep_gpu_up', 'pso_async', 'predict_pipelines'): take(ON_OFF)
         elif k == 'skip_layers': take(ON_OFF, o['skip_layers'])
-        elif k == 'keep_gpu': take(ON_OFF, True)   # DEF-B B2: Keep GPU clock up (DM_VK_ADPF_SPAN_ANY)
         elif k.startswith('option.'): take(ON_OFF, k[7:] in o['options'])
-        else: raise Error(f'{where}: unknown setting {k} (res_preset, driver, upscaler, hold60, fps_cap, drs, vegetation, skip_layers, keep_gpu, option.<ENV>)')
+        else: raise Error(f'{where}: unknown setting {k} (res_preset, driver, upscaler, hold60, fps_cap, drs, vegetation, keep_gpu_up, pso_async, predict_pipelines, skip_layers, option.<ENV>)')
     return match + '|' + ' '.join(sets)
 
 

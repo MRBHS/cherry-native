@@ -64,7 +64,7 @@ final class Folders {
     static Game repack(Context a, Game g) {
         File pd = new File(g.packDir);
         boolean there = new File(pd, "pack.tsv").isFile();
-        if (there || !android.os.Environment.isExternalStorageManager() && !CopyPlan.inApp(AppStorage.root(a), g.packDir)) return g;   // there, or not to be told without access
+        if (there || !dev.nxnative.android.Compat.allFiles() && !CopyPlan.inApp(AppStorage.root(a), g.packDir)) return g;   // there, or not to be told without access
         String picked = Prefs.folder(a, "pack_" + g.titleId);
         if (picked != null && !new File(picked).exists()) pickedPack(a, g.titleId, null);   // a picked pack folder that is gone: the search below takes over
         File found = packFor(a, new File(g.gameDir), g.titleId);
@@ -90,7 +90,7 @@ final class Folders {
         if (!new File(pd, "pack.tsv").isFile() || Pack.libraryOf(pd) != null) return null;
         String picked = pickedPack(a, g.titleId);
         if (picked != null && new File(picked).getAbsoluteFile().equals(pd.getAbsoluteFile())) return null;   // the player's choice
-        if (!android.os.Environment.isExternalStorageManager() && !CopyPlan.inApp(AppStorage.root(a), g.gameDir)) return null;   // nothing beside the game to look at
+        if (!dev.nxnative.android.Compat.allFiles() && !CopyPlan.inApp(AppStorage.root(a), g.gameDir)) return null;   // nothing beside the game to look at
         File found = packFor(a, new File(g.gameDir), g.titleId);
         if (found == null || found.getAbsoluteFile().equals(pd.getAbsoluteFile()) || !isPackOf(found, g.titleId) || Pack.libraryOf(found) == null) return null;
         return found;
@@ -109,7 +109,7 @@ final class Folders {
     /** A picked save folder that is gone (GameFile.saveGone), else null */
     static File goneSave(Context a, Game g) {
         String s = Prefs.folder(a, "save_" + g.titleId);
-        boolean readable = android.os.Environment.isExternalStorageManager() || (s != null && CopyPlan.inApp(AppStorage.root(a), s));
+        boolean readable = dev.nxnative.android.Compat.allFiles() || (s != null && CopyPlan.inApp(AppStorage.root(a), s));
         return GameFile.saveGone(s, s != null && new File(s).isDirectory(), readable) ? new File(s) : null;
     }
 

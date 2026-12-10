@@ -16,8 +16,12 @@ static _Atomic int g_watch_pregame = 1;
 static _Atomic int g_watch_stage_idx;
 static char g_watch_stage[2][256] = {"startup", "startup"};
 static unsigned g_watch_stall;
+static unsigned g_dump_seconds;
+static _Atomic uint64_t g_dump_epoch;   // zero until enabled, advances on resume even between watchdog polls
+static uint64_t (*g_dump_frame)(void);
+static int (*g_dump_threads)(void);
 static void (*g_dump_hook)(void);
-static void (*g_wait_dump)(void);
+static void (*_Atomic g_wait_dump)(void);
 
 static uint64_t watch_now_ns(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -34,11 +38,44 @@ void crash_watch_progress(uint32_t tick, const char *stage) {
 }
 // While the app is suspended (paused, in the background: nxhost_lifecycle) nothing progresses on purpose: the watchdog counts no stall then, and counts from the resume
 static _Atomic int g_watch_hold;
-void crash_watch_hold(int on) { atomic_store(&g_watch_hold, on != 0); atomic_store(&g_watch_last_ns, watch_now_ns()); }
+void crash_watch_hold(int on) {
+    if (!on && atomic_load_explicit(&g_dump_epoch, memory_order_relaxed)) atomic_fetch_add(&g_dump_epoch, 1);
+    atomic_store(&g_watch_hold, on != 0);
+    atomic_store(&g_watch_last_ns, watch_now_ns());
+}
 void crash_watch_frame(void) { if (atomic_load(&g_watch_pregame)) crash_watch_progress(0, "present frame"); }
 void crash_watch_pregame_done(void) { atomic_store(&g_watch_pregame, 0); }
 void crash_watch_pregame_again(void) { atomic_store(&g_watch_pregame, 1); }   // Back from a run to the front end: count progress by presented frames again (diag.c)
 void crash_dump_now(const char *why);
+// Sample the present counter here so the frame path needs no instrumentation.
+static void check_frame_stall(uint64_t now) {
+    static uint64_t last_frame, since, last_epoch;
+    static unsigned dumps;
+    static int pending;
+    static const unsigned after[] = {0, 10, 40};
+    if (atomic_load(&g_watch_hold)) return;
+    uint64_t frame = g_dump_frame(), epoch = atomic_load(&g_dump_epoch);
+    if (frame != last_frame || epoch != last_epoch) {
+        last_frame = frame; last_epoch = epoch; since = now; dumps = 0; pending = 0;
+    }
+    if (!frame) return;
+    uint64_t idle = (now - since) / 1000000000ull;
+    if (dumps < 3 && idle >= (uint64_t)g_dump_seconds + after[dumps]) {
+        LOG("[RED] stall: no frame presented for %llu s (dump %u of 3)", (unsigned long long)idle, ++dumps);
+        void (*wait_dump)(void) = atomic_load(&g_wait_dump);
+        if (wait_dump) wait_dump();
+        pending = !g_dump_threads();
+        if (pending) LOG("stall: scheduler lock busy, waiting for thread snapshot");
+    } else if (pending) pending = !g_dump_threads();
+}
+void crash_watch_stalls(uint64_t (*frame)(void), int (*dump)(void)) {
+    const char *s = getenv("DM_STALL_DUMP");
+    int seconds = s ? atoi(s) : 0;
+    if (seconds <= 0) return;
+    g_dump_seconds = (unsigned)seconds;
+    g_dump_frame = frame; g_dump_threads = dump;
+    atomic_store(&g_dump_epoch, 1);
+}
 static void *watchdog_main(void *arg) {
     (void)arg;
     for (;;) {
@@ -47,6 +84,7 @@ static void *watchdog_main(void *arg) {
         // which is misjudged on the spot as a hang and exits (accept inv_drag_out, local load 11, the watchdog thread was switched out between the two reads). Reading this way gives last ≤ now; and if the clock ever wraps around it is not judged either
         uint64_t last = atomic_load(&g_watch_last_ns), now = watch_now_ns();
         if (last > now) continue;
+        if (g_dump_seconds) check_frame_stall(now);
         if (atomic_load(&g_watch_hold)) { atomic_store(&g_watch_last_ns, now); continue; }   // suspended: no stall (crash_watch_hold)
         // Second-scale stall (progress has stopped for more than 1 second but has not yet reached the kill threshold): do not exit, dump what each thread is waiting on. When hitting a case of "only one frame every 2 seconds", the 15-second threshold cannot catch it and the log has nothing on what it is waiting for.
         // Dump only after entering a run; at most 3 dumps per process, at least 10 seconds between two dumps (the loading screen and the pause menu also stop ticks, do not let them flood the log)
@@ -101,7 +139,7 @@ void dm_backtrace(uint64_t fp) {
 // ---------- Page fault hooks (write-protect dirty page tracking) ----------
 // Called in registration order before on_crash prints the crash state; returning 1 = handled (return directly and re-execute the faulting instruction); the crash path is taken only when all return 0.
 // Hooks run in signal handler context: only table lookups / atomic operations / mprotect are allowed, no memory allocation and no locking.
-#define MAX_FAULT_HOOK 4
+#define MAX_FAULT_HOOK 8   // explain hooks: the alias table, the dirty tracker, the placed segments, the encoder, the sync waits (hle_nvn.c) already made five
 static int (*g_fault_hook[MAX_FAULT_HOOK])(void *addr, int is_write, void *uc);
 static void (*g_write_prep[MAX_FAULT_HOOK])(void *addr, size_t len);
 static int g_nfault_hook, g_nwrite_prep;
@@ -154,12 +192,17 @@ int dm_host_has_pac(void) { return 1; }   // the Apple builds keep what they did
 // What the faulting address was, for SIGSEGV / SIGBUS: the kernel's code (unmapped or no permission), whether the access was a write, and the mappings of
 // /proc/self/maps around it. A write into a page that a fault hook should have released (the dirty tracker's write protection, a pool swap's read-only window) and
 // one into a range something unmapped look the same in pc and the registers; this tells them apart (a crash in Kirby's LZ4 decoder into a memory pool, 2026-11-13)
-static void crash_fault_where(int sig, const siginfo_t *si, int is_write) {
+static void crash_fault_where(int sig, const siginfo_t *si, uint64_t esr, uint64_t report_ns) {
     if (sig != SIGSEGV && sig != SIGBUS) return;
     const char *code = "?";
     if (sig == SIGSEGV) code = si->si_code == SEGV_MAPERR ? "SEGV_MAPERR: nothing mapped there" : si->si_code == SEGV_ACCERR ? "SEGV_ACCERR: mapped, no permission" : "other";
     else code = si->si_code == BUS_ADRALN ? "BUS_ADRALN" : si->si_code == BUS_ADRERR ? "BUS_ADRERR" : si->si_code == BUS_OBJERR ? "BUS_OBJERR" : "other";
-    fprintf(stderr, "[dm] fault: code %d (%s), %s, %d fault hooks did not claim it\n", si->si_code, code, is_write ? "write" : "read", g_nfault_hook);
+    unsigned ec = (esr >> 26) & 0x3f;
+    const char *access = "access unknown";
+    if (ec == 0x24 || ec == 0x25) access = (esr & 0x40) ? "write" : "read";   // data abort, WnR
+    else if (ec == 0x20 || ec == 0x21) access = "execute";   // instruction abort
+    fprintf(stderr, "[dm] fault: code %d (%s), %s (ESR %#llx), %d fault hooks did not claim it, host monotonic ns %llu\n",
+            si->si_code, code, access, (unsigned long long)esr, g_nfault_hook, (unsigned long long)report_ns);
 #if defined(__linux__)
     uint64_t a = (uint64_t)(uintptr_t)si->si_addr;
     FILE *f = fopen("/proc/self/maps", "re"); if (!f) return;
@@ -238,9 +281,12 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
             }
         }
     }
+    uint64_t fault_esr = 0, fault_report_ns = 0;
     if (sig == SIGSEGV || sig == SIGBUS) {
-        int is_write = (int)((PLAT_UC_ESR(uc) >> 6) & 1);   // The WnR bit of ESR
+        fault_esr = PLAT_UC_ESR(uc);
+        int is_write = (int)((fault_esr >> 6) & 1);   // The WnR bit of ESR
         for (int i = 0; i < g_nfault_hook; i++) if (g_fault_hook[i](si->si_addr, is_write, uc)) return;
+        fault_report_ns = watch_now_ns();
     }
     crash_gate(sig);
     // The stderr lock may be held by another thread (stuck or suspended): the fprintf below would hang with it, the time limit's SIGALRM could not end the run, and the log would get nothing.
@@ -261,7 +307,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
     fprintf(stderr, " sp=%#llx\n", (unsigned long long)PLAT_UC_SP(uc));
     for (int i = 0; i < 29; i++) fprintf(stderr, "x%d=%#llx%s", i, (unsigned long long)PLAT_UC_X(uc, i), i % 6 == 5 ? "\n" : " ");
     fprintf(stderr, "\n");
-    crash_fault_where(sig, si, (sig == SIGSEGV || sig == SIGBUS) ? (int)((PLAT_UC_ESR(uc) >> 6) & 1) : 0);
+    crash_fault_where(sig, si, fault_esr, fault_report_ns);
     // What the registers point at: the first six words of each readable target (read with vm_read_overwrite, which fails instead of faulting); a word inside a module prints as a module offset, so an object's vtable names its class
     for (int i = 0; i < 29; i++) {
         uint64_t a = PLAT_UC_X(uc, i), w[6];
@@ -319,8 +365,9 @@ void crash_install(void) {
     // Found by reading the code: iOS main.m did setenv DM_WATCH=30 by default → the player's launch was killed by SIGALRM at 30 s; the no-progress watchdog defaulted to 15 s → the pause menu (ticks stopped) was killed at 15 s
     const char *watch = getenv("DM_WATCH"), *stall = getenv("DM_WATCH_STALL");
     if (watch) alarm(atoi(watch));
-    if (watch || stall) {
+    if (watch || stall)
         g_watch_stall = stall && atoi(stall) > 0 ? (unsigned)atoi(stall) : 15;
+    if (g_watch_stall || g_dump_seconds) {
         atomic_store(&g_watch_last_ns, watch_now_ns());
         pthread_t th; if (pthread_create(&th, NULL, watchdog_main, NULL)) die("watchdog thread");
         pthread_detach(th);

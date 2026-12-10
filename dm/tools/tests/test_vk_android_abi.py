@@ -1,5 +1,6 @@
 """The Android Vulkan shader library ABI (dm/gfx/nvn/dmsh_abi_vk.h): the C structs have the sizes the build packs, every binding kind the build may write has a number,
 the library version header is current, and the SPIR-V rewrites keep a module valid. No game files needed; the spirv-val check is skipped without SPIRV-Tools."""
+import ast
 import re
 import shutil
 import struct
@@ -332,169 +333,49 @@ OpFunctionEnd
 '''
 
 
-# A compute shader as the translator writes a 1D integer fetch of a 2D slot: (x & 0x3FFF, x >> 14) through Ryujinx's render-scale helper, then OpImageFetch with Lod 0.
-# "rows" is read only so (row_fetch_buffers makes it a texel buffer); "sized" is also size-queried (left as it is)
-ROWS_CS = '''OpCapability Shader
-OpCapability ImageQuery
+# A guest handle in the fourth word of row 19. The legacy table drops its low address bit
+# and clamps element 39 to 31. These descriptor names are produced by BindlessToArray.
+DYNAMIC_UBO = """OpCapability Shader
+OpCapability SampledImageArrayDynamicIndexing
+%glsl = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
 OpEntryPoint GLCompute %main "main"
 OpExecutionMode %main LocalSize 1 1 1
-OpName %rows "rows"
-OpName %sized "sized"
-OpName %x "x"
-OpName %i1 "i1"
-OpName %s1 "s1"
-OpName %xa "xa"
-OpName %twice "twice"
-OpName %texel0 "texel0"
-OpName %s4 "s4"
-OpDecorate %rows DescriptorSet 0
-OpDecorate %rows Binding 1
-OpDecorate %sized DescriptorSet 0
-OpDecorate %sized Binding 2
-OpDecorate %twice DescriptorSet 0
-OpDecorate %twice Binding 4
-OpDecorate %texel0 DescriptorSet 0
-OpDecorate %texel0 Binding 5
-OpDecorate %out DescriptorSet 0
-OpDecorate %out Binding 3
-OpDecorate %ob Block
-OpMemberDecorate %ob 0 Offset 0
+OpName %tex "cp_t2da_cb4_0"
+OpName %mix "cp_t2da_cb196612_10568000"
+OpDecorate %tex DescriptorSet 0
+OpDecorate %tex Binding 11
+OpDecorate %mix DescriptorSet 0
+OpDecorate %mix Binding 12
 %void = OpTypeVoid
 %fn = OpTypeFunction %void
-%int = OpTypeInt 32 1
-%uint = OpTypeInt 32 0
-%float = OpTypeFloat 32
-%v2int = OpTypeVector %int 2
-%v4float = OpTypeVector %float 4
-%img = OpTypeImage %float 2D 0 0 0 1 Unknown
-%simg = OpTypeSampledImage %img
-%pimg = OpTypePointer UniformConstant %simg
-%ob = OpTypeStruct %v4float
-%pob = OpTypePointer StorageBuffer %ob
-%pv4 = OpTypePointer StorageBuffer %v4float
-%sfn = OpTypeFunction %int %int %int
-%pfi = OpTypePointer Function %int
-%c16383 = OpConstant %int 16383
-%c14 = OpConstant %int 14
-%c0 = OpConstant %int 0
-%c1 = OpConstant %int 1
-%c70000 = OpConstant %int 70000
-%rows = OpVariable %pimg UniformConstant
-%sized = OpVariable %pimg UniformConstant
-%twice = OpVariable %pimg UniformConstant
-%texel0 = OpVariable %pimg UniformConstant
-%out = OpVariable %pob StorageBuffer
-%scale = OpFunction %int None %sfn
-%a = OpFunctionParameter %int
-%b = OpFunctionParameter %int
-%sl = OpLabel
-OpReturnValue %a
-OpFunctionEnd
+%u = OpTypeInt 32 0
+%f = OpTypeFloat 32
+%one = OpConstant %u 1
+%row = OpConstant %u 19
+%lane = OpConstant %u 3
+%limit = OpConstant %u 31
+%n = OpConstant %u 32
+%image = OpTypeImage %f 2D 0 1 0 1 Unknown
+%sampled = OpTypeSampledImage %image
+%table = OpTypeArray %sampled %n
+%pt = OpTypePointer UniformConstant %table
+%pe = OpTypePointer UniformConstant %sampled
+%tex = OpVariable %pt UniformConstant
+%mix = OpVariable %pt UniformConstant
 %main = OpFunction %void None %fn
-%l = OpLabel
-%lv = OpVariable %pfi Function
-%x = OpCopyObject %int %c70000
-%xu = OpBitcast %uint %x
-%xa = OpBitcast %int %xu
-%xb = OpBitcast %int %xu
-%lo = OpBitwiseAnd %int %xa %c16383
-%hi = OpShiftRightLogical %int %xb %c14
-%hu = OpBitcast %uint %hi
-%hs = OpBitcast %int %hu
-%cx = OpFunctionCall %int %scale %lo %c0
-%cy = OpFunctionCall %int %scale %hs %c0
-%co = OpCompositeConstruct %v2int %cx %cy
-%s1 = OpLoad %simg %rows
-%i1 = OpImage %img %s1
-%f1 = OpImageFetch %v4float %i1 %co Lod %c0
-%s2 = OpLoad %simg %sized
-%i2 = OpImage %img %s2
-%q = OpImageQuerySizeLod %v2int %i2 %c0
-%f2 = OpImageFetch %v4float %i2 %co Lod %c0
-%ya = OpIAdd %int %c70000 %c0
-%yb = OpIAdd %int %c70000 %c0
-%l2 = OpBitwiseAnd %int %ya %c16383
-OpStore %lv %l2
-%l2r = OpLoad %int %lv
-%h2 = OpShiftRightLogical %int %yb %c14
-%cx2 = OpFunctionCall %int %scale %l2r %c0
-%cy2 = OpFunctionCall %int %scale %h2 %c0
-%co2 = OpCompositeConstruct %v2int %cx2 %cy2
-%s3 = OpLoad %simg %twice
-%i3 = OpImage %img %s3
-%f3 = OpImageFetch %v4float %i3 %co2 Lod %c0
-%k0 = OpFunctionCall %int %scale %c0 %c0
-%k1 = OpFunctionCall %int %scale %c1 %c0
-%kc0 = OpCompositeConstruct %v2int %k0 %k0
-%kc1 = OpCompositeConstruct %v2int %k1 %k0
-%s4 = OpLoad %simg %rows
-%i4 = OpImage %img %s4
-%f4 = OpImageFetch %v4float %i4 %kc0 Lod %c0
-%f5 = OpImageFetch %v4float %i4 %kc1 Lod %c0
-%s6 = OpLoad %simg %texel0
-%i6 = OpImage %img %s6
-%f6 = OpImageFetch %v4float %i6 %kc0 Lod %c0
-%sa = OpFAdd %v4float %f1 %f3
-%sb = OpFAdd %v4float %sa %f4
-%sc = OpFAdd %v4float %sb %f5
-%sum = OpFAdd %v4float %sc %f6
-%po = OpAccessChain %pv4 %out %c0
-OpStore %po %sum
+%label = OpLabel
+%a = OpShiftLeftLogical %u %row %one
+%b = OpShiftRightLogical %u %lane %one
+%elt = OpIAdd %u %a %b
+%i = OpExtInst %u %glsl UMin %elt %limit
+%p = OpAccessChain %pe %tex %i
+%t = OpLoad %sampled %p
+%q = OpAccessChain %pe %mix %i
+%t2 = OpLoad %sampled %q
 OpReturn
 OpFunctionEnd
-'''
-
-
-QUERY_CS = '''OpCapability Shader
-OpCapability ImageQuery
-OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %main "main"
-OpExecutionMode %main LocalSize 1 1 1
-OpName %sz "sz"
-OpName %smp "smp"
-OpDecorate %sz DescriptorSet 0
-OpDecorate %sz Binding 1
-OpDecorate %smp DescriptorSet 0
-OpDecorate %smp Binding 2
-OpDecorate %out DescriptorSet 0
-OpDecorate %out Binding 3
-OpDecorate %ob Block
-OpMemberDecorate %ob 0 Offset 0
-%void = OpTypeVoid
-%fn = OpTypeFunction %void
-%int = OpTypeInt 32 1
-%float = OpTypeFloat 32
-%v2int = OpTypeVector %int 2
-%v4float = OpTypeVector %float 4
-%img = OpTypeImage %float 2D 0 0 0 1 Unknown
-%simg = OpTypeSampledImage %img
-%pimg = OpTypePointer UniformConstant %simg
-%ob = OpTypeStruct %int
-%pob = OpTypePointer StorageBuffer %ob
-%pi = OpTypePointer StorageBuffer %int
-%c0 = OpConstant %int 0
-%sz = OpVariable %pimg UniformConstant
-%smp = OpVariable %pimg UniformConstant
-%out = OpVariable %pob StorageBuffer
-%main = OpFunction %void None %fn
-%l = OpLabel
-%s1 = OpLoad %simg %sz
-%i1 = OpImage %img %s1
-%q1 = OpImageQuerySizeLod %v2int %i1 %c0
-%h = OpCompositeExtract %int %q1 1
-%s2 = OpLoad %simg %smp
-%i2 = OpImage %img %s2
-%q2 = OpImageQuerySizeLod %v2int %i2 %c0
-%w = OpCompositeExtract %int %q2 0
-%cv = OpCompositeConstruct %v2int %w %h
-%f = OpImageFetch %v4float %i2 %cv Lod %c0
-%po = OpAccessChain %pi %out %c0
-%sum = OpIAdd %int %h %w
-OpStore %po %sum
-OpReturn
-OpFunctionEnd
-'''
+"""
 
 
 @unittest.skipUnless(shutil.which('spirv-as') and shutil.which('spirv-val'), 'SPIRV-Tools not installed')
@@ -512,39 +393,55 @@ class Rewrites(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             return subprocess.run(['spirv-dis', str(p)], capture_output=True, text=True).stdout if shutil.which('spirv-dis') else ''
 
-    def test_row_fetch_buffers(self):
-        """A slot read only as rows of 16384 texels (each half from its own bitcast of x, as Orbitals' f2a89c6cbf046098 has) becomes a uniform texel buffer read at x
-        with no OpImage left (the runtime retyper follows a load straight to its reads); one whose halves come from two loads of x, the low one through a local
-        (f1b3c237bfd5b871), read at hi << 14 | lo; one whose x the translator folded to a constant, beside row reads, read at that element; one read only at a constant texel, or also
-        size-queried, stays a 2D slot"""
-        # after scale_identity (which runs first) the helper's calls are copies of their coordinate: the same two slots are rewritten (none were in the v0.3.50 merge)
-        self.assertEqual(spv.row_fetch_buffers(self.module(re.sub(r'OpFunctionCall %int %scale (%\w+) %c0', r'OpCopyObject %int \1', ROWS_CS))), 2)
-        m = self.module(ROWS_CS)
-        self.assertEqual(spv.row_fetch_buffers(m), 2)
-        r = {e['name']: e for e in m.resources()}
-        self.assertEqual((r['rows']['desc'], r['rows']['dim']['dim']), (spv.VK_UNIFORM_TEXEL, spv.DIM_BUFFER))
-        self.assertEqual((r['twice']['desc'], r['twice']['dim']['dim']), (spv.VK_UNIFORM_TEXEL, spv.DIM_BUFFER))
-        self.assertEqual((r['texel0']['desc'], r['texel0']['dim']['dim']), (spv.VK_COMBINED, 1))   # read only at a constant texel: may be a 2D texture
-        self.assertEqual((r['sized']['desc'], r['sized']['dim']['dim']), (spv.VK_COMBINED, 1))
-        text = self.valid(m)
-        if text:
-            self.assertIn('SampledBuffer', text)
-            self.assertIn('OpImageFetch %v4float %s1 %xa', text)   # x itself, from the load, no Lod
-            self.assertNotIn('%i1', text)
-            self.assertIn('OpImageFetch %v4float %s4 %int_0', text)   # rows' folded constant reads: elements 0 and 1
-            self.assertIn('OpImageFetch %v4float %s4 %int_1', text)
-            self.assertRegex(text, r'(%\w+) = OpShiftLeftLogical %int %\w+ %int_14\n +(%\w+) = OpBitwiseOr %int %\w+ \1\n +%\w+ = OpImageFetch %v4float %\w+ \2\n')   # twice: hi << 14 | lo
+    def test_dynamic_ubo_reads_original_words(self):
+        m = self.module(DYNAMIC_UBO)
+        self.valid(m)
+        self.assertEqual(spv.pool_ubo_textures(m), 2)
+        self.valid(m)
+        resources = m.resources()
+        banks = {r['id']: r['name'] for r in resources if r['desc'] == spv.VK_UNIFORM_BUFFER}
+        words = [(banks[x[3]], tuple(m.consts[i][1][0] for i in x[4:])) for x in m.ins
+                 if x[0] & 0xffff == spv.OP_ACCESS_CHAIN and x[3] in banks]
+        self.assertEqual(words, [('cp_c4', (0, 19, 3)), ('cp_c4', (0, 19, 3)), ('cp_c2', (0, 86, 2))])
+        self.assertEqual(sum(x[0] & 0xffff == spv.OP_BITWISE_OR for x in m.ins), 1)
+        self.assertEqual(sorted((r['desc'], r['count']) for r in resources if r['id'] not in banks),
+                         [(spv.VK_SAMPLER, 0), (spv.VK_SAMPLED_IMAGE, 0)])
+        # Run the production reflection and binding placement. A runtime array reports count zero
+        # in SPIR-V, but the ABI describes its whole pool on set 1. The two UBOs stay on set 0.
+        tree = ast.parse((TOOLS / 'vk_android_build.py').read_text())
+        needed = {'classify', 'place'}
+        ns = {'abi': abi, 'spv': spv, 're': re, 'VK': vk_values(), 'BIND_RANGE': {'cs': 0}}
+        parts = [x for x in tree.body if ((isinstance(x, ast.FunctionDef) and x.name in needed) or
+                 (isinstance(x, ast.Assign) and isinstance(x.targets[0], ast.Name) and x.targets[0].id in ('SLOT_KINDS', 'POOL_SUFFIX')))]
+        exec(compile(ast.Module(body=parts, type_ignores=[]), 'vk_android_build.py', 'exec'), ns)
+        records = [ns['classify']('cs', r, {}, m) for r in resources]
+        ns['place']('cs', records, m)
+        kinds = {r['kind']: (r['set'],r['binding'],r['count']) for r in records}
+        self.assertEqual(kinds[abi.KIND_TEX_POOL], (1, 0, 1 << 20))
+        self.assertEqual(kinds[abi.KIND_SAMP_POOL], (1, 1, 1 << 12))
+        self.assertTrue(all(r['set'] == 0 for r in records if r['id'] in banks))
+        self.valid(m)
+        result = m.data()
+        self.assertEqual(spv.pool_ubo_textures(m), 0)
+        self.assertEqual(m.data(), result)
 
-    def test_query_dim3(self):
-        """A 2D slot read only by size queries whose x and y are used becomes 3D when the build names it (its handle bound as 3D elsewhere in the shader, Orbitals'
-        cea444eb38c3c1db); one also fetched stays 2D"""
-        m = self.module(QUERY_CS)
-        ids = {r['name']: r['id'] for r in m.resources()}
-        self.assertEqual(spv.query_dim3(m, [ids['sz'], ids['smp']]), 1)
-        r = {e['name']: e for e in m.resources()}
-        self.assertEqual((r['sz']['dim']['dim'], r['smp']['dim']['dim']), (2, 1))
-        text = self.valid(m)
-        if text: self.assertIn('OpImageQuerySizeLod %v3int', text)
+    def test_ubo_pool_scope(self):
+        storage = DYNAMIC_UBO.replace('0 1 Unknown', '0 2 Rgba32f').replace('%sampled = OpTypeSampledImage %image\n', '').replace('%sampled', '%image')
+        for description, source in {
+                'storage image': storage,
+                'driver c2': DYNAMIC_UBO.replace('cb4_0', 'cb2_0').replace('cb196612_', 'cb196610_'),
+                'scalar descriptors': DYNAMIC_UBO.replace('%n = OpConstant %u 32', '%n = OpConstant %u 1'),
+                'buffer textures': DYNAMIC_UBO.replace('OpCapability Shader', 'OpCapability Shader\nOpCapability SampledBuffer')
+                                               .replace('2D 0 1 0 1', 'Buffer 0 0 0 1'),
+                'unknown index': DYNAMIC_UBO.replace('%elt = OpIAdd', '%elt = OpISub'),
+                'unrelated bindings': DYNAMIC_UBO.replace('cp_t2da_cb4_0', 'cp_something').replace('cp_t2da_cb196612_10568000', 'cp_other')
+        }.items():
+            with self.subTest(description):
+                m = self.module(source)
+                self.valid(m)
+                original = m.data()
+                self.assertEqual(spv.pool_ubo_textures(m), 0)
+                self.assertEqual(m.data(), original)
 
     def test_vertex_rewrites(self):
         m = self.module(VS)

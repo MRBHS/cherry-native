@@ -91,22 +91,27 @@ int main(void) {
                     pack_android.verified_guest_bank(G(rows), out, main)
 
     def test_packer_guest_vulkan_row(self):
-        # PEANUTS (Hades): guest_vulkan <main build>: SPIR-V from RomFS files; only the main build is checked, one row with one value.
+        # PEANUTS (Hades): guest_vulkan <main build>: SPIR-V from RomFS files; only the main build is checked, one row of one or more main builds.
         class G:
             def __init__(self, rows): self.rows = rows
             def values(self, key): return self.rows if key == 'guest_vulkan' else []
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             self.assertTrue(pack_android.verified_guest_bank(G([['aa']]), out, 'aa'))
-            for rows, main in (([['aa']], 'bb'), ([['aa'], ['aa']], 'aa'), ([['aa', 'bb']], 'aa'), ([['aa']], None)):
+            self.assertTrue(pack_android.verified_guest_bank(G([['aa', 'bb']]), out, 'bb'))
+            for rows, main in (([['aa']], 'bb'), ([['aa'], ['aa']], 'aa'), ([['aa', 'bb']], 'cc'), ([['aa']], None), ([[]], 'aa')):
                 with self.assertRaises(pack_android.Error):
                     pack_android.verified_guest_bank(G(rows), out, main)
-        # the Hades profile's row names its v589824 main build
+        # every guest_vulkan profile's row names main builds of its build rows (Hades's must have one)
         root = Path(__file__).resolve().parents[3]
-        rows = [l.split('\t') for l in (root / 'dm/games/0100535012974000/game.tsv').read_text().splitlines() if l.startswith('guest_vulkan\t')]
-        builds = [l for l in (root / 'dm/games/0100535012974000/game.tsv').read_text().splitlines() if l.startswith('build\t')]
-        self.assertEqual(len(rows), 1)
-        self.assertTrue(any(f'main={rows[0][1]}' in b for b in builds))
+        for tsv in sorted((root / 'dm/games').glob('*/game.tsv')):
+            lines = tsv.read_text().splitlines()
+            rows = [l.split('\t') for l in lines if l.startswith('guest_vulkan\t')]
+            if not rows and tsv.parent.name != '0100535012974000': continue
+            builds = [l for l in lines if l.startswith('build\t')]
+            self.assertEqual(len(rows), 1, tsv)
+            for main in rows[0][1:]:
+                self.assertTrue(any(f'main={main}' in b for b in builds), (tsv, main))
 
     def test_present_frame_limit(self):
         # PEANUTS (Hades): the guest's present waits for the host's frame limit before it holds the window, and a guest Vulkan profile gets the limit rows.
@@ -118,6 +123,28 @@ int main(void) {
         self.assertLess(body.index('dm_fps_lock_tick();'), body.index('vka_guest_begin_wsi('))
         rows = dict(l.split('\t', 1) for l in (root / 'dm/games/0100535012974000/game.tsv').read_text().splitlines() if l and not l.startswith('#') and '\t' in l)
         self.assertEqual(rows.get('fps_limit'), '60')
+
+    def test_held_images(self):
+        # A guest image acquired before a window change is presented with the host's own image, never an index of the old swapchain;
+        # an acquire with every guest image held says so
+        src = (Path(__file__).resolve().parents[3] / 'dm/gfx/vk_android/vka_guest.c').read_text()
+        def body(head):
+            b = src[src.index(head):]
+            return b[:b.index('\n}\n')]
+        self.assertIn('memset(s->held, 0, sizeof s->held);', body('static void swap_drop_real('))
+        acquire = body('static VkResult guest_vkAcquireNextImageKHR(')
+        self.assertLess(acquire.index('if (s->held[i]) VRED_ONCE('), acquire.index('s->real_of[i] = j; s->held[i] = 1;'))
+        present = body('static VkResult guest_vkQueuePresentKHR(')
+        self.assertIn('int held = s->held[i]; s->held[i] = 0;', present)
+        self.assertIn('int same = held && s->real', present)
+
+    def test_render_pass_variants_keep_dependencies(self):
+        # The store and resume variants a suspended pass begins as keep the game's dependencies, its ordering against the work around it
+        src = (Path(__file__).resolve().parents[3] / 'dm/gfx/vk_android/vka_guest_rpsplit.h').read_text()
+        self.assertIn('p->ci.pDependencies = p->dep;', src)
+        self.assertIn('memcpy(p->dep, ci->pDependencies, ci->dependencyCount * sizeof *p->dep)', src)
+        self.assertIn('ci->dependencyCount > 8) return r;', src)
+        self.assertNotIn('dependencyCount = 0', src)
 
 
 if __name__ == '__main__':

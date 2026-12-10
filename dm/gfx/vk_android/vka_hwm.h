@@ -1,0 +1,10 @@
+// The highest value noted over a recent span (vka_dev.c: staging bytes in use, so idle staging is kept up to what recent frames took): two windows of win, the current
+// and the one before, so the peak covers between win and 2 * win of the past and a quiet span lets it fall. Pure; tested in dm/host/tests/t_android_hwm.c
+#pragma once
+#include <stdint.h>
+typedef struct { uint64_t hw[2], t; } vkhw;
+static inline uint64_t vkhw_note(vkhw *h, uint64_t now, uint64_t win, uint64_t v) {   // notes v at now; returns the peak of the two windows
+    if (now - h->t >= win) { h->hw[1] = now - h->t < 2 * win ? h->hw[0] : 0; h->hw[0] = 0; h->t = now; }
+    if (v > h->hw[0]) h->hw[0] = v;
+    return h->hw[0] > h->hw[1] ? h->hw[0] : h->hw[1];
+}

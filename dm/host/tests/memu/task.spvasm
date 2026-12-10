@@ -1,13 +1,19 @@
 ; A task module in the form of the translator's SpirvMeshEntry.cs (written by hand, no game code): a body function, then the wrapper's barrier and
-; OpEmitMeshTasksEXT(payload[1] clamped, 1, 1, payload). Workgroup w asks for (w & 3) mesh workgroups and writes payload[2] = 3 x w + 1, payload[3..7] = lane
+; OpEmitMeshTasksEXT(payload[1] clamped, 1, 1, payload). Workgroup w asks for (w & 3) mesh workgroups and writes payload[2] = 3 x w + 1, payload[3..7] = lane.
+; It reads word 0 of a storage buffer at set 0 binding 384, as a task module with an occlusion edit reads the host's pyramid header (VKA_MEMU_OCC_BINDING): set, it asks for none
                OpCapability Shader
                OpCapability MeshShadingEXT
                OpExtension "SPV_EXT_mesh_shader"
                OpMemoryModel Logical GLSL450
-               OpEntryPoint TaskEXT %main "main" %wg %lid %payload
+               OpEntryPoint TaskEXT %main "main" %wg %lid %payload %occ
                OpExecutionMode %main LocalSize 32 1 1
                OpDecorate %wg BuiltIn WorkgroupId
                OpDecorate %lid BuiltIn LocalInvocationIndex
+               OpDecorate %occ_arr ArrayStride 4
+               OpDecorate %occ_blk Block
+               OpMemberDecorate %occ_blk 0 Offset 0
+               OpDecorate %occ DescriptorSet 0
+               OpDecorate %occ Binding 384
        %void = OpTypeVoid
          %fn = OpTypeFunction %void
        %uint = OpTypeInt 32 0
@@ -27,9 +33,14 @@
    %p_in_u32 = OpTypePointer Input %uint
      %p_pl_a = OpTypePointer TaskPayloadWorkgroupEXT %pl_arr
      %p_pl_u = OpTypePointer TaskPayloadWorkgroupEXT %uint
+    %occ_arr = OpTypeRuntimeArray %uint
+    %occ_blk = OpTypeStruct %occ_arr
+   %p_occ_b = OpTypePointer StorageBuffer %occ_blk
+   %p_occ_u = OpTypePointer StorageBuffer %uint
          %wg = OpVariable %p_in_v3u Input
         %lid = OpVariable %p_in_u32 Input
     %payload = OpVariable %p_pl_a TaskPayloadWorkgroupEXT
+        %occ = OpVariable %p_occ_b StorageBuffer
        %body = OpFunction %void None %fn
          %b0 = OpLabel
           %l = OpLoad %uint %lid
@@ -41,7 +52,11 @@
                OpSelectionMerge %b2 None
                OpBranchConditional %isl0 %b1 %b2
          %b1 = OpLabel
-        %cnt = OpBitwiseAnd %uint %wgx %uint_3
+       %cnt0 = OpBitwiseAnd %uint %wgx %uint_3
+       %occp = OpAccessChain %p_occ_u %occ %int_0 %uint_0
+       %occv = OpLoad %uint %occp
+       %occh = OpINotEqual %bool %occv %uint_0
+        %cnt = OpSelect %uint %occh %uint_0 %cnt0
         %pp1 = OpAccessChain %p_pl_u %payload %uint_1
                OpStore %pp1 %cnt
          %m3 = OpIMul %uint %wgx2 %uint_3

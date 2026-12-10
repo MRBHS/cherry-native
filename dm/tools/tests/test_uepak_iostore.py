@@ -34,20 +34,37 @@ def library(groups):
     return b + struct.pack(f'<I{n}I', n, *range(n))
 
 
-def container(root, name, chunks, encrypted=False, compressed=False, version=8):
+def container(root, name, chunks, encrypted=False, compressed=False, version=8, block_size=None, key=None, names=()):
     """A minimal TOC with each chunk in a separate 4 KB block. Oodle's test stand-in is zlib."""
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
     head = bytearray(144); head[:16] = uepak.TOC_MAGIC; head[16] = version
-    struct.pack_into('<9I', head, 20, 144, len(chunks), len(chunks), 12, int(compressed), 32, 4096, 0, 1)
-    head[80] = 2 if encrypted else 0
+    block_size = block_size or max([4096] + [len(raw) for _, raw in chunks])
+    def physical(d):
+        if not key: return d
+        from test_uepak_key import aes_encrypt
+        return aes_encrypt(key, d + bytes(-len(d) % 16))
+    directory = b''
+    if names:
+        def string(s): return struct.pack('<I', len(s) + 1) + s.encode() + b'\0'
+        none = 0xffffffff
+        directory = string('../../../') + struct.pack('<6I', 1, none, none, none, 0, len(names))
+        for i in range(len(names)):
+            directory += struct.pack('<3I', i, i + 1 if i + 1 < len(names) else none, i)
+        directory += struct.pack('<I', len(names)) + b''.join(map(string, names))
+    directory = physical(directory)
+    head[80] = (2 if encrypted or key else 0) | (8 if names else 0)
     ids, ranges, blocks, data = bytearray(), bytearray(), bytearray(), bytearray()
-    for i, (gid, raw) in enumerate(chunks):
-        stored = zlib.compress(raw) if compressed else raw
-        ids += gid; ranges += (i * 4096).to_bytes(5, 'big') + len(raw).to_bytes(5, 'big')
-        blocks += len(data).to_bytes(5, 'little') + len(stored).to_bytes(3, 'little') + len(raw).to_bytes(3, 'little') + bytes([int(compressed)])
-        data += stored
-    path.write_bytes(head + ids + ranges + blocks + (b'Oodle' + bytes(27) if compressed else b''))
+    for gid, raw in chunks:
+        ids += gid
+        ranges += (len(blocks) // 12 * block_size).to_bytes(5, 'big') + len(raw).to_bytes(5, 'big')
+        for at in range(0, len(raw), block_size):
+            part = raw[at:at + block_size]
+            stored = zlib.compress(part) if compressed else part
+            blocks += len(data).to_bytes(5, 'little') + len(stored).to_bytes(3, 'little') + len(part).to_bytes(3, 'little') + bytes([int(compressed)])
+            data += physical(stored)
+    struct.pack_into('<9I', head, 20, 144, len(chunks), len(blocks) // 12, 12, int(compressed), 32, block_size, len(directory), 1)
+    path.write_bytes(head + ids + ranges + blocks + (b'Oodle' + bytes(27) if compressed else b'') + directory)
     path.with_suffix('.ucas').write_bytes(data)
     return path
 
@@ -117,10 +134,36 @@ class IoStore(unittest.TestCase):
         entries, _ = self.run_job(decode)
         self.assertEqual(self.shaders(entries[0]), [raw]); self.assertEqual(len(calls), 3)
 
+    def test_read_group_decodes_both_layers_without_constructing_an_archive(self):
+        raw = b'LSLG' + b'pixel' * 80
+        stored = zlib.compress(raw)
+        container(self.romfs, 'Game.utoc', [(GROUP, stored)], compressed=True)
+        container(self.romfs, 'Game_2_P.utoc', [(LIB, library([(GROUP, raw, stored)]))], compressed=True)
+        sizes = []
+        def decode(b, n):
+            s = zlib.decompress(b)
+            self.assertEqual(len(s), n)
+            sizes.append(n)
+            return s
+        [(lib, i, lookup)] = uepak.io_libraries(uepak.io_tocs(str(self.romfs)))
+        _, _, _, ents, idx, groups = uepak.io_tables(lib, i, lib.read(i, decode))
+        self.assertEqual(list(uepak.io_group(lib, 0, groups[0], ents, idx, decode, lookup)), [(0, 3, raw)])
+        self.assertEqual(len(sizes), 3)
+
+
     def test_missing_group_names_library_and_chunk(self):
         container(self.romfs, 'Game_0_P.utoc', [(LIB, library([(GROUP, b'missing', b'missing')]))])
         with self.assertRaisesRegex(ValueError, rf'Game_0_P.utoc: shader group 0 \({GROUP.hex()}\).*no container'):
             self.run_job()
+
+    def test_block_and_chunk_lengths_are_independent(self):
+        toc = container(self.romfs, 'Game.utoc', [(GROUP, b'1234')], compressed=True)
+        t = uepak.Toc(str(toc))
+        with self.assertRaisesRegex(ValueError, 'block 0 produced 3 bytes'):
+            t.read(0, lambda data, n: b'123')
+        t.ranges[0] = (2, 3)
+        with self.assertRaisesRegex(ValueError, 'chunk 0 needs 5'):
+            t.read(0, lambda data, n: b'1234')
 
     def test_encrypted_group_is_refused_before_data_read(self):
         raw = b'LSLG-encrypted'

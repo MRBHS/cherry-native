@@ -2,7 +2,7 @@
 
 Base game v0 (the Japanese release; no update), SDK 9.5.0. Nippon Ichi Software's own adventure engine, rendering with **NVN** through nn::gfx, which is linked into `main`. NintendoWare plays the sound (Atk: one `.bfsar` and 4,703 `.bfstm` streams) and draws the text (Font); the sprites are SpriteStudio projects (`.ssbp`). Modules `main` and `sdk`.
 
-**Status (current): provisional profile.** Peanuts Native (igawa6/peanuts-native) wrote it from a survey of the game files, with its memory keys guessed by rule, not measured, and packed the game with it on Linux (35 shaders, all valid; through a path with a comma, which its `shader_split.py` takes whole). It has not been booted anywhere. This tree's `shader_split.py` parts a list argument at every comma, so the game's dump must not sit in a folder whose path has one.
+**Status (current): provisional profile.** A fork wrote it from a survey of the game files, with its memory keys guessed by rule, not measured, and packed the game with it on Linux (35 shaders, all valid; through a path with a comma, which its `shader_split.py` takes whole). It has not been booted anywhere. This tree's `shader_split.py` parts a list argument at every comma, so the game's dump must not sit in a folder whose path has one.
 
 ## What was found
 
@@ -10,7 +10,7 @@ Base game v0 (the Japanese release; no update), SDK 9.5.0. Nippon Ichi Software'
 - **NPDM.** 64-bit, no system resource, so no virtual address memory. `main` does not import `nn::os::SetMemoryHeapSize`: its memory is its own bss, 1,569 MB, which it hands to `nn::mem::StandardAllocator` and `nn::lmem` exp heaps.
 - **Graphics.** `main` imports `nvnBootstrapLoader` and nothing of EGL, OpenGL or Vulkan. Its SDK components are `NintendoSDK_gfx`, `NintendoWare_Atk` and `NintendoWare_Font`.
 - **Shaders.** 24 BNSH files in the RomFS folder `shader/` (`BasicShader.bnsh`, `SpriteShader.bnsh`, `SS5Shader.bnsh`, `FontShader.bnsh`, the screen effects) and one embedded in `main` at `0xc0000`: 35 shaders after duplicates, 9 vertex and 26 pixel. `shader_pairs.tsv` has their 30 vertex / pixel pairs.
-- **GLSLC.** `main` imports eight `glslc*` functions that no module of the game defines, and holds no GLSL source and no GLSLC output. With nn::gfx these imports come with the library ([Resident Evil 4](../010099A00BC1E000/README.md) has the same eight and played in Peanuts Native).
+- **GLSLC.** `main` imports eight `glslc*` functions that no module of the game defines, and holds no GLSL source and no GLSLC output. With nn::gfx these imports come with the library ([Resident Evil 4](../010099A00BC1E000/README.md) has the same eight and played in a fork).
 - **Movies, network.** No movie library and no movie file. No socket, nifm or ssl import. `main` imports three `nn::web` functions (an offline web page, probably the manual) and `nn::account::OpenPreselectedUser`.
 - **RomFS.** 5,255 files, 2.00 GB: `image/` 1.0 GB (`.bntx` textures), `sound/stream/` 0.9 GB (`.bfstm`), `font/` 57 MB, `ui/` 40 MB, `script/` (`.sc`, `.csv`), `shader/`. No DLC.
 

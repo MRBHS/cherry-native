@@ -1,6 +1,6 @@
 # Provisional game profile of My Time at Sandrock (Switch, update 1.4.2.0 = v851968 over the base game), Unity 2021.3.26f1 IL2CPP, SDK 16.2.0, NVN, Wwise.
-# Written by Peanuts Native from a survey of the game files (dm/games/profile_guess.py) and packed on a PC; its memory layout corrected from runs on Android in Peanuts
-# Native (AYN Thor, Turnip), not run with this tree's build. Every key marked "guess" follows a rule or a sibling profile and is not measured. README.md beside this file.
+# Written by a fork from a survey of the game files (dm/games/profile_guess.py) and packed on a PC; its memory layout corrected from runs on Android in a fork
+# (AYN Thor, Turnip), not run with this tree's build. Every key marked "guess" follows a rule or a sibling profile and is not measured. README.md beside this file.
 # Format: see dm/games/README.md
 
 # ---- Identity ----

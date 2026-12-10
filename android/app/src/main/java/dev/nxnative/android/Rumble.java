@@ -38,8 +38,7 @@ final class Rumble {
     private volatile boolean muted;   // the in-game panel's Rumble off (mute): the game's changes are dropped until it is on again
 
     Rumble(Context c) {
-        VibratorManager vm = c.getSystemService(VibratorManager.class);
-        Vibrator v = vm != null ? vm.getDefaultVibrator() : null;
+        Vibrator v = dev.nxnative.android.Compat.vibrator(c);
         phone = v != null && v.hasVibrator() ? v : null;
     }
 
@@ -56,9 +55,9 @@ final class Rumble {
         int p = Native.devicePlayer(device);
         InputDevice d = InputDevice.getDevice(device);
         if (p < 0 || d == null) return;
-        VibratorManager vm = d.getVibratorManager();
-        int[] ids = vm.getVibratorIds();
-        Vibrator v = ids.length > 0 ? vm.getDefaultVibrator() : phone;
+        Vibrator own = dev.nxnative.android.Compat.padVibrator(d);
+        int[] ids = own != null ? new int[] {0} : new int[0];
+        Vibrator v = ids.length > 0 ? own : phone;
         if (set(p, v)) Native.note("rumble: player " + (p + 1) + " (" + d.getName() + ") on " + (v == null ? "no vibrator" : ids.length > 0 ? "the controller's vibrator" : "the phone's vibrator"));
     }
 

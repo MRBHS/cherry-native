@@ -65,6 +65,18 @@ class Formats(unittest.TestCase):
         with self.assertRaisesRegex(vk_prewarm.Error, 'runs past'):
             vk_prewarm.parse(lst([a])[:-8])
 
+    def test_count_includes_bad_records_and_requires_complete_input(self):
+        good = rec(1, [1])
+        bad = bytearray(good)
+        bad[1] = 1
+        encoded = lst([bytes(bad), good])
+        self.assertEqual(vk_prewarm.parse(encoded)[2], [(good, 1)])
+        for removed in (1, len(good)):
+            with self.assertRaisesRegex(vk_prewarm.Error, 'header runs past'):
+                vk_prewarm.parse(encoded[:-removed])
+        with self.assertRaisesRegex(vk_prewarm.Error, 'trailing bytes'):
+            vk_prewarm.parse(lst([bytes(bad)]) + good)
+
     def test_cli_merge(self):
         with tempfile.TemporaryDirectory() as d:
             p1, p2, out = Path(d, 'a.keys'), Path(d, 'b.keys'), Path(d, 'out.keys')
@@ -93,6 +105,37 @@ class SeedHeader(unittest.TestCase):
             else:
                 self.assertEqual(n, 0, g.id)
 
+
+class BundledProgs(unittest.TestCase):
+    def test_progs_merge_and_refusals(self):
+        """vk_prewarm.py progs: device <cache>.progs files of any game build into one list, each program once in first-seen order; another title or a damaged
+        file refused; the host's reader (vka_predict.h vkpr_progs_read, any build) takes the result"""
+        def device(title, build, recs):
+            body = b''.join(struct.pack('<5Q', *r) for r in recs)
+            return vk_prewarm.PROGS.pack(vk_prewarm.PROGS_MAGIC, title.encode(), build.encode(), len(recs), 40, vk_prewarm.fnv(body)) + body
+        t = '0400486024DEC000'
+        a = device(t, 'build-a', [(1, 2, 0, 0, 0), (3, 4, 0, 0, 0)])
+        b = device(t, 'build-b', [(3, 4, 0, 0, 0), (5, 0, 0, 0, 0), (0, 9, 0, 0, 0)])   # (a record with no first stage is not a declaration)
+        out = vk_prewarm.progs(t, [('a', a), ('b', b)])
+        n = (len(out) - vk_prewarm.PROGS.size) // 40
+        self.assertEqual([struct.unpack_from('<Q', out, vk_prewarm.PROGS.size + 40 * i)[0] for i in range(n)], [1, 3, 5])
+        with self.assertRaises(vk_prewarm.Error): vk_prewarm.progs('040077201BE50000', [('a', a)])
+        with self.assertRaises(vk_prewarm.Error): vk_prewarm.progs(t, [('a', a[:-1] + bytes([a[-1] ^ 1]))])
+        with self.assertRaises(vk_prewarm.Error): vk_prewarm.progs(t, [('a', a[:-8])])
+        src = r'''
+#include "vka_predict.h"
+#include <stdio.h>
+int main(int argc, char **argv) {
+    static unsigned char b[1 << 16]; FILE *f = fopen(argv[1], "rb"); size_t n = fread(b, 1, sizeof b, f); fclose(f);
+    vkpr_progs_hdr want; vkpr_progs_header(&want, "0400486024DEC000", "any");
+    printf("%lld\n", (long long)vkpr_progs_read(b, n, &want, 1));
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'p.bin').write_bytes(out)
+            subprocess.run(['cc', '-std=gnu11', '-I', str(REPO / 'dm/gfx/vk_android'), '-x', 'c', '-', '-o', str(Path(d) / 'r')], input=src, text=True, check=True)
+            self.assertEqual(subprocess.run([str(Path(d) / 'r'), str(Path(d) / 'p.bin')], capture_output=True, text=True, check=True).stdout.strip(), '3')
 
 if __name__ == '__main__':
     unittest.main()

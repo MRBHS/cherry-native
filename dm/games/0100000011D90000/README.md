@@ -52,6 +52,7 @@ Build with `scripts/build_ipa_from_nsp.py <dump folder> --platform mac`; its fin
 
 ## Found on this game
 
+- [Valid NCA sections listed out of disk order](../../../docs/reference/packing.md#android-rejects-valid-nca-sections-listed-out-of-disk-order) blocked import of the encrypted base NSP on Android.
 - **The targeted split took the full scan** (a Unity bundle member's source, a Unity file without type trees, or a whole CPK): [The targeted split misses Unity bundle members, Unity files without type trees and CPK entries](../../../docs/reference/packing.md#the-targeted-split-misses-unity-bundle-members-unity-files-without-type-trees-and-cpk-entries-android).
 - **A code mod's `subsdk1` without `eh_frame_hdr` stopped the rewrite** (`KeyError: 15`): [A module without `eh_frame_hdr` stops the rewrite](../../../docs/reference/rewriter.md#a-module-without-eh_frame_hdr-stops-the-rewrite-with-keyerror-15).
 - SDK 11.4.3's instance of [the SDK's address-region node area](../../../docs/reference/memory.md#the-sdks-address-region-node-area), with the cut keyed by the shared SDK build ID.

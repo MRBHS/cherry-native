@@ -44,14 +44,34 @@
 #define VKA_MEMU_F_TASK 1         // a task program runs first (its mesh workgroups found by the distribution pass)
 #define VKA_MEMU_F_INDEXED 2      // indexed triangles: the vertex and index regions apart, the indices the arena's vertex numbers (VBASE / VW + workgroup x MAXV + v)
 #define VKA_MEMU_F_INTERLEAVED 4  // one slot of VSTRIDE words per mesh workgroup (vertices, then primitives), its base a multiple of the slot: the vertex shader finds it from VertexIndex
+#define VKA_MEMU_F_SEARCH_FULL 8  // a mesh workgroup finds its task in all 17 steps of the search (DM_VK_MESH_EMU_SEARCH=0), not only the log2(tasks) + 1 it needs
+// The vertex region's order is the module's, not a record word: a compute form and vertex shader made component-major (DM_VK_MESH_EMU_SOA; vka_memu_spv.h
+// vka_memu_vword) store word w of a workgroup's vertex v at slot + w x MAXV + v, and an indexed draw's indices are (VBASE / VW << VKA_MEMU_VBITS) + v
 
 #define VKA_MEMU_CTL_COUNTER 0    // control buffer words: the arena words handed out in this batch (cleared before each batch; DM_VK_MESH_EMU_RESET=0: in this submission)
-#define VKA_MEMU_CTL_ASKED 1      // the most the counter would have reached in this submission (the room asked for)
+#define VKA_MEMU_CTL_ASKED 1      // the most the counter would have reached in this submission (the room asked for: its largest batch's)
+#define VKA_MEMU_CTL_MESH_WG 2    // mesh workgroups that ran in this submission (each draw's first workgroup adds the draw's; the statistics)
+#define VKA_MEMU_CTL_TASK_WG 3    // task workgroups that ran
 
 // Set 0 bindings of the converted modules and of the generated vertex shaders: past every stage range the library uses (compute takes range 0, task 1, mesh 0)
+#define VKA_MEMU_CTL_BINDING 381  // the converted modules only: the arena's control words (the workgroup counts)
 #define VKA_MEMU_ARENA_BINDING 382
 #define VKA_MEMU_REC_BINDING 383
+#define VKA_MEMU_OCC_BINDING 384  // the converted task modules only: the occlusion test's depth pyramid (vka_memu_occ.h; DM_VK_MESH_OCCLUSION), word 0 = 0 when there is none
+                                  // (vka_tf.h's TF_JOB_BINDING 384-388 are vertex stages of graphics pipelines: never in one pipeline with a task compute form)
 // The converted modules' push constant: the draw's record index in the records buffer (bytes 0-3)
 #define VKA_MEMU_PUSH_BYTES 16
+
+// The words of the buffer at VKA_MEMU_OCC_BINDING (32-bit, std430): a header, then the pyramid's levels as floats (vka_memu_occ.h)
+#define VKA_MEMU_OCC_VALID 0         // 1 = a pyramid, 0 = none (every cell kept)
+#define VKA_MEMU_OCC_FLAGS 1         // bit 0: the mesh stage turns z into (z + w) / 2 (its dm_gl_depth)
+#define VKA_MEMU_OCC_LEVELS 2        // the levels (at most VKA_MEMU_OCC_MAX_LEVELS); word 3 is 0
+#define VKA_MEMU_OCC_VIEWPORT 4      // the draw's viewport as drawn: x, y, width, height (floats; the height may be negative)
+#define VKA_MEMU_OCC_DEPTH_RANGE 8   // its minDepth, maxDepth (floats)
+#define VKA_MEMU_OCC_SIZE 10         // the depth image's width and height
+#define VKA_MEMU_OCC_ROWS 12         // rows 3, 4, 5, 6 and 771 of the mesh stage's guest bank c3, a vec4 each (words 12-31)
+#define VKA_MEMU_OCC_TABLE 32        // per level: width, height, word offset (from word 0), 0
+#define VKA_MEMU_OCC_MAX_LEVELS 12
+#define VKA_MEMU_OCC_DATA 80         // the header's size in words: the levels come after it
 
 #endif

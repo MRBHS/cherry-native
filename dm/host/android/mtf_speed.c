@@ -129,7 +129,7 @@ static void config(void) {
     if (g_test < 0) g_test = 0;
     e = getenv("DM_MTF_SKIP_LOG"); g_log = e && atoi(e) > 0;
     e = getenv("DM_PRESENT_INTERVAL"); g_display = e ? !strcmp(e, "display") : DM_GAME_PRESENT_DISPLAY;
-    LOG("mtf skip: frames behind real time skip their submit and present (up to %d a shown frame%s%s%s)", g_max, g_early ? "; DM_MTF_SKIP_EARLY: the job dispatch too" : "",
+    LOGQ(perf, "mtf skip: frames behind real time skip their submit and present (up to %d a shown frame%s%s%s)", g_max, g_early ? "; DM_MTF_SKIP_EARLY: the job dispatch too" : "",
         g_test ? "; DM_MTF_SKIP_TEST: one frame in every n forced" : "", g_display ? "; off: DM_PRESENT_INTERVAL=display presents one frame a tick" : "");
 }
 
@@ -150,7 +150,7 @@ static void stats(uint64_t now, int skip, uint64_t sig, uint32_t nj, uint32_t nc
     g_st.prev = now; g_st.prev_skip = skip; g_st.frames++; g_st.skipped += (uint32_t)skip;
     if (g_st.frames < SKIP_LOG_FRAMES) return;
     double real = (double)(now - g_st.start) / 1e9, game = (g_st.frames - 1) / 60.0;
-    LOG("mtf skip: %u frames, %u skipped (%.0f%%): game time %.2f s in %.2f s (%.3f of real time); %.1f ms after a shown frame, %.1f ms after a skipped one", g_st.frames, g_st.skipped,
+    LOGQ(perf, "mtf skip: %u frames, %u skipped (%.0f%%): game time %.2f s in %.2f s (%.3f of real time); %.1f ms after a shown frame, %.1f ms after a skipped one", g_st.frames, g_st.skipped,
         100.0 * g_st.skipped / g_st.frames, game, real, real > 0 ? game / real : 0, g_st.n_shown ? g_st.after_shown / 1e6 / g_st.n_shown : 0, g_st.n_skip ? g_st.after_skip / 1e6 / g_st.n_skip : 0);
     memset(&g_st, 0, sizeof g_st); g_st.start = g_st.prev = now; g_st.prev_skip = skip; g_st.sig = sig;
 }
@@ -159,7 +159,7 @@ static void frame_gate(uint64_t now) {
     static int was_on = -1, nwarn;
     g_apply = 0;
     if (dm_fps_half_on()) {
-        if (was_on > 0) { LOG("mtf skip: off (frame rate cap 30: flag 15 draws every other step)"); was_on = 0; }
+        if (was_on > 0) { LOGQ(perf, "mtf skip: off (frame rate cap 30: flag 15 draws every other step)"); was_on = 0; }
         g_s.last = 0; memset(&g_st, 0, sizeof g_st);
         return;
     }
@@ -174,7 +174,7 @@ static void frame_gate(uint64_t now) {
         return;
     }
     int on = dm_fps_decouple_on() && !g_display;
-    if (on != was_on) { if (was_on >= 0) LOG("mtf skip: %s (Full game speed at low frame rates)", on ? "on" : "off"); was_on = on; g_s.last = 0; memset(&g_st, 0, sizeof g_st); }
+    if (on != was_on) { if (was_on >= 0) LOGQ(perf, "mtf skip: %s (Full game speed at low frame rates)", on ? "on" : "off"); was_on = on; g_s.last = 0; memset(&g_st, 0, sizeof g_st); }
     if (!on || g_s.dead) return;
     uint32_t nj, nc;
     uint64_t sig = jobs_sig(g_base + M_JOBS, &nj, &nc);

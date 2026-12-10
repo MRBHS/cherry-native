@@ -27,3 +27,10 @@ static inline int vkps_put(vkps *t, uint32_t id, const void *v, uint64_t serial,
     return 1;
 }
 static inline void vkps_free(vkps *t) { free(t->e); memset(t, 0, sizeof *t); }
+// The serial of the image slot id names (0: the null view, or nothing written yet)
+static inline uint64_t vkps_serial(const vkps *t, uint32_t id) { return id < t->n ? t->e[id].serial : 0; }
+// A slot that names an image is about to name another one (a texture ID registered again with a new texture). Every part already handed to the GPU reads the slot when it
+// runs, not when it was recorded, so a part older than the one that holds the new image's first content would sample it before that content. 1 = put the write off until
+// such parts are done (fence first - 1). old, serial: the slot's image and the new one (0: the null view); first: the fence of the part that holds the new image's first
+// content (0: not known); done: the newest fence done. A slot that held the null view, or gets it, is written at once: it read 0 before or reads 0 after
+static inline int vkps_late(uint64_t old, uint64_t serial, uint64_t first, uint64_t done) { return old && serial && old != serial && first && done + 1 < first; }

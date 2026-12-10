@@ -1,0 +1,109 @@
+; Packed depth-stencil texture → buffer copy (vka_exec.c ds_merge): after the depth aspect is copied into place (D24 in each word's low bits), the stencil byte goes
+; into bits 24..31, NVN's DEPTH24_STENCIL8 layout. GLSL equivalent:
+;   layout(local_size_x = 8, local_size_y = 8) in;
+;   layout(set = 0, binding = 0) buffer D { uint d[]; };   layout(set = 0, binding = 1) readonly buffer S { uint s[]; };   // s: stencil bytes, tightly packed
+;   layout(push_constant) uniform P { uint w, h, row, img, base, sl; };   // row, img, base: in words; sl: the stencil bytes' layer stride (a multiple of 4)
+;   void main() { uvec3 g = gl_GlobalInvocationID; if (g.x >= w || g.y >= h) return;
+;     uint i = g.z * sl + g.y * w + g.x, st = (s[i >> 2] >> ((i & 3u) * 8u)) & 0xffu, k = base + g.z * img + g.y * row + g.x;
+;     d[k] = (d[k] & 0x00ffffffu) | (st << 24); }
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main" %gid
+               OpExecutionMode %main LocalSize 8 8 1
+               OpDecorate %gid BuiltIn GlobalInvocationId
+               OpDecorate %rta ArrayStride 4
+               OpDecorate %D Block
+               OpMemberDecorate %D 0 Offset 0
+               OpDecorate %S Block
+               OpMemberDecorate %S 0 Offset 0
+               OpMemberDecorate %S 0 NonWritable
+               OpDecorate %d DescriptorSet 0
+               OpDecorate %d Binding 0
+               OpDecorate %s DescriptorSet 0
+               OpDecorate %s Binding 1
+               OpDecorate %P Block
+               OpMemberDecorate %P 0 Offset 0
+               OpMemberDecorate %P 1 Offset 4
+               OpMemberDecorate %P 2 Offset 8
+               OpMemberDecorate %P 3 Offset 12
+               OpMemberDecorate %P 4 Offset 16
+               OpMemberDecorate %P 5 Offset 20
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+      %uvec3 = OpTypeVector %uint 3
+       %bool = OpTypeBool
+    %ptr_in3 = OpTypePointer Input %uvec3
+        %gid = OpVariable %ptr_in3 Input
+        %rta = OpTypeRuntimeArray %uint
+          %D = OpTypeStruct %rta
+          %S = OpTypeStruct %rta
+      %ptr_D = OpTypePointer StorageBuffer %D
+      %ptr_S = OpTypePointer StorageBuffer %S
+          %d = OpVariable %ptr_D StorageBuffer
+          %s = OpVariable %ptr_S StorageBuffer
+          %P = OpTypeStruct %uint %uint %uint %uint %uint %uint
+      %ptr_P = OpTypePointer PushConstant %P
+         %pc = OpVariable %ptr_P PushConstant
+    %ptr_pcu = OpTypePointer PushConstant %uint
+    %ptr_sbu = OpTypePointer StorageBuffer %uint
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+     %uint_2 = OpConstant %uint 2
+     %uint_3 = OpConstant %uint 3
+     %uint_4 = OpConstant %uint 4
+     %uint_5 = OpConstant %uint 5
+     %uint_8 = OpConstant %uint 8
+    %uint_24 = OpConstant %uint 24
+    %uint_ff = OpConstant %uint 255
+   %uint_d24 = OpConstant %uint 16777215
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+          %g = OpLoad %uvec3 %gid
+         %gx = OpCompositeExtract %uint %g 0
+         %gy = OpCompositeExtract %uint %g 1
+         %gz = OpCompositeExtract %uint %g 2
+         %aw = OpAccessChain %ptr_pcu %pc %uint_0
+          %w = OpLoad %uint %aw
+         %ah = OpAccessChain %ptr_pcu %pc %uint_1
+          %h = OpLoad %uint %ah
+         %ar = OpAccessChain %ptr_pcu %pc %uint_2
+        %row = OpLoad %uint %ar
+         %ai = OpAccessChain %ptr_pcu %pc %uint_3
+        %img = OpLoad %uint %ai
+         %ab = OpAccessChain %ptr_pcu %pc %uint_4
+       %base = OpLoad %uint %ab
+         %al = OpAccessChain %ptr_pcu %pc %uint_5
+         %sl = OpLoad %uint %al
+         %ox = OpUGreaterThanEqual %bool %gx %w
+         %oy = OpUGreaterThanEqual %bool %gy %h
+        %off = OpLogicalOr %bool %ox %oy
+               OpSelectionMerge %end None
+               OpBranchConditional %off %end %body
+       %body = OpLabel
+         %t0 = OpIMul %uint %gz %sl
+         %t1 = OpIMul %uint %gy %w
+         %t2 = OpIAdd %uint %t0 %t1
+          %i = OpIAdd %uint %t2 %gx
+         %wi = OpShiftRightLogical %uint %i %uint_2
+         %ps = OpAccessChain %ptr_sbu %s %uint_0 %wi
+         %sw = OpLoad %uint %ps
+         %bi = OpBitwiseAnd %uint %i %uint_3
+         %sh = OpIMul %uint %bi %uint_8
+         %s1 = OpShiftRightLogical %uint %sw %sh
+         %st = OpBitwiseAnd %uint %s1 %uint_ff
+         %k0 = OpIMul %uint %gz %img
+         %k1 = OpIMul %uint %gy %row
+         %k2 = OpIAdd %uint %k0 %k1
+         %k3 = OpIAdd %uint %k2 %gx
+          %k = OpIAdd %uint %k3 %base
+         %pd = OpAccessChain %ptr_sbu %d %uint_0 %k
+         %dv = OpLoad %uint %pd
+         %dm = OpBitwiseAnd %uint %dv %uint_d24
+         %ss = OpShiftLeftLogical %uint %st %uint_24
+         %nv = OpBitwiseOr %uint %dm %ss
+               OpStore %pd %nv
+               OpBranch %end
+        %end = OpLabel
+               OpReturn
+               OpFunctionEnd

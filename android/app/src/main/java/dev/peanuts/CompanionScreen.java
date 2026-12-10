@@ -43,16 +43,12 @@ public final class CompanionScreen extends Activity {
         current = this;
         Window w = getWindow();
         w.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
-        w.setDecorFitsSystemWindows(false);
+        dev.nxnative.android.Compat.edgeToEdge(w);
         edgeToEdge(w);
         View black = new View(this);
         black.setBackgroundColor(Color.BLACK);
         setContentView(black);
-        WindowInsetsController bars = w.getInsetsController();
-        if (bars != null) {
-            bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            bars.hide(WindowInsets.Type.systemBars());
-        }
+        dev.nxnative.android.Compat.hideBars(w);
         panel = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen) {
             @Override public boolean dispatchTouchEvent(MotionEvent e) {
                 if (e.getActionMasked() == MotionEvent.ACTION_DOWN) Companion.screenTouched();   // this display back on top where only the top one has a focused window
@@ -64,7 +60,7 @@ public final class CompanionScreen extends Activity {
         p.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
         p.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         p.setWindowAnimations(0);
-        p.setDecorFitsSystemWindows(false);
+        dev.nxnative.android.Compat.edgeToEdge(p);
         edgeToEdge(p);
         panel.setCancelable(false);
         content(getIntent());
@@ -145,7 +141,7 @@ public final class CompanionScreen extends Activity {
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         // As GameActivity's window: joystick motion unbatched, each event handed on as it arrives instead of at this window's next frame
-        if (hasFocus) getWindow().getDecorView().requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK);
+        if (hasFocus && android.os.Build.VERSION.SDK_INT >= 30) getWindow().getDecorView().requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK);   // 342: Android 11+ only (it crashed the game on Android 10)
     }
 
     /** Never finishes this activity: Companion does (a key the game did not take can still end up here) */

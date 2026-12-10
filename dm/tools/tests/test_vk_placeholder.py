@@ -12,7 +12,7 @@ class Placeholder(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_numeric_classes_without_learned_formats(self):
         src = (ROOT / 'dm/gfx/vk_android/vka_draw.c').read_text()
-        fn = src[src.index('VkImageView placeholder(uint8_t dim, int storage) {'):src.index('// Where a draw\'s CPU time goes:')]
+        fn = src[src.index('static VkFormat placeholder_format(uint8_t dim) {'):src.index('// Where a draw\'s CPU time goes:')]
         pre = r'''
         #include <assert.h>
         #include <stdint.h>

@@ -28,11 +28,23 @@ static int test_timedwait(pthread_cond_t *cv, pthread_mutex_t *mutex, const stru
     // The real condition wait and SignalProcessWideKey still perform the wake.
     return pthread_cond_wait(cv, mutex);
 }
+static int record_sleep;
+static uint64_t requested_sleep_ns;
+static int test_nanosleep(const struct timespec *req, struct timespec *remaining) {
+    if (!record_sleep) return nanosleep(req, remaining);
+    uint64_t ns = (uint64_t)req->tv_sec * 1000000000 + req->tv_nsec;
+    requested_sleep_ns += ns;
+    atomic_fetch_add(&poll_clock, ns);
+    return 0;
+}
+
+#define nanosleep test_nanosleep
 #define now_ns test_now_ns
 #define clock_gettime test_clock_gettime
 #define pthread_cond_timedwait test_timedwait
 #include "../hle_thread.c"
 #undef now_ns
+#undef nanosleep
 #undef clock_gettime
 #undef pthread_cond_timedwait
 
@@ -78,6 +90,12 @@ static void *signaller(void *unused) {
 int main(void) {
     alarm(20);
     me_handle = svc_thread_main_init();
+    record_sleep = 1;
+    uint64_t short_sleep[32] = {20000};
+    assert(svc_thread(0x0B, short_sleep));
+    record_sleep = 0;
+    assert(requested_sleep_ns == 20000);
+    puts("PASS: a 20 us SleepThread issues its first host sleep");
     poll_run(500, 0, 0);
     puts("PASS: 500 ns condition variable waits back off at 2 ms, not before");
     {   // the state dump's SVC history (svc_thread): the last call is the timed-out WaitProcessWideKeyAtomic with its arguments

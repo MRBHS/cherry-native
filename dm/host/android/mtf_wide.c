@@ -78,7 +78,7 @@ static void cam(uint64_t *r) {
     atomic_store_explicit(&g_cam0, r[20], memory_order_release);
     unsigned n = atomic_load_explicit(&g_cam_logs, memory_order_relaxed);
     if (n < 8 && atomic_fetch_add_explicit(&g_cam_logs, 1, memory_order_relaxed) < 8)
-        LOG("mtf wide: camera aspect %.4f -> %.4f (one view, %s)", in, out, A > K169 ? "Hor+" : "Vert+");
+        LOGQ(misc, "mtf wide: camera aspect %.4f -> %.4f (one view, %s)", in, out, A > K169 ? "Hor+" : "Vert+");
     *s0 = out;
 }
 
@@ -93,7 +93,7 @@ static void fov(uint64_t *r, int reg) {
     if (!(f > 0.01f && f < 3.0f)) return;   // radians, as the game clamps them (0.5 to 179 degrees)
     float out = (float)(2 * ws_vertplus_half(tanf(f / 2), A));
     unsigned n = atomic_load_explicit(&g_fov_logs, memory_order_relaxed);
-    if (n < 4 && atomic_fetch_add_explicit(&g_fov_logs, 1, memory_order_relaxed) < 4) LOG("mtf wide: camera fovy %.4f -> %.4f rad (Vert+)", f, out);
+    if (n < 4 && atomic_fetch_add_explicit(&g_fov_logs, 1, memory_order_relaxed) < 4) LOGQ(misc, "mtf wide: camera fovy %.4f -> %.4f rad (Vert+)", f, out);
     *s = out;
 }
 
@@ -105,7 +105,7 @@ static int unskewed_shape(const float *m, double want) {
 }
 
 static void ui_log(int kind, const char *what) {
-    if (!atomic_exchange_explicit(&g_ui_logged[kind], 1, memory_order_relaxed)) LOG("mtf wide: 2D layer: %s (%s row)", what, aspect() > K169 ? "x" : "y");
+    if (!atomic_exchange_explicit(&g_ui_logged[kind], 1, memory_order_relaxed)) LOGQ(misc, "mtf wide: 2D layer: %s (%s row)", what, aspect() > K169 ? "x" : "y");
 }
 
 // Kind 2: the layout's projection at x1 (the game's stack copy), about to be copied into the draw info x0

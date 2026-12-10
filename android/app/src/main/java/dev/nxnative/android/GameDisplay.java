@@ -42,7 +42,7 @@ final class GameDisplay {
     static final String HANDHELD = "handheld", DOCK = "dock";
     /** A game's own key, as Prefs.gameKey (not called: Prefs' statics need the app's resources, and the JVM test has none) */
     static String gk(String key, String id) { return key + "@" + id; }
-    static final String[] FACTORS = {"0.25", "0.5", "0.75", "1", "1.25", "1.5", "2"};   // 324: the host's quarter steps (DM_RES_SCALE), as Switch 1; 0.67x is gone (a stored 0.67 reads as 0.5, factor())   // (280 item 4: 0.67x, the profile's fixed_067 / fixed_067_dock: 853x480 handheld, 1280x720 Dock)
+    static final String[] FACTORS = {"0.5", "0.67", "0.75", "1"};   // 341: the 3D scene overlays (scene_res fixed_050 .. fixed_100), 0.5x-1x; no DM_RES_SCALE in the Asterwake engine   // 324: the host's quarter steps (DM_RES_SCALE), as Switch 1; 0.67x is gone (a stored 0.67 reads as 0.5, factor())   // (280 item 4: 0.67x, the profile's fixed_067 / fixed_067_dock: 853x480 handheld, 1280x720 Dock)
     static final String MIGRATED_FACTOR = "0.67";   // offered only while a migrated choice holds it
     static final String[] UPSCALERS = {"fsr1", "sgsr1", "native", "bilinear"};
     static final int[] NDSR = {2, 4, 0, 1};   // DM_VK_NDSR of each (vka_draw.c: 2 FSR 1, 4 SGSR 1, 0 the network, 1 bilinear)
@@ -147,6 +147,34 @@ final class GameDisplay {
         }
         int vr = s1Vrs(sp, id);
         if (vr > 0) { out.add("DM_VK_VRS=1"); out.add("DM_VK_VRS_RATE=" + (vr == 1 ? 21 : 2)); out.add("DM_VK_VRS_PASSES=" + s1Cover(sp, id)); }
+        if ("mali".equals(BuildConfig.NX_FLAVOR) && id != null && id.startsWith("01")) out.addAll(maliDefaults(id));
+        return out;
+    }
+    /** Mali flavor: the Switch 1 engine's (dm/gfx/vk_android_mali) settings measured on a Mali-G720 (driver r49p1), per game. They come before the player's Extra
+     *  environment, which overrides any of them. EA SPORTS FC 27: 57.7 fps average and 0.12 % of frames over 100 ms with these, against 48.9 fps and 0.7 % without
+     *  (BCn decoded on the CPU, 768 MiB image cache). BotW: 17-20 fps against 12-16 (the replay's CPU per frame 50 → 37 ms), and its G-buffer needs PASS_DUP_NULL */
+    static List<String> maliDefaults(String id) {
+        List<String> out = new ArrayList<>();
+        String up = "DM_VK_MALI_UPLOAD_OPT=1 DM_VK_MALI_ARCH_OPT=1 DM_VK_MALI_HOST_CACHED=1";
+        switch (id.toUpperCase(java.util.Locale.ROOT)) {
+            case "0100C49025D3E000":   // EA SPORTS FC 27
+                out.addAll(java.util.Arrays.asList((up + " DM_VK_MALI_BC_DECODE=1 DM_VK_MALI_BC_ALIAS=1 DM_VK_MALI_TEX_OUTPUT=1 DM_VK_TBUF_GW=0 DM_VK_IMG_LIMIT_MB=1024").split(" ")));
+                break;
+            case "01007EF00011E000":   // The Legend of Zelda: Breath of the Wild
+                out.addAll(java.util.Arrays.asList((up + " DM_VK_MALI_PASS_DUP_NULL=1 DM_VK_TBUF_GW=0").split(" ")));
+                break;
+            // MaliPeanutGPT's validated profiles (Community Preview 1, Immortalis-G925), not yet measured here
+            case "010075101EF84000":   // Stray: texel-buffer writeback off (its lighting flickers with it), ASTC
+                out.addAll(java.util.Arrays.asList("DM_VK_TBUF_GW=0 DM_VK_CLASSIC_RP=1 DM_VK_MALI_TEX_OUTPUT=1".split(" ")));
+                break;
+            case "0100AD80208A8000":   // Demon Slayer 2: ClipDistance emulated (the stock driver's shader compiler crashes on it), writeback on (white flicker without)
+                out.addAll(java.util.Arrays.asList("DM_VK_MALI_CLIP_EMU=1 DM_VK_TBUF_GW=1 DM_VK_CLASSIC_RP=1".split(" ")));
+                break;
+            case "0100F7E00C70E000":   // Hogwarts Legacy: dynamic rendering (classic render passes off) and writeback on
+                out.addAll(java.util.Arrays.asList("DM_VK_CLASSIC_RP=0 DM_VK_TBUF_GW=1".split(" ")));
+                break;
+            default: break;
+        }
         return out;
     }
     /** The game's palette (scene_scale_palette rows: Profile.scenes holds their overlays) */
@@ -211,8 +239,8 @@ final class GameDisplay {
         // 326: below 1x the host's render-target scale is not used on Switch 2: it scaled a handful of passes per frame and left ~90 at 1x, and its per-draw checks
         // raised recording time (Poco F5 Ocarina 0.5x: 26.8 -> 18.5 fps, replay 31 -> 42 ms; Mario Kart World alike). A game with scene overlays draws its 3D scene
         // smaller itself (fixed_025 .. fixed_075, HUD at full size); above 1x the host scale stays (no overlay goes above 1.0x)
-        if (rs != null && v < 1.0) rs = null;
-        if (palette) { p.overlay = overlayName(v < 1.0 ? factor : "1") + (DOCK.equals(m.name) ? "_dock" : ""); if (rs != null) p.env.add(rs); }   // 324: Mode gives the window (720p / 1080p), the factor scales it all through the host   // EVOLVED: 273 — Dock: its own overlays (the console ResolutionParam raised: 1920x1080)
+        rs = null;   // 341: the Asterwake engine has no host render-target scale: the scene overlays alone
+        if (palette) { p.overlay = overlayName(v < 1.0 ? factor : "1"); if (rs != null) p.env.add(rs); }   // 341: one overlay set for both windows (the palette scales the window's own scene)   // 324: Mode gives the window (720p / 1080p), the factor scales it all through the host   // EVOLVED: 273 — Dock: its own overlays (the console ResolutionParam raised: 1920x1080)
         else if (rs != null) p.env.add(rs);
         int u = upscalerIndex(upscaler);
         p.env.add("DM_VK_NDSR=" + NDSR[u]);
@@ -227,7 +255,7 @@ final class GameDisplay {
         }
         int[] s = scene(m, factor); p.crop = new int[]{m.w, m.h}; p.scene = s;
         p.note = "[nxlaunch] display: mode " + m.name + " (DM_OPMODE=" + m.op + " DM_GRAPHICS_SCALE=" + m.scale + ", window " + m.w + "x" + m.h + "), resolution " + factor + "x (scene "
-                + s[0] + "x" + s[1] + (palette ? ", overlay " + p.overlay : "") + (v != 1.0 ? ", DM_RES_SCALE=" + factor : "") + "), upscaler " + UPSCALER_NAMES[u] + " (DM_VK_NDSR=" + NDSR[u] + ", DM_VK_FSR=0), VRS "
+                + s[0] + "x" + s[1] + (palette ? ", overlay " + p.overlay : "") + (rs != null ? ", DM_RES_SCALE=" + factor : "") + "), upscaler " + UPSCALER_NAMES[u] + " (DM_VK_NDSR=" + NDSR[u] + ", DM_VK_FSR=0), VRS "
                 + VRS_NAMES[vrsIdx(vrs)] + (vrs > 0 ?" (" + vrsPath + ", coverage " + cover + ")" : "");
         return p;
     }
@@ -235,7 +263,7 @@ final class GameDisplay {
     // ---- Stored choices (pure on SharedPreferences, for the JVM test) ----
     static String str(SharedPreferences sp, String key, String id, String dflt) { return sp.getString(gk(key, id), sp.getString(key, dflt)); }
     static String mode(SharedPreferences sp, String id) { return str(sp, K_MODE, id, defaultMode(id)); }
-    static String factor(SharedPreferences sp, String id) { String f = str(sp, K_FACTOR, id, defaultFactor(id)); return "0.67".equals(f) ? "0.5" : f; }   // 324: no 0.67x any more
+    static String factor(SharedPreferences sp, String id) { String f = str(sp, K_FACTOR, id, defaultFactor(id)); for (String x : FACTORS) if (x.equals(f)) return f; return factorValue(f) > 1.0 ? "1" : "0.5"; }   // 341: 0.5x-1x only (an older 0.25x or above-1x choice clamps)
     static String upscaler(SharedPreferences sp, String id) { return str(sp, K_UPSCALER, id, "sgsr1"); }   // EVOLVED: 273 — SGSR 1 by default, as the official build
     static String cover(SharedPreferences sp, String id) { return "light"; }   // EVOLVED: 275 item 7 — Light only
     static int vrs(SharedPreferences sp, String id) {   // 0 or 2 (275 item 7: an old Wide choice is Off)
@@ -320,20 +348,21 @@ final class GameDisplay {
     // pavelgajdo/Hokkaido@949a461 on Ocarina of Time; the player may still turn it on)
     // EVOLVED: 279 item 2 — Performance 60: Handheld 720p, 0.75x, FSR1, VRS Light, mesh off, 60 fps; Fidelity 30: Dock, 0.75x, FSR1, VRS Light, mesh on, 30 fps. The rest
     // of each (occlusion, draw distance and fog, foliage, LOD, shadows, ground plants and stones, the compute merge) is ZeldaDefaults.extras
-    static final Preset PERFORMANCE_60 = new Preset(HANDHELD, "0.5", "fsr1", 2, "light", true, 60, true, false, false);
-    static final Preset FIDELITY_30 = new Preset(HANDHELD, "0.75", "fsr1", 2, "light", false, 30, false, true, false);   // BUILD-A item 6: mesh on in Fidelity again, as up to 291 (the grass needs it); off in Performance and Low End
+    static final Preset PERFORMANCE_60 = new Preset(HANDHELD, "0.75", "fsr1", 0, "light", true, 60, true, false, false);   // 341: 720p window, 0.75x scene, mesh off, vegetation off
+    static final Preset FIDELITY_30 = new Preset(null, "0.75", "fsr1", 0, "light", false, 30, false, true, false);   // 341: the player's window (1080p docked, 720p handheld), 0.75x scene, mesh on, full vegetation   // BUILD-A item 6: mesh on in Fidelity again, as up to 291 (the grass needs it); off in Performance and Low End
     // EVOLVED: 281 item 5 — Low End 30: Handheld 0.5x FSR1, VRS Light, mesh off, 30 fps, RAM saver Strong (with the memory level Low End: ZeldaDefaults.extras)
-    static final Preset LOW_END_30 = new Preset(HANDHELD, "0.5", "fsr1", 2, "light", true, 30, false, false, true);
+    static final Preset LOW_END_30 = new Preset(HANDHELD, "0.5", "fsr1", 0, "light", true, 30, false, false, false);   // 341: 720p window, 0.5x scene, mesh off, auto distance
     static final String LOW30 = "Low End 30", LOW30_LINE = Words.s("gd_low30_line", "For weaker phones or phones with 8 GB of RAM. 30 FPS at the lowest cost."),
             FID30_WARN = Words.s("gd_fid30_warn", "Precise occlusion: a more faithful picture; it may sit between 26 and 28 FPS in the heaviest areas.");
 
     static void apply(SharedPreferences sp, String id, Preset p) {
         // (279: the upscaler marked as chosen, so the 273 migration does not turn FSR1 back into SGSR1)
-        sp.edit().putString(gk(K_MODE, id), p.mode).putString(gk(K_FACTOR, id), p.factor).putString(gk(K_UPSCALER, id), p.upscaler)
+        SharedPreferences.Editor pe = sp.edit(); if (p.mode != null) pe.putString(gk(K_MODE, id), p.mode);
+        pe.putString(gk(K_FACTOR, id), p.factor).putString(gk(K_UPSCALER, id), p.upscaler)
                 .putInt(gk(K_VRS, id), p.vrs).putString(gk(K_COVER, id), p.cover).putBoolean(gk(K_UPSCALER_MANUAL, id), true).putBoolean(gk(K_MIGRATED_273, id), true)
                 .putInt(gk("mesh_replay_policy", id), p.meshOff ? 1 : 0).putInt(gk("fps_cap", id), p.cap)
                 .putBoolean(gk("hold60", id), p.hold60).putBoolean(gk("full_vegetation", id), p.vegetation)
-                .putBoolean(gk("ram_saver", id), p.ramSaver).putBoolean(gk("ram_saver_strong", id), p == LOW_END_30).putBoolean(gk(K_MIGRATED, id), true)
+                .putBoolean(gk("ram_saver", id), p.ramSaver).putBoolean(gk("ram_saver_strong", id), false).putBoolean(gk(K_MIGRATED, id), true)
                 .putString(gk(K_PROFILE, id), p == PERFORMANCE_60 ? "perf60" : p == LOW_END_30 ? "low30" : "fid30").commit();
         if (ExperimentalOpts.OOT.equals(id)) ZeldaDefaults.extras(sp, id, p == PERFORMANCE_60 ? ZeldaDefaults.PERF60 : p == LOW_END_30 ? ZeldaDefaults.LOW30 : ZeldaDefaults.FID30);   // EVOLVED: 279 item 2 / 281 item 5
     }

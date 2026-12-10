@@ -12,8 +12,7 @@ RomFS packs into its own data segment (dm/tools/boot_nro.py: Mario Tennis Fever'
 ExeFS when it is not the one beside the RomFS (an update without its own RomFS: pack_android.py). DM_NRO_COLLECT_J=1 scans in this process, without a pool (the phone's
 packer must not fork)."""
 import contextlib, hashlib, struct, sys
-try: from multiprocessing import Pool   # EVOLVED: 274 §1 — the module imports on the phone; Pool is only used where _multiprocessing exists
-except ImportError: Pool = None
+from multiprocessing import Pool
 from romfs import os, open, mmap
 
 ZMAGIC = b'\x28\xb5\x2f\xfd'
@@ -161,8 +160,6 @@ def main():
             jobs += [(p, a, min(sz, a + step + 0x40), left) for a in range(0, sz, step)]
         print(f'{len(want)} registered NROs, {len(found)} loose; scanning {len(big)} files ({sum(s for _, s in big) / 2**30:.1f} GB) for the other {len(left)}', flush=True)
         serial = os.environ.get('DM_NRO_COLLECT_J') == '1'
-        try: import _multiprocessing  # noqa: F401  (EVOLVED: 274 §1 — no worker processes where the Python has none: the phone)
-        except ImportError: serial = True
         with contextlib.ExitStack() as stack:
             results = map(scan, jobs) if serial else stack.enter_context(Pool(min(10, os.cpu_count() or 4))).imap_unordered(scan, jobs)
             for r in results:

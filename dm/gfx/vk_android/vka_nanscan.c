@@ -212,8 +212,9 @@ void vka_nan_inputs(VkCommandBuffer cb, vka_img *const *ims, const int *binds, c
         vka_img *im = ims[i];
         if (!im || im->f.kind != 0 || im->samples > 1 || !(im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)) continue;
         uint32_t nl = im->d.target == NVN_TEXTURE_TARGET_3D ? 1 : im->layers;
-        uint32_t nlv = stats ? 1 : im->levels;   // DM_VK_TEX_STATS: level 0 only
-        for (uint32_t lv = 0; lv < nlv && lv < 14; lv++) for (uint32_t l = 0; l < nl && l < 6; l++) any |= scan_one(cb, b, im, lv, l, g_pass, binds[i], tids[i], stats);
+        uint32_t every = stats ? (uint32_t)VKA_ENV("DM_VK_TEX_STATS_LEVELS", 0) : 0;   // DM_VK_TEX_STATS: level 0 only; DM_VK_TEX_STATS_LEVELS=<n>: every level, n layers of each
+        uint32_t nlv = stats && !every ? 1 : im->levels, cap = every && every < 6 ? every : 6;
+        for (uint32_t lv = 0; lv < nlv && lv < 14; lv++) for (uint32_t l = 0; l < nl && l < cap; l++) any |= scan_one(cb, b, im, lv, l, g_pass, binds[i], tids[i], stats);
     }
     if (any) vka_barrier(cb);
     if (stats) return;
@@ -262,8 +263,8 @@ static void report(void *arg) {
             if (!vka_texstats_room()) return;
             uint64_t nt = (uint64_t)c->w * c->h * (c->dz ? c->dz : 1); float mx[4]; memcpy(mx, r->mx, sizeof mx);
             char dims[32]; snprintf(dims, sizeof dims, c->dz ? "%ux%ux%u" : "%ux%u", c->w, c->h, c->dz);
-            VLOG("tex stats: frame %llu fragment %016llx binding %d texture ID %d serial %llu (format %#x %s level 0 layer %u): %llu texels; above 1/1024 x %.1f%% y %.1f%% z %.1f%% w %.1f%%; max x %g y %g z %g w %g; %u NaN + %u infinite",
-                 (unsigned long long)c->frame, (unsigned long long)c->stats, c->bind, c->tid, (unsigned long long)c->serial, c->fmt, dims, c->layer, (unsigned long long)nt,
+            VLOG("tex stats: frame %llu fragment %016llx binding %d texture ID %d serial %llu (format %#x %s level %u layer %u): %llu texels; above 1/1024 x %.1f%% y %.1f%% z %.1f%% w %.1f%%; max x %g y %g z %g w %g; %u NaN + %u infinite",
+                 (unsigned long long)c->frame, (unsigned long long)c->stats, c->bind, c->tid, (unsigned long long)c->serial, c->fmt, dims, c->lv, c->layer, (unsigned long long)nt,
                  100.0 * r->nz[0] / (double)nt, 100.0 * r->nz[1] / (double)nt, 100.0 * r->nz[2] / (double)nt, 100.0 * r->nz[3] / (double)nt, mx[0], mx[1], mx[2], mx[3], r->nan, r->inf);
             continue;
         }

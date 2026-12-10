@@ -4,7 +4,11 @@
 #include "../dm.h"
 #include "../front.h"
 #include "../android/input_android.h"
+#ifdef NX_VK_MALI   // Cherry flavors: the Mali build's Switch 1 replay
+#include "../../gfx/vk_android_mali/vk_android.h"   // PEANUTS: prepare cold pipelines before guest entry
+#else
 #include "../../gfx/vk_android/vk_android.h"   // PEANUTS: prepare cold pipelines before guest entry
+#endif
 #include <malloc.h>
 #include <stdatomic.h>
 void front_run(void (*guest)(void)) {

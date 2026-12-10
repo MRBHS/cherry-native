@@ -332,6 +332,44 @@ static void test_gate(void) {
     qs_gate_ban(&sc, &cpu); CHECK(!qs_gw_cpu(&sc, &cpu), "a banned word is not a CPU event");
 }
 
+// A GPU word whose park is released only after its replayed signal has landed (Ocarina of Time's queue-1 park on 0x...6c8004 in Zora's Domain: queue 5's signal was replayed
+// and done on the GPU before the worker looked at queue 1 again, twice in a row) is not a CPU event: it was learned as one, and its next wait was gated with its producer
+// behind the gate on the one queue (200 ms with the GPU idle, then the lighting a frame late)
+static void sub_nopoll(uint64_t serial, const list_t *l) {
+    qs_sub *s = calloc(1, sizeof *s); s->serial = serial; s->fence = ++g_fence; s->nh = 1;
+    const uint8_t **h = malloc(sizeof *h); h[0] = l->b; s->h = h; qs_submit(&sc, s);
+}
+static void test_gate_landed(void) {
+    reset(); g_fence = 0; sc.gate = t_gate; g_ngates = 0; g_gate_ok = 1;
+    volatile uint32_t x = 0;
+    for (uint32_t frame = 1; frame <= 3; frame++) {
+        list_t c = {0}, p = {0};
+        work(&c, 10); ev(&c, T_WAIT, &x, 0, frame); work(&c, 11); end(&c);
+        ev(&p, T_SIGNAL, &x, 0, frame); work(&p, 50); end(&p);
+        sub_nopoll(1, &c); sub_nopoll(5, &p);
+        g_done = g_fence; x = frame;   // the producer's signal lands before the parked queue is looked at
+        qs_poll(&sc);
+        CHECK(!qs_parked(&sc), "frame %u: released", frame);
+    }
+    CHECK(!qs_gw_cpu(&sc, &x) && !g_ngates && sc.n_park == 3, "a word the replay signals is not learned from releases after its signal landed (gates %d, parks %llu)",
+          g_ngates, (unsigned long long)sc.n_park);
+    // A word the CPU writes is still learned: memory holds a value no signal of the replay left
+    volatile uint32_t y = 0; g_ngates = 0;
+    for (uint32_t frame = 1; frame <= 2; frame++) {
+        list_t c = {0}; work(&c, 20); ev(&c, T_WAIT, &y, 0, frame); work(&c, 21); end(&c);
+        sub_nopoll(1, &c); y = frame; qs_poll(&sc);
+    }
+    CHECK(qs_gw_cpu(&sc, &y), "the CPU word is learned");
+    // A word the replay resets (WRITE 0, landed) and the CPU then sets: memory holds the CPU's value, still learned
+    volatile uint32_t z = 0;
+    for (uint32_t frame = 1; frame <= 2; frame++) {
+        list_t r = {0}, c = {0}; ev(&r, T_SIGNAL, &z, 0, 0); work(&r, 30); end(&r); work(&c, 31); ev(&c, T_WAIT, &z, 0, frame); work(&c, 32); end(&c);
+        sub_nopoll(5, &r); g_done = g_fence; z = 0; sub_nopoll(1, &c); z = frame; qs_poll(&sc);
+    }
+    CHECK(qs_gw_cpu(&sc, &z), "a word the replay resets and the CPU sets is learned");
+    reset();
+}
+
 // Many words in flight (more than the 256 the table held before): every one is seen by a wait, none falls back to memory
 static void test_many_words(void) {
     reset(); g_fence = 0;
@@ -387,7 +425,7 @@ static void test_pass_sources(void) {
     reset();
 }
 int main(void) {
-    test_many_words(); test_pred(); test_wait_event(); test_whole(); test_queued_values(); test_backlog(); test_nested(); test_wait_sync(); test_valves(); test_pingpong(); test_gate(); test_pass_sources();
+    test_many_words(); test_pred(); test_wait_event(); test_whole(); test_queued_values(); test_backlog(); test_nested(); test_wait_sync(); test_valves(); test_pingpong(); test_gate(); test_gate_landed(); test_pass_sources();
     if (g_fail) { printf("t_android_qsched: %d FAILED\n", g_fail); return 1; }
     printf("PASS: GPU waits across NVN queues (vka_qsched.h): parks, producers, predicates, syncs, signals, valves, gates\n");
     return 0;

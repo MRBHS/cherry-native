@@ -16,7 +16,7 @@ class LinkPlay(unittest.TestCase):
     def test_join_configuration(self):
         with tempfile.TemporaryDirectory(prefix='linkplay_') as tmp:
             stub = Path(tmp) / 'BuildConfig.java'
-            stub.write_text('package dev.nxnative.android; public final class BuildConfig { public static final String NX_PROFILES = ""; }', encoding='utf-8')
+            stub.write_text('package dev.nxnative.android; public final class BuildConfig { public static final String NX_PROFILES = ""; public static final String NX_FPS_PLANS = ""; }', encoding='utf-8')
             subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', tmp, str(WORDS), str(SRC / 'LinkPlayConfig.java'),
                             str(SRC / 'Profile.java'), str(TEST), str(stub)], check=True)
             result = subprocess.run(['java', '-cp', tmp, 'dev.nxnative.android.LinkPlayJvmTest'], capture_output=True, text=True)

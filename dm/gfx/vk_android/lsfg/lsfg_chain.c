@@ -185,7 +185,7 @@ static void pcache_open(void) {
     VkResult r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pc);
     if (r && n) { ci.initialDataSize = 0; ci.pInitialData = NULL; n = 0; r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pc); }
     if (r) g_pc = VK_NULL_HANDLE;
-    VLOG("lsfg: pipeline cache %s: %zu bytes read%s", g_pc_path[0] ? g_pc_path : "(not kept)", n, r ? " (no cache: vkCreatePipelineCache failed)" : "");
+    VLOGQ(present, "lsfg: pipeline cache %s: %zu bytes read%s", g_pc_path[0] ? g_pc_path : "(not kept)", n, r ? " (no cache: vkCreatePipelineCache failed)" : "");
     free(data);
 }
 static void pcache_save(void) {
@@ -195,7 +195,7 @@ static void pcache_save(void) {
     FILE *f = vk.vkGetPipelineCacheData(V.dev, g_pc, &n, d) ? NULL : fopen(tmp, "wb");
     int ok = f && fwrite(d, 1, n, f) == n;
     if (f && fclose(f)) ok = 0;
-    if (ok && !rename(tmp, g_pc_path)) VLOG("lsfg: pipeline cache %s: %zu bytes written", g_pc_path, n); else unlink(tmp);
+    if (ok && !rename(tmp, g_pc_path)) VLOGQ(present, "lsfg: pipeline cache %s: %zu bytes written", g_pc_path, n); else unlink(tmp);
     free(d);
 }
 static const lpasses *passes_get(const lsfg_modules *mods, int q) {
@@ -237,7 +237,7 @@ static const lpasses *passes_get(const lsfg_modules *mods, int q) {
         P->state = -1; return NULL;
     }
     P->state = 1;
-    VLOG("lsfg: %s pipelines made in %.1f ms", q ? "quality" : "performance", (now_ns() - t0) / 1e6);
+    VLOGQ(present, "lsfg: %s pipelines made in %.1f ms", q ? "quality" : "performance", (now_ns() - t0) / 1e6);
     pcache_save();
     return P;
 }
@@ -474,11 +474,11 @@ lsfg_chain *lsfg_chain_new(const lsfg_modules *mods, VkExtent2D ext, float flow_
             r = vk.vkEndCommandBuffer(cb);
         }
         VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
-        if (!r) { pthread_mutex_lock(&V.qmu); void vka_submit_flush_locked(void); vka_submit_flush_locked(); r = vk.vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&V.qmu); }
+        if (!r) { pthread_mutex_lock(&V.qmu); r = vk.vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&V.qmu); }
         if (r) { VRED("lsfg: layout setup: %d", r); c->bad = 1; }
     }
     if (c->bad) { if (c->cpool) vka_queue_idle(); lsfg_chain_free(c); return NULL; }   // (a submitted setup done before its command buffer goes)
-    VLOG("lsfg: chain %ux%u, flow %ux%u (scale %.2f), %s shaders, up to %zu generated frames: %d images (%.1f MiB), %d constant blocks", ext.width, ext.height,
+    VLOGQ(present, "lsfg: chain %ux%u, flow %ux%u (scale %.2f), %s shaders, up to %zu generated frames: %d images (%.1f MiB), %d constant blocks", ext.width, ext.height,
          c->flow_ext.width, c->flow_ext.height, flow_scale, c->q ? "quality" : "performance", c->gens, c->nimg, c->bytes / 1048576.0, c->nubo);
     return c;
 }

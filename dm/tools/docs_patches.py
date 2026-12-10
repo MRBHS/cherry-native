@@ -6,7 +6,7 @@
 # FRAME_STEP function against a recording context (no game files). Run it after changing a patch file, a build-keyed host table or a profile key; --check only reports whether the page is
 # current (dm/tools/tests/test_docs.py runs it).
 # Usage: docs_patches.py [--check]
-import importlib.util, inspect, re, subprocess, sys, pathlib, types
+import importlib.util, re, subprocess, sys, pathlib, types
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'dm/tools')); sys.path.insert(0, str(REPO / 'dm/games'))
@@ -19,7 +19,7 @@ HOST_EXT = ('.c', '.m', '.mm', '.h', '.inc', '.swift')
 # What a build-keyed host table does (the table's name in the source; a row of another table is listed under its own name)
 TABLES = {'k_locks': 'engine frame limit set to fps_target', 'k_ue': "Unreal's allocator on a host malloc zone", 'k_nier_dr': 'frame interval and dynamic-resolution floor'}
 # Profile keys that are not behaviour switches: per-game data or controls, not something the host does differently
-NOT_SWITCHES = {'pad_layout', 'depth_mode', 'mem_used', 'sys_resource', 'fastboot_env', 'devtools', 'romfs_substitute', 'shader_versions', 'shader_covers'}   # fastboot_env: a test-run preset (DM_FASTBOOT), not a change to how the game runs
+NOT_SWITCHES = {'pad_layout', 'depth_mode', 'mem_used', 'sys_resource', 'fastboot_env', 'devtools', 'romfs_substitute'}   # fastboot_env: a test-run preset (DM_FASTBOOT), not a change to how the game runs
 
 # ---- Binding: what a patch's correctness is anchored to, from the loosest (GitHub issue #635). A patch is at its goal when its binding is the loosest it could have; the gap between the two
 # is the work list. A patch file's BINDING is a list of {'what', 'now', 'goal', 'purpose', 'why'} with an optional 'blocked' (why the gap cannot close yet) or 'kept' (why it stays
@@ -68,6 +68,9 @@ def payoff(gap):   # the Gaps order: open gaps, then blocked, kept and unreviewe
 
 # The host's build-keyed rows: (table, the start of the row's label ('' = any), main build ('' = any), entry); the first that fits classifies a row
 HOST_BINDING = [
+    ('', '', 'd4a7205845845bca707f9b2f60a7096b', {'what': 'The Hundred Line -Last Defense Academy- frame-rate and frame-period pair the FPS locker selects in main 1.2.1', 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',
+     'why': 'the rate and its microsecond period are two fields of this build, checked together before either is written; an unexpected pair stops the locker',
+     'blocked': 'one build on hand'}),
     ('', '', 'e0f3ccfaf50065ae4ea01eb5aeb13b1a', {'what': 'Ocarina of Time camera and 2D layer aspect callback, and foliage distance and fog callbacks, in main v131072', 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
      'why': "the aspect callback reads sead's PerspectiveProjection fields, the same in every title of this engine, but its eight gates (five cameras, the HUD canvas, the movie viewport and the save picture) are fixed addresses of this build; the foliage callback's six gates are loads of the foliage update of this build, the fog callback's two gates the scene manager's loads of its sky in this build",
      'blocked': 'one build on hand; the projection reads are plain sead code a function fingerprint could find'}),
@@ -135,8 +138,6 @@ DEFAULT_SOON = 'a default for every game after `regress.py check` on the games'
 SWITCH_BINDING = [
     ('render_cond', '', {'what': 'NVN conditional rendering', 'now': 'game', 'goal': 'host', 'purpose': 'rendering',
      'why': f'what the GPU does; off by default only because other games drew everything before: {DEFAULT_SOON}'}),
-    ('turnip_env', '', {'what': "Mesa's own variables for Turnip (TU_DEBUG=sysmem)", 'now': 'game', 'goal': 'game', 'purpose': 'frame rate',
-     'why': "a driver limit measured per game: Turnip picks GMEM or sysmem per pass by memory traffic alone, and Vulkan gives the host no say in it; a driver that weighed the binning pass's vertex work would make it unneeded"}),
     ('gpu_timestamps', '', {'what': 'timestamp reports per segment', 'now': 'game', 'goal': 'host', 'purpose': 'rendering', 'why': f'what hardware records: {DEFAULT_SOON}'}),
     ('draw_barriers', '', {'what': 'draw passes ordered by the game\'s own barriers', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate', 'why': f'what NVN specifies: {DEFAULT_SOON}'}),
     ('android_window', '1920x1080', {'what': "the Android launcher's default Game resolution, the launcher's own default written out", 'now': 'game', 'goal': 'game', 'purpose': 'rendering',
@@ -160,8 +161,6 @@ SWITCH_BINDING = [
     ('tex_copy_staging', '', {'what': "one call site's buffer → texture copies keep their source bytes at recording (hle_nvn.c copy_keep)", 'now': 'build', 'goal': 'host', 'purpose': 'rendering',
      'why': "the game reuses its staging block as soon as it has recorded the copy, counting on the GPU to run it right after the submit; keeping every CPU-sourced copy's bytes "
             "would need GPU-write tracking to tell them from copies of what the GPU wrote earlier in the submission, and running each submission's copies as it is submitted would serve every game"}),
-    ('place_coalesce_pct', '', {'what': 'contiguous placed segments joined from a smaller share of the memory-map limit (or always)', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
-     'why': "a join costs a copy on the replay thread (Kirby's stutters) and saves the give-back and placing again of pools a game remakes on the same storage (Orbitals); the host does not yet tell the two apart"}),
     ('low_ram_place_part_mb', '', {'what': 'memory pools placed by parts from a smaller size on a device of 12 GB or less', 'now': 'game', 'goal': 'host', 'purpose': 'memory',
      'why': "less placed memory where RAM is short; a size for every game once the part size's cost is measured on the other games"}),
     ('low_ram_img_cache_max_mb', '', {'what': "a ceiling on the texture cache's limit on a device of 12 GB or less", 'now': 'game', 'goal': 'game', 'purpose': 'memory',
@@ -169,11 +168,11 @@ SWITCH_BINDING = [
     ('low_ram_app_pool_mb', '', {'what': 'a smaller memory total reported to the game on a device of 12 GB or less, the pool unchanged', 'now': 'game', 'goal': 'game', 'purpose': 'memory',
      'why': "the total the game's SDK sizes its cache of freed pages from, measured on the game; the pool and the map limit stay the profile's"}),
     ('tex_soft', '', {'what': 'large block-compressed textures kept without their finest level', 'now': 'game', 'goal': 'game', 'purpose': 'memory',
-     'why': 'a loss of detail chosen for a game that does not fit a device otherwise'}),
+     'why': 'a loss of detail chosen for a game: one that does not fit a device otherwise (Mario Kart World), or one whose image-making hitches it cuts (Ocarina of Time)'}),
+    ('fs_nan_zero', '', {'what': "named pixel shaders' NaN / infinite colour outputs written as 0", 'now': 'game', 'goal': 'game', 'purpose': 'rendering',
+     'why': "the shader's own code divides by a sum that is 0 for some of the game's constants; which shaders do is a fact of the game's shaders, read from them one by one"}),
     ('occlusion_split_pass', 'on', {'what': 'split Qualcomm depth passes after counted occlusion queries', 'now': 'game', 'goal': 'host', 'purpose': 'rendering',
      'why': 'separate passes restore disappearing cave geometry on Qualcomm 891.14. The exact interaction between the queries and the depth attachment remains open'}),
-    ('nonuniform_texture_arrays', 'on', {'what': 'NonUniform on dynamically indexed texture arrays outside the texture pool', 'now': 'game', 'goal': 'host', 'purpose': 'shaders',
-     'why': "the translator never marks such an index NonUniform; asking for it in the translator would serve every game but moves every game's shader library, and the cost on other games' shaders is not measured"}),
     ('event_wait', 'off', {'what': 'GPU event and sync waits across queues passed on the Vulkan replay', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
      'why': 'parked waits cost this game a third of its frame rate and lose the device on Turnip V39; waits that cost no extra submissions would let every game keep them'}),
     ('tex_dyn_slots', '', {'what': "buffer-texture handles indexed through c2's tables", 'now': 'game', 'goal': 'host', 'purpose': 'shaders',
@@ -191,8 +190,6 @@ SWITCH_BINDING = [
      'why': "what the regions after it need, measured by the NSP script's region check, or 1 GB from its heap check; the host's cap is the default"}),
     ('shader_key_skip', '', {'what': 'control-section bytes left out of shader keys', 'now': 'game', 'goal': 'game', 'purpose': 'shaders',
      'why': "the engine shares one control section among shaders; leaving GLSLC's compile information out of every game's keys would change every shader key"}),
-    ('ue_lod_scale', '', {'what': "Unreal's static mesh LOD distance scale", 'now': 'game', 'goal': 'game', 'purpose': 'frame rate',
-     'why': "a trade the game's own settings make on other hardware (its scalability levels): how much geometry a phone's GPU front end can take is per game and per scene"}),
     ('ue_texture_pool', '', {'what': "Unreal's texture streaming pool", 'now': 'game', 'goal': 'game', 'purpose': 'memory', 'why': "the game's own budget, raised to its Windows value"}),
     ('snowdrop_pools', '', {'what': "Snowdrop's three page pools' address ranges", 'now': 'game', 'goal': 'game', 'purpose': 'address space',
      'why': "the rewriter finds the allocator in any build (snowdrop_pools.py); the sizes are measured against each game's regions, and the cause, an iPhone's address space, is a platform limit"}),
@@ -330,7 +327,7 @@ def shader_rules():   # (file, line, comment) of translator rules keyed by a sha
 
 
 def switches(gs):   # [(key, value, [games])] of every profile key set away from its default in game.py
-    src = '\n'.join(inspect.getsource(f) for f in (game.header, getattr(game, 'header_one', None)) if f)   # the keys the host's header takes (header, and header_one where game.py splits it out)
+    src = (REPO / 'dm/games/game.py').read_text(); src = src[src.find('def header('):]; src = re.split(r'\n(?=\S)', src)[0]   # the keys the host's header takes (to the next top-level line)
     defaults = {}
     for k, d in re.findall(r'g\.(?:get|words)\(\s*[\'"](\w+)[\'"]\s*,\s*[\'"]([^\'"]*)[\'"]\s*\)', src): defaults.setdefault(k, d)
     out = {}

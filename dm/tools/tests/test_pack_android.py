@@ -1,10 +1,14 @@
 """scripts/pack_android.py's swap of a rewritten module into a pack (the phone's packer updates the user's pack in place): the module's files go in from its
 staging folder by rename and its key file comes last, so a pack stopped before the key is written has a module without a key, which the launcher refuses.
 Also: the check of the modules' builds against every build row of the profile."""
+import contextlib
+import hashlib
+import io
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -64,6 +68,107 @@ class Progress(unittest.TestCase):
             self.assertEqual(pack_android.nso_text_size(f), 0x123400)
             f.write_bytes(b'NOPE' + bytes(0x40))
             self.assertEqual(pack_android.nso_text_size(f), 0)
+
+
+class CodeMods(unittest.TestCase):
+    def setUp(self):
+        from dm.tools.tests.test_android_discovery import module
+        from dm.tools.tests.test_nup import dump, VER
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.game = self.root / 'Game'
+        dump(self.game)
+        self.exe = self.game / f'updates/{VER}/exefs'
+        for name in ('main', 'sdk'):
+            (self.exe / name).write_bytes(module(name))
+        self.raw = (self.exe / 'main').read_bytes()
+        self.payload = self.root / (self.raw[0x40:0x60].hex() + '.ips')
+        self.digest = hashlib.sha256(self.raw).hexdigest()
+        self.guard = Path(str(self.payload) + '.sha256')
+        self.guard.write_text(self.digest)
+        self.payload.write_bytes(b'PATCH' + bytes.fromhex('002100 0001 ff') + b'EOF')
+
+    def pack(self, dest, *args):
+        argv = ['pack_android.py', str(self.game), '--out', str(dest), '--in-process', *map(str, args)]
+        with mock.patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()):
+            pack_android.main()
+
+    def test_real_rewrite_with_each_patch_format_and_replacement(self):
+        normal = self.root / 'normal'
+        self.pack(normal, '--no-shaders')
+        ver = pack_android.VK_PREFIX + pack_android.vk_chain()
+        lib = normal / 'shaders' / ver
+        lib.mkdir(parents=True)
+        g = pack_android.game.load('040074A01BF12000')
+        header = bytearray(72)
+        header[40:56] = g.id.encode()
+        inputs = pack_android.dmsh_chain.inputs(g).encode()
+        header[56:56+len(inputs)] = inputs
+        (lib / pack_android.VK_LIB).write_bytes(header)
+        (lib / 'source-programs.tsv').write_bytes(b'programs')
+        snapshot = lambda d: {p.relative_to(d): p.read_bytes() for p in d.rglob('*') if p.is_file()}
+        before = snapshot(normal)
+        rep = self.root / 'main'
+        replacement = bytearray(self.raw)
+        replacement[0x2100] = 0xff
+        rep.write_bytes(replacement)
+        Path(str(rep) + '.sha256').write_text(self.digest)
+        patch32 = self.payload.with_suffix('.ips32')
+        patch32.write_bytes(b'IPS32' + bytes.fromhex('00002100 0000 0001 ff') + b'EEOF')
+        Path(str(patch32) + '.sha256').write_text(self.digest)
+        outputs = []
+        for i, (option, path) in enumerate([('--mod-patches', self.payload), ('--mod-patches', patch32), ('--mod-exefs', rep)]):
+            variant = self.root / f'variant-{i}'
+            self.pack(variant, '--modules', 'main,sdk', option, f'main={path}', '--shader-cache', normal / 'shaders')
+            outputs.append((variant / 'main.patched.bin').read_bytes())
+            self.assertNotEqual(outputs[-1], (normal / 'main.patched.bin').read_bytes())
+            self.assertNotEqual((variant / 'main.android.key').read_bytes(), (normal / 'main.android.key').read_bytes())
+            for f in ('sdk.android.key', 'sdk.patched.bin'):
+                self.assertEqual((variant / f).read_bytes(), (normal / f).read_bytes())
+            self.assertIn(f'shaders\tshaders/{ver}/{pack_android.VK_LIB}', (variant / 'pack.tsv').read_text())
+            self.assertEqual((variant / 'shaders' / ver / pack_android.VK_LIB).read_bytes(), header)
+            self.assertTrue((variant / 'shaders' / ver / pack_android.dmsh_chain.STAMP).is_file())
+            self.assertEqual((variant / 'shaders' / ver / 'source-programs.tsv').read_bytes(), b'programs')
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual(outputs[1], outputs[2])
+        self.assertEqual(snapshot(normal), before)
+        self.assertEqual((self.exe / 'main').read_bytes(), self.raw)
+
+    def test_refuse_wrong_bytes_build_module_and_normal_output(self):
+        normal = self.root / 'normal'
+        self.pack(normal, '--no-shaders')
+        snapshot = {p: p.read_bytes() for p in normal.iterdir() if p.is_file()}
+        for out in (normal, normal / 'nested'):
+            with self.assertRaisesRegex(SystemExit, 'output folder|separate --out'):
+                self.pack(out, '--mod-patches', f'main={self.payload}', '--no-shaders')
+        for i, (name, expected, why) in enumerate([('main', '0'*64, 'expected source bytes'), ('sdk', self.digest, 'build ID'),
+                                                   ('../main', self.digest, 'existing module'), ('main', None, 'missing')]):
+            if expected: self.guard.write_text(expected)
+            else: self.guard.unlink()
+            dest = self.root / f'bad-{i}'
+            with self.assertRaisesRegex(SystemExit, why):
+                self.pack(dest, '--mod-patches', f'{name}={self.payload}', '--no-shaders')
+            self.assertFalse((dest / 'pack.tsv').exists())
+        self.assertEqual({p: p.read_bytes() for p in normal.iterdir() if p.is_file()}, snapshot)
+
+    def test_bad_records_and_conflicts(self):
+        srcs = {'main': self.exe / 'main'}
+        for records in (b'PATCH', b'IPS32bad', b'PATCHEOFextra', b'PATCH' + bytes.fromhex('000000 0001 aa') + b'EOF',
+                        b'IPS32' + bytes.fromhex('ffffffff 0001 ff') + b'EEOF'):
+            self.payload.write_bytes(records)
+            with self.assertRaises(ValueError):
+                pack_android.mod_sources(srcs, None, [], [f'main={self.payload}'], self.root)
+        self.payload.write_bytes(b'PATCH' + bytes.fromhex('002100 0001 ff 002100 0001 ee') + b'EOF')
+        repeated = pack_android.mod_sources(srcs, None, [], [f'main={self.payload}'], self.root)
+        import nso
+        self.assertEqual(nso.read(repeated['main']).image[0x2000], 0xee)
+        with self.assertRaisesRegex(ValueError, 'previous patch changed expected bytes'):
+            pack_android.mod_sources(srcs, None, [], [f'main={self.payload}'] * 2, self.root)
+        replacement = self.root / 'main'
+        replacement.write_bytes((self.exe / 'sdk').read_bytes())
+        Path(str(replacement) + '.sha256').write_text(self.digest)
+        with self.assertRaisesRegex(ValueError, 'same NSO build'):
+            pack_android.mod_sources(srcs, None, [f'main={replacement}'], [], self.root)
+        self.assertEqual((self.exe / 'main').read_bytes(), self.raw)
 
 
 if __name__ == '__main__':

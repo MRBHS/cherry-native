@@ -110,7 +110,7 @@ public final class BottomPanel extends Presentation {
         super.onCreate(saved);
         Themes.apply(getContext());   // the chosen theme: a presentation's context starts from the display's, not the activity's
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);   // the controller stays on top
-        getWindow().setDecorFitsSystemWindows(false);                            // no black band for system bars
+        dev.nxnative.android.Compat.edgeToEdge(getWindow());                            // no black band for system bars
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(PUi.col(getContext(), R.color.bn_bg)));
         Context c = getContext();
         root = new FrameLayout(c);

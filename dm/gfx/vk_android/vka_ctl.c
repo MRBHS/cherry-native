@@ -5,13 +5,17 @@
 //                     switches read at use), then bumps vka_env_gen: every VKA_ENV call site reads its switch again on its next call. "env KEY=" clears an override
 //                     (the switch reads as unset). Switches that need a restart are named in the log line (g_restart)
 //   "capture <n>"     the next n frames, one log line each: draws, skipped draws, render passes, full barriers, clears / copies, submissions, recording ms, GPU ms
-//   "framecapture <path>"   the next frame written to a capture file for nxreplay, as DM_NVN_CAPTURE (vka_capture.c; once a run)
 //   "screenshot [p]"  the next presented game frame (the window texture, before the present's scaling) as a PNG, by default ctl-shot-<frame>.png beside the control file
 //   "stats"           log lines now: the last 60 frames' averages, the frame rate, placed memory, pipelines, the switches set live, and the images by content and by why they stay
+//   "switches [g]"    one log line a switch of vka_switches.h (or of group g; "log": the group log switches, "tmp": the hunt-only ones): its value now, default,
+//                     kind and group
+//   "logs <g> on|off" log group g's lines (dm/host/dm.h "Log groups"; "all": every group) and its log switches (vka_switches.h "on") to their on value, or to 0,
+//                     queued as "env" lines; "logs" alone: which groups are on
 // Every answer is a log line starting "[vk] ctl:" (android/tools/nxctl.sh waits for them)
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vk_android.h"
+#include "vka_switches.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,9 +27,35 @@
 _Atomic uint32_t vka_env_gen = 1;   // 1: call sites' zeroed caches read their switch on the first call
 // The launcher's environment set (nxlaunch.c, after its setenv lines): a switch read before it (the present thread starts with the window, before the game's environment:
 // DM_VK_FSR was read as unset and FSR stayed off until a live change) is read again at its next call
-__attribute__((visibility("default"))) void nxhost_env_changed(void) { atomic_fetch_add(&vka_env_gen, 1); }
+static void sw_log_env(void);
+__attribute__((visibility("default"))) void nxhost_env_changed(void) { sw_log_env(); atomic_fetch_add(&vka_env_gen, 1); }
 
 // ---------- Switches ----------
+// The switch table (vka_switches.h): the kind an "env" line's switch is, a warning for a DM_VK_* name nothing reads, the "switches" and "logs" commands, and a check of
+// each VKA_ENV call site's default at its first read
+#define VKS_ROW(n, d, k, g, on, tmp, s) {#n, #d, #k, #g, on, tmp},
+static const struct { const char *name, *def, *kind, *group, *on; int tmp; } g_sw[] = {VKS_TABLE(VKS_ROW)};
+#undef VKS_ROW
+enum { NSW = (int)(sizeof g_sw / sizeof g_sw[0]) };
+static int sw_find(const char *key) { for (int i = 0; i < NSW; i++) if (!strcmp(g_sw[i].name, key)) return i; return -1; }
+static int sw_at_use(int i) { return !strcmp(g_sw[i].def, "VKS_AT_USE"); }
+static double sw_def(int i) {   // row i's default as the call site computes it now (an expression of V: the driver's); NAN when the call site computes it from its own file
+    int k = 0;
+#define VKS_DEF(n, d, ...) if (i == k++) return (double)(d);
+    VKS_TABLE(VKS_DEF)
+#undef VKS_DEF
+    return NAN;
+}
+static const char *sw_kind(int i) {
+    return g_sw[i].kind[0] == 'r' ? "restart only: takes effect at the next start" : g_sw[i].kind[0] == 'l' ? "live"
+         : g_sw[i].kind[0] == 'd' ? "a driver variable: the driver reads it when its first device is made (the next start)" : "set in the environment: live where its reader calls getenv at use";
+}
+static void sw_check(const char *key, double def) {   // a VKA_ENV call site's first read: silent while its switch has a line with this default
+    int i = sw_find(key);
+    if (i < 0) { VLOG("switch %s is read but has no line in vka_switches.h", key); return; }
+    double t = sw_def(i);
+    if (!sw_at_use(i) && t != def && !(isnan(t) && isnan(def))) VLOG("switch %s: default %g at a call site, %g (%s) in vka_switches.h", key, def, t, g_sw[i].def);
+}
 enum { NOVR = 64 };
 static struct { char key[64]; char val[256]; int set; } g_ovr[NOVR];   // the switches set live; set 0 = cleared (reads as unset)
 static int g_novr;
@@ -56,32 +86,15 @@ double vka_env_slow(vka_envc *c, const char *key, double def) {
     uint32_t cur = atomic_load_explicit(&c->gen, memory_order_relaxed);
     if (cur != UINT32_MAX && (int32_t)(g - cur) > 0 && atomic_compare_exchange_strong_explicit(&c->gen, &cur, UINT32_MAX, memory_order_acquire, memory_order_relaxed)) {
         atomic_store_explicit(&c->v, v, memory_order_relaxed); atomic_store_explicit(&c->gen, g, memory_order_release);
+        if (!cur) sw_check(key, def);   // this call site's first read: its switch has a line in vka_switches.h, with this default
     }
     return v;
 }
 
-// Switches read once (at start, or when a device object is made): a live change is logged as taking effect at the next start
-static const char *const g_restart[] = {"DM_RES_SCALE", "DM_RES_SCALE_POT", /* EVOLVED: 272 — igawa6/peanuts-native@35811b11 resolution scale */ "DM_VK_OOT_HOTPASS_VRS", "DM_VK_VRS_EXCLUDE_FS", "DM_VK_VRS","DM_VK_VALIDATE", "DM_VK_HOSTMEM", "DM_VK_OBJCOUNT", "DM_VK_DRIVER", "DM_VK_HOOKDIR", "DM_VK_PLACED", "DM_VK_PREFAULT", "DM_VK_PCACHE", "DM_VK_GUEST_FPCR", "DM_VK_SHLIB", "DM_VK_SHLIB_CHECK", "DM_VK_GS_CLAIM", "DM_VK_GS_FILL", "DM_VK_SUBGROUP_PIN", "DM_VK_GPL", "DM_VK_MESH", "DM_VK_SUBGROUP_GS", "DM_VK_SHUFFLE_LDS", "DM_VK_ONE_LANE", "DM_VK_ONE_LANE_BASE", "DM_VK_ADPF", "DM_VK_ADPF_PIPELINE", "DM_VK_NANSCAN",
-                                        "DM_VK_NANSCAN_STEP", "DM_VK_NANSCAN_DRAWS", "DM_VK_NANSCAN_SERIAL", "DM_VK_NANSCAN_FS", "DM_VK_WORKER",
-                                        "DM_VK_WORKER_FRAMES", "DM_VK_TEST_HANG", "DM_LSFG_DLL", "DM_FPS", "NXHOST_VK_SELFTEST", "DM_CTL", "DM_VK_PREWARM", "DM_VK_PREWARM_MAX", "DM_VK_PREWARM_FILE", "DM_VK_LC_GLOBAL",
-                                        "DM_VK_PSO_ASYNC", "DM_VK_SPV_OVERRIDE", "DM_VK_TL_HOST", "DM_VK_KGSL_PERF", NULL};
-// Switches the replay reads again after a change (VKA_ENV, or at use); a table, so the log line can say which kind a key is
-static const char *const g_live[] = {"DM_VK_DRAW", "DM_VK_VRS_RATE", "DM_VK_VRS_PASSES", "DM_VK_STATS", "DM_VK_HANG_S", "DM_VK_HANG_EXIT", "DM_VK_FRAME_RATE", "DM_VK_FRAME_RATE_HOLD", "DM_VK_PCACHE_SAVE_S", "DM_VK_GPL_GIVEUP", "DM_VK_GPL_PROBE", "DM_VK_PREWARM_KEEP", "DM_VK_PRETRANSFORM", "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_TEX_TRACK",
-                                     "DM_VK_CHUNK", "DM_VK_PASS_CLEARS", "DM_VK_PASS_KEEP", "DM_VK_DYN_FILTER", "DM_VK_PROF", "DM_VK_ROWS", "DM_VK_SYNCLOG", "DM_VK_UBWC", "DM_VK_IMG_UPGRADE", "DM_VK_DONE_LAST", "DM_VK_AFF_REPLAY", "DM_VK_AFF_ALL",
-                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
-                                     "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_VK_DISPATCH_ORDER",
-                                     "DM_VK_NDSR", "DM_VK_NDSR_SHARP", "DM_VK_NDSR_INPUT", "DM_VK_PRESENT_NEAREST", "DM_VK_PRESENT_SCALE",
-                                     // EVOLVED: 275 / 276 — the in-game panel's live rows and the switches read once a frame through VKA_ENV
-                                     "DM_VK_OCCLUSION", "DM_VK_GPUPROF_ONCE", "DM_VK_MESH_EMU_COND", "DM_VK_RP_SCOPE", "DM_VK_BAR_DEDUP", "DM_VK_INSTANCE",
-                                     "DM_VK_FLOW_REORDER", "DM_VK_DISP_STAMP", "DM_VK_DISP_DESC_CACHE", "DM_VK_FAST_CORES", "DM_VK_FRAMES_IN_FLIGHT",   // EVOLVED: 277 / 278 / 279 (DM_VK_ADPF_WORK left in 279)
-                                     "DM_OOT_DRAW_DISTANCE", "DM_OOT_FOG_AT_CUT",
-                                     "DM_VK_GPU_FLOOR_MODE", "DM_OOT_AUTO_DISTANCE", "DM_VK_DRAW_CACHE",   // EVOLVED: 280 items 8, 10, 9
-                                     "DM_VK_OQ_CPU_WRITE", "DM_VK_STORAGE_VIEW_MEMO", "DM_VK_THREAD_ADPF", "DM_VK_DRV_STAMP_DISPATCH",   /* 283 */ "DM_VK_STAMP_ON_CHANGE", "DM_VK_DRV_MEMO_WAYS",   /* 284 */   // EVOLVED: 281 items 4, 2 (DM_VK_UCLAMP_MIN left in 282)
-                                     "DM_VK_BUSY_WAIT", "DM_VK_OCC_LATENCY", "DM_VK_TEXPOOL_ASYNC", "DM_VK_GPUPROF_SPIKE", NULL};   // EVOLVED: 282 items 1, 5, 6, 7, 11   // (the Upscaler: the in-game panel sends the first, second and fourth; Screen scaling the last)
-static int in(const char *const *t, const char *k) { for (; *t; t++) if (!strcmp(*t, k)) return 1; return 0; }
 
 void dm_gfx_ctl_env(const char *key, const char *val) {   // the control thread
     if (!*key || strlen(key) >= sizeof g_pend[0].key || strlen(val) >= sizeof g_pend[0].val) { VLOG("ctl: env %s: key or value too long", key); return; }
+    if (!strncmp(key, "DM_VK_", 6) && sw_find(key) < 0) VLOG("ctl: env %s: warning: no such switch (not in vka_switches.h): nothing reads it, a typo?", key);
     pthread_mutex_lock(&g_emu);
     int i = 0; while (i < g_npend && strcmp(g_pend[i].key, key)) i++;
     if (i == g_npend && g_npend < NOVR) g_npend++;
@@ -102,8 +115,9 @@ static void apply(void) {
         snprintf(g_ovr[j].key, sizeof g_ovr[j].key, "%s", p[i].key); snprintf(g_ovr[j].val, sizeof g_ovr[j].val, "%s", p[i].val); g_ovr[j].set = p[i].val[0] != 0;
         if (p[i].val[0]) setenv(p[i].key, p[i].val, 1); else unsetenv(p[i].key);
         lsfg |= !strncmp(p[i].key, "DM_LSFG", 7) && strcmp(p[i].key, "DM_LSFG_DLL"); pre |= !strcmp(p[i].key, "DM_VK_PRETRANSFORM");
-        const char *kind = in(g_restart, p[i].key) ? "restart only: takes effect at the next start" : in(g_live, p[i].key) ? "live"
-                         : !strncmp(p[i].key, "DM_VK_", 6) ? "not in the live table: live where its reader uses VKA_ENV" : "set in the environment (live where the host reads it at use)";
+        int s = sw_find(p[i].key);
+        const char *kind = s >= 0 ? sw_kind(s) : !strncmp(p[i].key, "DM_VK_", 6) ? "not in vka_switches.h: nothing reads it"
+                         : "set in the environment (live where the host reads it at use)";
         VLOG("ctl: env %s=%s applied at frame %llu (%s)", p[i].key, p[i].val, (unsigned long long)vka_frame(), kind);
         dn += (size_t)snprintf(done + dn, dn < sizeof done ? sizeof done - dn : 0, "%s%s", dn ? " " : "", p[i].key); if (dn >= sizeof done) dn = sizeof done - 1;
     }
@@ -309,6 +323,52 @@ int vka_png_rgb(const char *path, const uint8_t *rgb, int w, int h) {
 }
 const char *vka_ctl_dir(void) { ctl_dir(); return g_ctl_dir; }   // the folder of DM_CTL's file (the app's external files folder on Android)
 
+// ---------- The switch table's commands ----------
+static void sw_groups(char *b, size_t n, int logs) {   // the table's groups (with a group log switch, for logs), each after a space
+    size_t m = 0; b[0] = 0;
+    for (int i = 0; i < NSW; i++) {
+        if (logs && !g_sw[i].on[0]) continue;
+        int seen = 0; for (int j = 0; j < i && !seen; j++) seen = (!logs || g_sw[j].on[0]) && !strcmp(g_sw[j].group, g_sw[i].group);
+        if (!seen && m < n) m += (size_t)snprintf(b + m, n - m, " %s", g_sw[i].group);
+    }
+}
+static void sw_print(const char *f) {   // "switches [f]": every switch, group f's, the group log switches ("log") or the hunt-only ones ("tmp")
+    int n = 0;
+    for (int i = 0; i < NSW; i++) {
+        const typeof(g_sw[0]) *r = &g_sw[i];
+        if (*f && strcmp(f, r->group) && !(!strcmp(f, "log") && r->on[0]) && !(!strcmp(f, "tmp") && r->tmp)) continue;
+        char v[256], d[32] = "at use"; int at = sw_at_use(i), set = str_get(r->name, v, sizeof v);
+        if (!at) snprintf(d, sizeof d, "%g", sw_def(i));
+        int x = !at && strcmp(d, r->def);   // an expression (or a literal written otherwise): shown after its value
+        VLOG("ctl: switch %s = %s, default %s%s%s%s, %s, %s%s%s%s", r->name, set ? v : "unset", d, x ? " (" : "", x ? r->def : "", x ? ")" : "", r->kind, r->group,
+             r->on[0] ? ", log on=" : "", r->on, r->tmp ? ", temporary" : "");
+        n++;
+    }
+    char g[300] = ""; if (!n) sw_groups(g, sizeof g, 0);
+    VLOG("ctl: switches: %d listed%s%s%s%s", n, *f ? " in " : "", f, n ? "" : "; groups:", g);
+}
+// "logs <g|all> on|off": log group g's lines (dm.h "Log groups") at once, and its log switches here to their "on" value, or to 0, queued as "env" lines
+static void sw_logs(const char *g, int on) {
+    int all = !strcmp(g, "all"), lg = all ? DM_LG_N : dm_log_group(g, strlen(g)), n = 0;
+    if (lg >= 0) {
+        uint32_t b = all ? (1u << DM_LG_N) - 1 : 1u << lg; dm_log_on(0);   // (DM_LOG read first, so it cannot overwrite this change later)
+        if (on) __atomic_fetch_or(&dm_log_mask, b, __ATOMIC_RELAXED); else __atomic_fetch_and(&dm_log_mask, ~b, __ATOMIC_RELAXED);
+    }
+    for (int i = 0; i < NSW; i++) if (g_sw[i].on[0] && (all || !strcmp(g_sw[i].group, g))) { dm_gfx_ctl_env(g_sw[i].name, on ? g_sw[i].on : "0"); n++; }
+    if (lg < 0 && !n) { VLOG("ctl: logs: no log group %s (\"logs\" lists them)", g); return; }
+    VLOG("ctl: logs %s %s: its lines %s, %d log switches queued", g, on ? "on" : "off", lg >= 0 ? (on ? "on" : "off") : "(not a log group)", n);
+}
+static void sw_logs_list(void) {   // "logs": which log groups are on
+    char b[2][300]; size_t m[2] = {0, 0}; b[0][0] = b[1][0] = 0; dm_log_on(0);
+#define DM_LG_SHOW(g) { int k = !LOG_ON(g); if (m[k] < sizeof b[k]) m[k] += (size_t)snprintf(b[k] + m[k], sizeof b[k] - m[k], " %s", #g); }
+    DM_LOG_GROUPS(DM_LG_SHOW)
+#undef DM_LG_SHOW
+    VLOG("ctl: logs: on:%s; off:%s", m[0] ? b[0] : " none", m[1] ? b[1] : " none");
+}
+// The launcher's environment is set (nxhost_env_changed): DM_LOG read again. It gives only the groups' always-on lines (DM_LOG=all: the log a run wrote before log
+// groups), not their log switches, so a measured run with it costs what it did; "logs <group> on" while the game runs adds those
+static void sw_log_env(void) { dm_log_init(); }
+
 // ---------- Commands ----------
 int dm_gfx_ctl(const char *line) {   // the control thread (hle_hid.c ctl_main): 1 = a replay command, taken
     if (!strncmp(line, "capture", 7) && (!line[7] || line[7] == ' ')) {
@@ -316,13 +376,17 @@ int dm_gfx_ctl(const char *line) {   // the control thread (hle_hid.c ctl_main):
         if (g_cap_from) { VLOG("ctl: capture: one is running (frames %llu-%llu)", (unsigned long long)g_cap_from, (unsigned long long)(g_cap_to - 1)); return 1; }
         atomic_store(&g_capture, n); VLOG("ctl: capture of the next %ld frames queued", n); return 1;
     }
-    if (!strncmp(line, "framecapture ", 13)) {   // the next frame captured into the path (vka_capture.c vka_capture_arm; replayed by nxreplay)
-        int vka_capture_arm(const char *path); const char *p = line + 13; while (*p == ' ') p++;
-        if (!vka_capture_arm(p)) VLOG("ctl: framecapture: one was asked already this run, or no path"); return 1;
-    }
     if (!strncmp(line, "screenshot", 10) && (!line[10] || line[10] == ' ')) {
         const char *p = line[10] ? line + 11 : ""; while (*p == ' ') p++;
         dm_gfx_shot_at(1, p); VLOG("ctl: screenshot of the next frame queued%s%s", *p ? " → " : "", p); return 1;
+    }
+    if (!strncmp(line, "switches", 8) && (!line[8] || line[8] == ' ')) { const char *f = line + 8; while (*f == ' ') f++; sw_print(f); return 1; }
+    if (!strcmp(line, "logs")) { sw_logs_list(); return 1; }
+    if (!strncmp(line, "logs ", 5)) {
+        char g[32], v[8];
+        if (sscanf(line + 5, "%31s %7s", g, v) == 2 && (!strcmp(v, "on") || !strcmp(v, "off"))) sw_logs(g, v[1] == 'n');
+        else VLOG("ctl: logs: want \"logs <group|all> on|off\" (\"logs\" lists the groups)");
+        return 1;
     }
     if (!strcmp(line, "stats")) { atomic_store(&g_stats, 1); return 1; }
     return 0;

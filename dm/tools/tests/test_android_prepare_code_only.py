@@ -5,6 +5,7 @@ import argparse
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -18,7 +19,7 @@ MAIN = REPO / 'android/app/src/main/java/dev/nxnative/android'
 
 class OptionalShaders(unittest.TestCase):
     def args(self, d, **kw):
-        return argparse.Namespace(shader_cache=Path(d), no_shaders=False, optional_shaders=True, in_process=True, **kw)
+        return argparse.Namespace(shader_cache=Path(d), shader_pkg=None, no_shaders=False, optional_shaders=True, in_process=True, **kw)
 
     def test_no_library_is_no_error(self):
         g = game.load('040074A01BF12000')
@@ -33,6 +34,28 @@ class OptionalShaders(unittest.TestCase):
             d = Path(d)
             a = self.args(d); a.optional_shaders = False
             with self.assertRaises(pack_android.Error): pack_android.pack_shaders(a, g, d, d / 'out', d)
+
+    def test_pack_carries_programs_from_split_through_a_cached_repack(self):
+        g = game.load('040074A01BF12000')
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(pack_android, 'library_current', return_value=True):
+            d = Path(d)
+            args = self.args(d)
+            args.shader_pkg = d / 'pkg'
+            args.shader_pkg.mkdir()
+            source = args.shader_pkg / 'source-programs.tsv'
+            source.write_text('0123456789abcdef\t123456789abcdef0\t2\n')
+            lib = d / (pack_android.VK_PREFIX + pack_android.vk_chain())
+            lib.mkdir()
+            (lib / pack_android.VK_LIB).write_bytes(b'fixture')
+            (lib / pack_android.dmsh_chain.STAMP).write_text('stamp')
+            output = pack_android.pack_shaders(args, g, d, d / 'out', d).parent / source.name
+            self.assertEqual(output.read_bytes(), source.read_bytes())
+            source.unlink()
+            pack_android.pack_shaders(args, g, d, d / 'out', d)
+            self.assertTrue(output.is_file())
+            (lib / pack_android.VK_LIB).write_bytes(b'new library fixture')
+            pack_android.pack_shaders(args, g, d, d / 'out', d)
+            self.assertFalse(output.exists())
 
     def test_option_exists(self):
         text = (REPO / 'scripts/pack_android.py').read_text(encoding='utf-8')

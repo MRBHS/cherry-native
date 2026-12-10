@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// DM_VK_MEMU_BENCH (vka_memu.c vka_memu_bench): what a compute form of a mesh program costs on this GPU, by workgroup size and by what the program does. Not game code.
+// Every invocation makes 16 vec4s (about 50 floating-point operations each) and stores their 64 words at its own place, as a mesh workgroup's lanes store their
+// vertices. The workgroup size is specialization constant 0 (32 to 1024), and the host dispatches the same number of invocations each time, so the times compare.
+// The size must come from the specialization: glslang decorates a constant with BuiltIn WorkgroupSize, which overrides the LocalSize execution mode, so a host
+// that patches only the execution mode (as this benchmark did at first) still runs workgroups of the size compiled in, and fewer invocations.
+//   MODE 0  the arithmetic, four one-word stores a vec4 (what vka_memu_cs emits)
+//   MODE 1  the arithmetic, one four-word store a vec4 (a uvec4 view of the same buffer)
+//   MODE 2  the arithmetic, one word stored an invocation (no store cost)
+//   MODE 3  no arithmetic, four one-word stores a vec4 (the store cost)
+//   MODE 4  nothing (what launching the workgroups costs)
+//   MODE 5  as 0, with 4 KiB of workgroup memory: twice a lane writes its word and, after a barrier, reads its neighbour's (three barriers)
+//   MODE 6  as 5 with 28 KiB (seven words a lane)
+//   MODE 7  as 0, each vec4 first loading the four words at its place (64 one-word loads an invocation from the storage buffer)
+//   MODE 8  as 0, the lanes of each block of 32 taking different branches and loop counts (3 to 9 rounds, 6 on average as MODE 0)
+//   MODE 9  as 0, dispatched as four times the workgroups, of which the last three quarters return at once (a packed compute form's dispatch)
+//   MODE 10 every invocation adds one to word 0 (the host binds its control buffer: the count says that the GPU ran every invocation at this workgroup size)
+#version 450
+layout(local_size_x_id = 0) in;
+layout(set = 0, binding = 0) buffer A { uint w[]; } a;
+#if MODE == 1
+layout(set = 0, binding = 0) buffer V { uvec4 v[]; } av;
+#endif
+layout(push_constant) uniform P { uint groups, seed; } pc;   // groups: the workgroups that work (MODE 9: the dispatch has four times as many)
+#if MODE == 5
+#define SHN 1u
+#elif MODE == 6
+#define SHN 7u
+#endif
+#ifdef SHN
+shared uint sh[1024u * SHN];
+#define SH_PUT(r) for (uint k = 0u; k < SHN; k++) sh[lane * SHN + k] = floatBitsToUint(x[k & 3u]) + r
+#define SH_GET for (uint k = 0u; k < SHN; k++) x[k & 3u] += float(sh[(lane ^ 1u) * SHN + k] & 255u) * 1e-4
+#endif
+void main() {
+#if MODE == 10
+    atomicAdd(a.w[0], 1u);
+#elif MODE != 4
+#if MODE == 9
+    if (gl_WorkGroupID.x >= pc.groups) return;
+#endif
+    uint g = gl_GlobalInvocationID.x, base = g * 64u, lane = gl_LocalInvocationIndex;
+    vec4 x = vec4(float(g & 1023u), float(pc.seed), 1.5, 0.25) * 0.001, acc = vec4(0.0);
+#ifdef SHN
+    SH_PUT(0u); barrier(); SH_GET; barrier(); SH_PUT(1u); barrier(); SH_GET;
+#endif
+    for (uint i = 0u; i < 16u; i++) {
+        uint o = base + i * 4u;
+#if MODE == 7
+        x += vec4(uvec4(a.w[o], a.w[o + 1u], a.w[o + 2u], a.w[o + 3u]) & 255u) * 1e-4;
+#endif
+#if MODE == 3
+        x = vec4(float(g + i));
+#elif MODE == 8
+        uint l = g & 31u; int nk = 3 + int(l % 7u);
+        for (int k = 0; k < nk; k++) {
+            if (((l >> uint(k & 3)) & 1u) != 0u) x = x * x.yzwx + vec4(0.37, 0.11, 0.73, 0.59); else x = x.zwxy * x.wxyz + vec4(0.59, 0.73, 0.11, 0.37);
+        }
+        x = fract(x);
+#else
+        for (int k = 0; k < 6; k++) x = x * x.yzwx + vec4(0.37, 0.11, 0.73, 0.59);
+        x = fract(x);
+#endif
+#if MODE == 1
+        av.v[g * 16u + i] = floatBitsToUint(x);
+#elif MODE == 2
+        acc += x;
+#else
+        a.w[o] = floatBitsToUint(x.x); a.w[o + 1u] = floatBitsToUint(x.y); a.w[o + 2u] = floatBitsToUint(x.z); a.w[o + 3u] = floatBitsToUint(x.w);
+#endif
+    }
+#if MODE == 2
+    a.w[base] = floatBitsToUint(acc.x + acc.y + acc.z + acc.w);
+#endif
+#endif
+}

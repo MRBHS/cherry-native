@@ -5,7 +5,8 @@
 // (docs/reference/frame-rate.md "GPU times off by one factor"). The host has two clocks for one stretch of time: a submission's last timestamp, in ticks, and the host
 // time its completion was processed. Over a window of VKTK_WINDOW_NS the ratio of their differences is the tick's real length; how late a completion is processed
 // (a fraction of a millisecond) is a few parts in ten thousand of the window. The median of VKTK_N windows is taken, so one in which the counter stood still (the
-// GPU powered down) or a completion came late does not decide. The driver's period is kept while the measure is within VKTK_TOL of it
+// GPU powered down) or a completion came late does not decide. A submission's GPU span must also fit between the start of recording and completion.
+// The driver's period is kept if the measured period would exceed that bound or is already within VKTK_TOL of the driver's period.
 #ifndef VKA_TSTICK_H
 #define VKA_TSTICK_H
 #include <stdint.h>
@@ -14,7 +15,7 @@
 enum { VKTK_N = 5 };
 #define VKTK_TOL 0.02
 
-typedef struct { uint64_t t0, h0; double w[VKTK_N]; int n; } vktk;
+typedef struct { uint64_t t0, h0; double w[VKTK_N], upper_ns; int n; } vktk;
 
 static inline double vktk_median(const vktk *k) {
     double v[VKTK_N]; int n = k->n < VKTK_N ? k->n : VKTK_N;
@@ -34,9 +35,16 @@ static inline double vktk_add(vktk *k, uint64_t ticks, uint64_t host_ns) {
     k->t0 = ticks; k->h0 = host_ns;
     return k->n >= VKTK_N ? vktk_median(k) : 0;
 }
-// The tick to use: the driver's, unless the measure is off it by more than VKTK_TOL
-static inline double vktk_pick(double driver_ns, double measured_ns) {
+static inline double vktk_sample(vktk *k, uint64_t first_tick, uint64_t last_tick, uint64_t start_ns, uint64_t post_ns) {
+    if (!start_ns || post_ns <= start_ns || last_tick <= first_tick) return 0;
+    double upper_ns = (double)(post_ns - start_ns) / (double)(last_tick - first_tick);
+    if (!k->upper_ns || upper_ns < k->upper_ns) k->upper_ns = upper_ns;
+    return vktk_add(k, last_tick, post_ns);
+}
+// The tick to use: the driver's, unless the measure is plausible and off it by more than VKTK_TOL.
+static inline double vktk_pick(double driver_ns, double measured_ns, double upper_ns) {
     if (!(measured_ns > 0) || !(driver_ns > 0)) return driver_ns;
+    if (upper_ns > 0 && measured_ns > upper_ns * (1 + VKTK_TOL)) return driver_ns;
     double r = measured_ns / driver_ns;
     return r > 1 + VKTK_TOL || r < 1 - VKTK_TOL ? measured_ns : driver_ns;
 }

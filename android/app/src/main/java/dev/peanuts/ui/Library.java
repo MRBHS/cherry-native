@@ -675,7 +675,7 @@ public final class Library {
      * <ol>
      * <li>the entry is <b>not</b> a {@code PickedNup} stand-in ({@code PickedNup.is}, reflection) — those are never this logic's business; upstream's
      *     own {@code gone()}/{@code PickedNup.problem} already covers them correctly, through its own dialog;</li>
-     * <li>this app has All files access ({@code Environment.isExternalStorageManager()}) or the path is inside app storage ({@code CopyPlan.inApp}) —
+     * <li>this app has All files access ({@code dev.nxnative.android.Compat.allFiles()}) or the path is inside app storage ({@code CopyPlan.inApp}) —
      *     mirrors upstream's own {@code readable} gate in {@code gone()}: without one of these, "cannot tell" means "not gone", never "gone";</li>
      * <li><b>positive proof of absence</b>: the parent directory exists and {@code listFiles()} returns a non-null listing that does not contain the
      *     file's name — not merely {@code !exists()}, which a permission problem or a provider hiccup can also produce;</li>
@@ -753,7 +753,7 @@ public final class Library {
             if (sm == null) return null;
             String target = new File(path).getCanonicalPath();
             for (StorageVolume v : sm.getStorageVolumes()) {
-                File dir = v.getDirectory();
+                File dir = dev.nxnative.android.Compat.volumeDir(v);
                 if (dir == null) continue;
                 String root = dir.getCanonicalPath();
                 if (target.equals(root) || target.startsWith(root + File.separator)) return Boolean.TRUE;
@@ -780,7 +780,7 @@ public final class Library {
      *  and so does this: an exception here also defaults to false, the same "not gone" reading */
     private static boolean readableOutsideApp(Context ctx, String gameDir) {
         try {
-            if (android.os.Environment.isExternalStorageManager()) return true;
+            if (dev.nxnative.android.Compat.allFiles()) return true;
             Class<?> appStorage = Class.forName("dev.nxnative.android.AppStorage");
             Method root = appStorage.getDeclaredMethod("root", Context.class); root.setAccessible(true);
             File appRoot = (File) root.invoke(null, ctx);
@@ -832,7 +832,7 @@ public final class Library {
             if (sm == null) return true;
             String path = dir.getCanonicalPath();
             for (StorageVolume v : sm.getStorageVolumes()) {
-                File d = v.getDirectory();
+                File d = dev.nxnative.android.Compat.volumeDir(v);
                 if (d != null && path.equals(d.getCanonicalPath())) return true;
             }
             return false;

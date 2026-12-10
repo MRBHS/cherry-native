@@ -26,10 +26,10 @@ public final class TvPicture {
     public static void fit(Activity a) {
         try {
             boolean tv = Screens.onTv(a);
-            a.getWindow().setPreferMinimalPostProcessing(tv);
+            if (android.os.Build.VERSION.SDK_INT >= 30) a.getWindow().setPreferMinimalPostProcessing(tv);
             SurfaceView v = surface(a.getWindow().getDecorView());
             if (v == null) return;
-            Rect b = a.getWindowManager().getCurrentWindowMetrics().getBounds();
+            Rect b = dev.nxnative.android.Compat.windowBounds(a);
             int[] size = ScreenRole.tvSurface(b.width(), b.height(), tv);
             String was = asked.get(v), now = size == null ? "window" : size[0] + "x" + size[1];
             if (now.equals(was)) return;
@@ -37,7 +37,7 @@ public final class TvPicture {
             if (size == null) v.getHolder().setSizeFromLayout();
             else v.getHolder().setFixedSize(size[0], size[1]);
             if (tv || was != null) Log.i(Companion.TAG, "the game's picture: " + (size == null ? "the window's size, " + b.width() + "x" + b.height() : now + " in a " + b.width() + "x" + b.height() + " window")
-                    + (tv ? ", the TV's game mode asked" + (a.getDisplay() != null && a.getDisplay().isMinimalPostProcessingSupported() ? "" : " (it has none)") : ""));
+                    + (tv ? ", the TV's game mode asked" + (android.os.Build.VERSION.SDK_INT >= 30 && dev.nxnative.android.Compat.display(a) != null && dev.nxnative.android.Compat.display(a).isMinimalPostProcessingSupported() ? "" : " (it has none)") : ""));
         } catch (RuntimeException e) {
             Log.w(Companion.TAG, "the game's picture was not fitted to its display: " + e);
         }

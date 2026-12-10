@@ -136,11 +136,12 @@ else:
 #     those modules from there with DM_PATCH_VARIANT=<variant> (loader.c), the launcher's Game settings › Aspect ratio
 #   BINDING = [{what, now, goal, purpose, why[, blocked or kept][, checked]}]: not read here; each patch's binding now and the loosest it could have (dm/tools/docs_patches.py "Binding", docs/agents/game-patches.md)
 SHARED = ('sdk_patches.py', 'engine_patches.py')   # rules for every game's module of a kind: Nintendo's SDK, and engine code (their MATCH_CUTS, keyed by module name)
-PATCH_FILES = [os.path.join(os.path.dirname(os.path.abspath(__file__)), f) for f in SHARED] + sorted(glob.glob(os.path.join(glob.escape(os.path.dirname(os.path.abspath(__file__))), '../games/*/patches.py')))
-# Every folder given to glob is escaped: brackets in a parent folder (`Game [0400486024DEC000][v131072]`) are a character class to glob, and the search would find nothing
-# Profiles outside the repository (DM_GAMES_DIR, folders separated by os.pathsep, which is ':' as in dm/games/game.py: the NSP script's provisional profile of a game being brought up) may have a
-# patches.py of their own builds too; they are loaded after the repository's, under the same rule (a build ID claimed twice stops the rewrite)
-PATCH_FILES += [p for d in os.environ.get('DM_GAMES_DIR', '').split(os.pathsep) if d for p in sorted(glob.glob(os.path.join(glob.escape(d), '*', 'patches.py')))]
+SHARED_ONLY = os.environ.get('DM_SHARED_PATCHES_ONLY') == '1'
+PATCH_FILES = [os.path.join(os.path.dirname(os.path.abspath(__file__)), f) for f in SHARED]
+if not SHARED_ONLY:   # a blind Android survey has no curated per-game patches
+    roots = [os.path.join(os.path.dirname(os.path.abspath(__file__)), '../games')]
+    roots.extend(d for d in os.environ.get('DM_GAMES_DIR', '').split(os.pathsep) if d)
+    for d in roots: PATCH_FILES.extend(sorted(glob.glob(os.path.join(glob.escape(d), '*', 'patches.py'))))
 patch_paths = {}
 for path in PATCH_FILES: patch_paths.setdefault(os.path.realpath(path), path)   # repeated roots and symlinks name the same file, not competing build claims
 PATCH_FILES = list(patch_paths.values())
@@ -188,7 +189,7 @@ if BUILD_ID not in PATCHES['CUTS']:
     # the repository profile's build rows (a derived profile replaces them with its own version's): the builds of this module the game was brought up on, and what they had cut
     known, rows, own = [], [], set()
     try:
-        if profile:
+        if profile and not SHARED_ONLY:
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../games', profile, 'game.tsv'), encoding='utf-8') as f: rows = f.read().splitlines()
     except OSError: pass
     for row in rows:
@@ -317,6 +318,7 @@ elif ue_region_why.startswith('[RED] '): print(f'[RED] {NAME}: {ue_region_why[6:
 from nso_code import OBS_SEAD_RATE, sead_check, sead_find, sead_param
 SEAD_RATE = SEAD_REGS = None
 def profile_rows(key):
+    if SHARED_ONLY: return []
     prof = os.path.basename(os.environ.get('DM_GAME', '').rstrip('/'))
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../games', prof, 'game.tsv'), encoding='utf-8') as f:
@@ -715,8 +717,9 @@ def find_windows(insl):
     for i, ins in enumerate(insl):
         if ins.mnemonic not in EXCL_LD: continue
         j = i
-        while j < len(insl) and insl[j].mnemonic not in EXCL_ST: j += 1
-        if j >= len(insl) or j - i >= 16: continue
+        limit = min(len(insl), i + 16)
+        while j < limit and insl[j].mnemonic not in EXCL_ST: j += 1
+        if j == limit: continue
         # Another exclusive load before the store: this one has no store of its own (a retry block, see retry_block); spanning both would merge two sequences
         # (Tears of the Kingdom main+0x5a4674: ldxr w18; cmp; b.eq <stxr of 0x5a427c>; ...; 0x5a469c: ldxr w13; and; stxr; cbnz, a loop other code branches to)
         if any(x.mnemonic in EXCL_LD for x in insl[i + 1:j]): continue
@@ -872,7 +875,30 @@ starts = sorted(x for x in starts if x < TEXT_END)
 # Data blocks in the text (nso_code.py: Absolum's main starts with 1.7 MB of them) are not code: words there that read as rewrite sites are left alone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nso_code
-DATA_BLOCKS = nso_code.data_blocks(IMG, TEXT_END, md)
+import hashlib
+from pathlib import Path
+
+# Renew these pins and the rewriter_equiv mapping together after comparing staged output.
+SCAN_BRIDGE_SHA256 = 'e9e71fd08fe4207bd979c1c6f2ddfd1b075048aed1d6c222cc7758052c169e21'
+SCAN_SOURCE_SHA256 = 'f5d133be70c4c208cf4f4760ed3186da83255989ce6b1a39fa0037b5bb5ab172'
+
+def native_scanner():
+    bridge = Path(__file__).with_name('rewrite_scan.py')
+    try:
+        source = bridge.read_bytes()
+        if hashlib.sha256(source).hexdigest() != SCAN_BRIDGE_SHA256:
+            raise ValueError('native scanner bridge SHA-256 mismatch')
+        # Execute the verified bytes, including in a long-lived embedded interpreter.
+        ns = {'__name__': 'rewrite_scan', '__file__': str(bridge)}
+        exec(compile(source, str(bridge), 'exec'), ns)
+        return ns['load'](IMG, WORKERS, SCAN_SOURCE_SHA256)
+    except (OSError, ImportError, AttributeError, ValueError, capstone.CsError) as exc:
+        print(f'{NAME}: using Python scan: {exc}', flush=True)
+        return None
+
+native = native_scanner()
+if native: print(f'{NAME}: native scan enabled ({native.workers} lanes)', flush=True)
+DATA_BLOCKS = nso_code.data_blocks(IMG, TEXT_END, md, native.undecodable if native else None)
 CODE_RANGES = list(zip([0] + [e for _, e in DATA_BLOCKS], [s for s, _ in DATA_BLOCKS] + [TEXT_END]))
 
 # ---- Hops: branches beyond a b's reach (GAP above) ----
@@ -1035,10 +1061,8 @@ def in_parallel(fn, jobs, phase=None):
     start first). So SIGTERM stays blocked across the fork, which keeps it pending in the kernel, until a worker has the default action back and that action can end it.
     In this process it acts only while waiting for the results: the handler's sys.exit raised during the pool's teardown could stop a terminate halfway and leave workers behind, or be discarded
     in a destructor."""
-    if WORKERS < 2 or len(jobs) < 2:
+    if WORKERS < 2 or len(jobs) < 2 or os.environ.get('DM_REWRITE_EMBEDDED') == '1':
         return in_serial(fn, jobs, phase)
-    try: import _multiprocessing  # noqa: F401  (EVOLVED: 274 §1 — the phone's Python has none: one piece after the other)
-    except ImportError: return in_serial(fn, jobs, phase)
     if 'fork' not in multiprocessing.get_all_start_methods():   # Windows: a spawned worker would import this script, which is the rewrite itself, not a module
         return in_serial(fn, jobs, phase)                          # of functions; the same results, one piece after the other
     def worker_signals():
@@ -1068,14 +1092,18 @@ def find_x18_words():
     return words
 
 progress('x18')
-x18 = find_x18_words()
+if native:
+    x18, scan_sites = native.words(CODE_RANGES, progress)
+else:
+    x18 = find_x18_words()
+    scan_sites = (o for s, e in CODE_RANGES for o in range(s, e, 4))
 kinds = {}
 # Spin wait candidates (see "Spin waits" below): backward direct branches (b, b.cond, cbz / cbnz, tbz / tbnz) at most SPIN_WIN bytes back, by target
 SPIN_WIN, SPIN_TOPS = 512, {0x16, 0x17, 0x54, 0x34, 0x35, 0xB4, 0xB5, 0x36, 0x37, 0xB6, 0xB7}
 spin_cand = {}
 progress('scan')
 SCAN_WORDS = sum(e - s for s, e in CODE_RANGES) // 4 or 1
-for n_scan, o in enumerate(o for s, e in CODE_RANGES for o in range(s, e, 4)):
+for n_scan, o in enumerate(scan_sites):
     if not n_scan & 0xFFFFF: progress('scan', n_scan, SCAN_WORDS)
     w = struct.unpack_from('<I', IMG, o)[0]
     if w >> 24 in SPIN_TOPS:
@@ -1352,6 +1380,7 @@ function_ends = dict(nso_code.fde_ranges(IMG))
 progress('functions')
 for n_fn, (fa, fb) in enumerate(funcs):
     progress('functions', n_fn, len(funcs))
+    if native and not native.function(fa, fb, function_ends.get(fa, 0)): continue
     insl = disasm_fn(fa, fb)
     by_address = None
     ws = find_windows(insl)
@@ -1389,7 +1418,7 @@ for n_fn, (fa, fb) in enumerate(funcs):
     # No jump may land in the middle of a window, except a retry block's branch onto the window's store-exclusive (retry_block), which gets a copy of its own
     inwin = {x.address for wseg in ws for x in wseg}; heads = {wseg[0].address for wseg in ws}
     rmid = set()
-    for k, x in enumerate(insl):
+    for k, x in enumerate(insl) if ws else ():
         if x.mnemonic in ('b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz') or x.mnemonic.startswith('b.'):
             t = x.operands[-1].imm
             if t in inwin and t not in heads:
@@ -1407,7 +1436,7 @@ for n_fn, (fa, fb) in enumerate(funcs):
                         assert dest not in inwin or dest in heads or dest in tail_addrs, f'retry copy branches into window {y.address:x}'
                 retries.append([(rb[0], x.address + 4), (rb[1], wseg[-1].address + 4)])
                 done |= {y.address for y in rb[0]}; rmid |= {y.address for y in rb[0][1:]}
-    for x in insl:
+    for x in insl if rmid else ():
         if x.mnemonic in ('b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz') or x.mnemonic.startswith('b.'):
             assert x.operands[-1].imm not in rmid, f'branch into retry block {x.address:x}'
     for a_, tgt in tabjumps.items():
@@ -1716,8 +1745,13 @@ def spin_lock(a):
            ld(a)xr wA,[xN]; cmp wA,#k; b.ne <the load>; st(l)xr wS,wzr,[xN]; cbnz wS,<the load>           the same without clrex
     'tst'  ldr|ldrb|ldrh wA,[xN{,#imm}]; cmp wA,#k; b.eq|b.ne <the load>                                 a test loop that only another thread ends
     The forms without clrex retry the exclusive load at once: the next exclusive load replaces the reservation the failed test left"""
-    l = [spin_ins(a + 4 * i) for i in range(6)]
-    if l[0] is None: return None
+    first = spin_ins(a)
+    if first is None or first.mnemonic not in ('ldxr', 'ldaxr', 'stlr', 'ldr', 'ldrb', 'ldrh'): return None
+    # A plain load can start only the three-word test whose second word is cmp.
+    plain_load = first.mnemonic in ('ldr', 'ldrb', 'ldrh')
+    if plain_load and ((second := spin_ins(a + 4)) is None or second.mnemonic != 'cmp'): return None
+    count = 3 if plain_load else 1 if first.mnemonic == 'stlr' else 6
+    l = [first] + [spin_ins(a + 4 * i) for i in range(1, count)]
     r = lambda x, i: x.reg_name(x.operands[i].reg)
     plain = lambda x, i: x.operands[i].type == ARM64_OP_MEM and not x.operands[i].mem.index and not x.operands[i].mem.disp
     m0 = l[0].mnemonic
@@ -1786,7 +1820,7 @@ def spin_quick(T, hi):
         todo.extend(succ)
     return False
 class SpinNo(Exception): pass
-def spin_region(T, bes):
+def spin_region(T, bes, quick_checked=False):
     """the spin wait region with head T (bes: the backward branches to T found by the scan) → dict, or None. A store whose value or address a pass changes is no part of a region:
     the paths through it are dropped and the region is found again without them (a poll that takes its item once the wait is over stores the new cursor there). When the paths
     through stores bring in a register that a pass changes, the region is looked for once more with every store ending its path, as before stores could be part of one.
@@ -1794,21 +1828,23 @@ def spin_region(T, bes):
     loop (a lock's wait for its holder, ld(a)xr; cbnz <the load>), found as plain instructions as before the lock rules"""
     # The decode cache serves one head's searches (up to ten over the same code). Kept for every head it held a detailed capstone instruction
     # for every word any search reached, gigabytes on a large main (Mario Kart World), and on a phone capstone ran out of memory (CS_ERR_MEM)
+    hi = max(bes)
+    if any(s < hi + 4 and T < e for s, e in DATA_BLOCKS) or not quick_checked and not spin_quick(T, hi): return None
     spin_dec.clear()
     lk = spin_lock(T)
     for head in (True, False) if lk and lk[0] in ('acq', 'rel') else (True,):
         ban = set()
+        used_store = []
         for _ in range(8):
-            g = spin_region1(T, bes, ban, True, head)
+            g = spin_region1(T, bes, ban, used_store, head)
             if not isinstance(g, set): break
             ban |= g
-        old = spin_region1(T, bes, set(), False, head)   # the region without stores, which the search took before: the wider one only when it covers its back-edges
+        old = spin_region1(T, bes, set(), None, head) if used_store else g   # the region without stores, which the search took before: the wider one only when it covers its back-edges
         g = g if isinstance(g, dict) and (not old or old['valid'] <= g['valid']) else old
         if g: break
     return g
 def spin_region1(T, bes, ban, stores, head):
     hi = max(bes)
-    if any(s < hi + 4 and T < e for s, e in DATA_BLOCKS) or not spin_quick(T, hi): return None
     nodes, back, bad, inner = {}, set(), set(), set()
     todo = [T]
     while todo:
@@ -1822,8 +1858,9 @@ def spin_region1(T, bes, ban, stores, head):
             n = {'kind': 'rmw', 'base': rmw[0], 'k': rmw[1], 'ins': rmw[3], 'uses': {rmw[0]}, 'defs': rmw[2], 'succ': [a + 16]}
         elif lk:
             n = {'kind': lk[0], 'base': lk[1], 'k': {'acq': 1, 'rel': -1, 'tst': 0}[lk[0]], 'ins': lk[2], 'pre': lk[3], 'uses': lk[5], 'defs': lk[6], 'succ': [a + 4 * lk[4]]}
-        elif stores and spin_store(spin_ins(a)):
-            x = spin_ins(a); st = spin_store(x); n = {'kind': 'stc', 'st': st, 'ins': [x], 'uses': {st[1]} | ({st[0]} - {None}), 'defs': set(), 'succ': [a + 4]}
+        elif stores is not None and (st := spin_store(spin_ins(a))):
+            stores[:] = [True]   # without a reachable store both searches are identical
+            x = spin_ins(a); n = {'kind': 'stc', 'st': st, 'ins': [x], 'uses': {st[1]} | ({st[0]} - {None}), 'defs': set(), 'succ': [a + 4]}
         else:
             x = spin_ins(a); k = spin_kind(x)
             if k is None: bad.add(a); continue
@@ -1841,12 +1878,15 @@ def spin_region1(T, bes, ban, stores, head):
             if s == T: back.add(a)
             elif T < s <= hi: todo.append(s)
     if not back or inner & set(nodes) or any(s in inner for n in nodes.values() for s in n['succ']): return None
+    parents = {}
+    for a, n in nodes.items():
+        for dest in n['succ']:
+            if dest != T: parents.setdefault(dest, []).append(a)
     def prune(ends):
-        keep, more = set(ends), True
-        while more:
-            more = False
-            for a, n in nodes.items():
-                if a not in keep and any(s in keep and s != T for s in n['succ']): keep.add(a); more = True
+        keep, todo = set(ends), list(ends)
+        while todo:
+            for a in parents.get(todo.pop(), ()):
+                if a not in keep: keep.add(a); todo.append(a)
         return keep
     R = prune(back)
     for a in R:
@@ -1945,6 +1985,12 @@ def find_spin_regions():
     """spin_region for every candidate head that has one, in address order. Each job takes every nth head, so the slow stretches
     of code are spread across the workers. A region holds capstone objects, which can't be sent back from a worker, so the workers
     only say which heads have one and the regions are built again here."""
+    if native:
+        regions = []
+        for i, (T, checked) in enumerate(native.spin_heads(spin_heads, spin_cand, SPIN_STOP)):
+            if g := spin_region(T, spin_cand[T], quick_checked=checked): regions.append(g)
+            if not i % 256: progress('spin', bisect.bisect_left(spin_heads, T), len(spin_heads))
+        return regions
     step = min(8 * WORKERS if WORKERS > 1 else 64, len(spin_heads))   # one worker: 64 jobs only for finer progress lines (the regions are sorted below either way)
     heads = []
     for found in in_parallel(spin_heads_with_region, [(first, step) for first in range(step)], 'spin'):
@@ -1967,6 +2013,10 @@ if FAR:   # patch area before the base: file = text + ro + data (padded to 16K) 
     if BIG_TEXT and len(patch) > FRONT - 0x4000 and 'DM_PATCH_FRONT' not in os.environ:
         need = (len(patch) + 0x4000 + 0xFFFF) & ~0xFFFF
         print(f'{NAME}: patch area of {len(patch):#x} bytes does not fit in {FRONT:#x} before the base; rewriting again with {need:#x}', flush=True)
+        if os.environ.get('DM_REWRITE_EMBEDDED') == '1':
+            # pack_android.rewrite_module_in_process receives SystemExit's full Python integer.
+            # A negative size requests the same second pass after this module's image has been released.
+            sys.exit(-need)
         if os.name == 'nt':   # Windows has no exec: os.execve starts a new process and ends this one, and the caller would take this one's exit as the rewrite's
             import subprocess; sys.exit(subprocess.call([sys.executable] + sys.argv, env=dict(os.environ, DM_PATCH_FRONT=hex(need))))
         os.execve(sys.executable, [sys.executable] + sys.argv, dict(os.environ, DM_PATCH_FRONT=hex(need)))
@@ -1978,9 +2028,10 @@ if FAR:   # patch area before the base: file = text + ro + data (padded to 16K) 
     open(P('patched.bin'), 'wb').write(IMG + bytearray(FILE_IMAGE_LEN - len(IMG)) + patch)
 else:
     open(P('patched.bin'), 'wb').write(IMG + bytearray(PATCH_OFF - len(IMG)) + patch)
-import hashlib
-with open(os.path.join(outdir, 'build_src.sha256'), 'w', encoding='utf-8', newline='\n') as f:   # the same for every module: the rewriter and every patch file, by path from dm/tools
-    for src_ in (os.path.abspath(__file__), nso.__file__, nso_code.__file__, nso_asm.__file__, ue_cvar.__file__, ue_malloc.__file__, fps_target.__file__, monolith_fps.__file__, ue_fixed_rate.__file__, unity_fps.__file__, unity_bucket.__file__, ue_region.__file__, ue_ring.__file__, snowdrop_pools.__file__, os.path.join(os.path.dirname(ue_malloc.__file__), 'loader_census.py'), *PATCH_FILES): f.write(hashlib.sha256(open(src_, 'rb').read()).hexdigest() + f'  {os.path.relpath(os.path.abspath(src_), os.path.dirname(os.path.abspath(__file__))).replace(os.sep, "/")}\n')
+from rewriter_source import canonical
+equiv_dir = Path(__file__).resolve().with_name('rewriter_equiv')
+with open(os.path.join(outdir, 'build_src.sha256'), 'w', encoding='utf-8', newline='\n') as f:   # canonical source identity, the same for equivalent implementations
+    for src_ in (os.path.abspath(__file__), nso.__file__, nso_code.__file__, nso_asm.__file__, ue_cvar.__file__, ue_malloc.__file__, fps_target.__file__, monolith_fps.__file__, ue_fixed_rate.__file__, unity_fps.__file__, unity_bucket.__file__, ue_region.__file__, ue_ring.__file__, snowdrop_pools.__file__, os.path.join(os.path.dirname(ue_malloc.__file__), 'loader_census.py'), *PATCH_FILES): f.write(hashlib.sha256(canonical(src_, equiv_dir)).hexdigest() + f'  {os.path.relpath(os.path.abspath(src_), os.path.dirname(os.path.abspath(__file__))).replace(os.sep, "/")}\n')
 with open(P('fixups.tsv'), 'w', encoding='utf-8', newline='\n') as f:
     f.write(f'# PATCH_OFF\t{PATCH_OFF:#x}\n# KEY_PAGE_OFF\t{KEY_PAGE_OFF:#x}\n# KEY_PAGE_SIZE\t0x4000\n# TEXT_END\t{TEXT_END:#x}\n# RO_OFF\t{RO_OFF:#x}\n# DATA_OFF\t{DATA_OFF:#x}\n')
     if FAR: f.write(f'# IMAGE_SIZE\t{IMAGE_SIZE:#x}\n# FILE_IMAGE_LEN\t{FILE_IMAGE_LEN:#x}\n')   # patch area before the base (negative PATCH_OFF): whole image size, length of the image part of the file

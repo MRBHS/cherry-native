@@ -2,7 +2,7 @@
 
 Update 2.1.0 (v524288) over the base game (1.0.0, v0), SDK 9.4.1. **Unity 2018.4.23f1** (IL2CPP) with FMOD, rendering with **NVN**. Modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`. The closest profiles are [FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition](../0100CE4010AAC000/README.md) (Unity 2018.4.2f1, SDK 8.2.1) and [Raging Loop](../010020400E1C2000/README.md) (Unity 2018.3.10f1).
 
-**Status (current): provisional.** Peanuts Native (igawa6/peanuts-native) wrote the profile from the survey (`scripts/build_ipa_from_nsp.py` with `dm/games/profile_guess.py`) and packed the game on a PC; its owner played it in Peanuts Native on an AYN Thor (2026-11-18) with no measurements or log kept. Nothing in the profile is measured; this tree's build has not run it, on a phone or on the Mac. No readiness rows: the game is not marked as supported on Android.
+**Status (current): provisional.** A fork wrote the profile from the survey (`scripts/build_ipa_from_nsp.py` with `dm/games/profile_guess.py`) and packed the game on a PC; its owner played it in a fork on an AYN Thor (2026-11-18) with no measurements or log kept. Nothing in the profile is measured; this tree's build has not run it, on a phone or on the Mac. No readiness rows: the game is not marked as supported on Android.
 
 ## Builds
 
@@ -43,7 +43,7 @@ The rewriter took all three modules without an error.
 
 ## Open
 
-- Everything a measured run would show: the memory layout, the depth mode, frame pacing, input, sound, saves. The owner's play in Peanuts Native says it boots and plays there; no log of it was kept.
+- Everything a measured run would show: the memory layout, the depth mode, frame pacing, input, sound, saves. The owner's play in a fork says it boots and plays there; no log of it was kept.
 - In the first run's log, two lines decide the memory keys: `SetHeapSize OOM: req … > cap …` (the heap region of 128 MB is too small: the heap check would move `mem_alias`) and `[mem] SetHeapSize … + modules … > app pool` (`mem_used`, above).
 - SDK 9.4.1 is older than most profiles' (the survey's note: NVN object sizes, API version and service layouts differ by SDK). The host decides the shared font form and the NVN API version from the SDK version; no profile key was set for them here.
 - `main` carries Nintendo's NEX and Pia network libraries (online play). Nothing of them was looked at.

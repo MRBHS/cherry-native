@@ -13,19 +13,14 @@
 // key pair and by pixel key). The profiled frame then costs far more than the others (thousands of passes); its relative split is what counts
 #if defined(__ANDROID__)
 #include "vka.h"
-#include "vka_gpstep.h"
 #include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
-static _Atomic int g_spike_req;   // EVOLVED: 282 item 11
-void vka_gpuprof_request(void) { atomic_store(&g_spike_req, 1); }
 
 enum { NQ = 8192, DESC = 96 };   // NQ: room for DM_VK_GPUPROF_SPLIT=1 over a frame of ~4,000 draws
 enum { NK = 4 };
-typedef struct { char k; uint64_t key, pkey; uint32_t n; uint64_t work; } gp_key;   // k: 'v' vertex draw, 'm' mesh draw, 'c' dispatch
+typedef struct { char k; uint64_t key, pkey; uint32_t n; uint64_t work; const volatile uint32_t *cnt; } gp_key;   // k: 'v' vertex draw, 'm' mesh draw, 'c' dispatch; cnt: its work, read at the report
 typedef struct { uint32_t nv, nm, nc, nk; gp_key key[NK]; } gp_what;
-typedef struct { const char *file; int line; int kind; uint64_t draws, passes, ops, oq; char desc[DESC]; gp_what w; } gp_mark;   // oq (EVOLVED: 275): occlusion queries begun so far
-uint64_t vka_oq_begun(void);   // vka_exec.c   // kind: 0 barrier, 1 submission start, 2 part start, 3 commit
+typedef struct { const char *file; int line; int kind; uint64_t draws, passes, ops; char desc[DESC]; gp_what w; } gp_mark;   // kind: 0 barrier, 1 submission start, 2 part start, 3 commit
 static gp_mark g_m[NQ]; static int g_n;
 static VkQueryPool g_qp; static int g_ok = -1; static double g_tick_ns;
 static PFN_vkCmdWriteTimestamp g_write; static PFN_vkCmdResetQueryPool g_reset; static PFN_vkGetQueryPoolResults g_get;
@@ -37,91 +32,6 @@ int vka_gp_active;                      // marks are taken (read by vka_barrier)
 static int g_split;                     // DM_VK_GPUPROF_SPLIT of the profiled frame
 int vka_gp_split(void) { return vka_gp_active ? g_split : 0; }
 static gp_what g_w;                     // what the open step recorded so far
-// DM_VK_GPUPROF_PSTATS=1 (live, with DM_VK_GPUPROF): each draw call of the profiled frame inside a pipeline statistics query (input-assembly primitives, vertex shader
-// invocations, primitives into and out of clipping, fragment shader invocations), so the report can say where primitives go: one into clipping and not out is trivially
-// rejected (wholly outside the view volume). "gpu prof pstats" lines: the frame's totals, then the shader pairs and the passes that lose the most primitives that way.
-// Each query waits for the command encoder (vka_enc_sync), so the profiled frame gets slower still
-enum { PSN = 8192, PSV = 5 };
-static VkQueryPool g_ps; static int g_ps_ok = -1, g_ps_on, g_psn;
-static struct { uint64_t vs, fs, pass; uint32_t w, h; uint64_t ib; uint32_t cnt; int32_t bv; float vx; } g_psd[PSN];
-static PFN_vkCmdBeginQuery g_qb; static PFN_vkCmdEndQuery g_qe;
-static int ps_init(void) {
-    if (g_ps_ok >= 0) return g_ps_ok;
-    g_ps_ok = 0;
-    PFN_vkCreateQueryPool create = (PFN_vkCreateQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkCreateQueryPool");
-    g_qb = (PFN_vkCmdBeginQuery)vk.vkGetDeviceProcAddr(V.dev, "vkCmdBeginQuery"); g_qe = (PFN_vkCmdEndQuery)vk.vkGetDeviceProcAddr(V.dev, "vkCmdEndQuery");
-    VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS, .queryCount = PSN,
-        .pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_PRIMITIVES_BIT | VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT |
-                              VK_QUERY_PIPELINE_STATISTIC_CLIPPING_INVOCATIONS_BIT | VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT | VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT};
-    if (!create || !g_qb || !g_qe || create(V.dev, &ci, NULL, &g_ps)) { VRED("gpu prof pstats: no pipeline statistics query pool (the device's pipelineStatisticsQuery?)"); return 0; }
-    g_ps_ok = 1; return 1;
-}
-int vka_gp_draw_begin(VkCommandBuffer cb, uint64_t vs, uint64_t fs, uint32_t w, uint32_t h, uint64_t ib, uint32_t cnt, int32_t bv, float vx) {
-    if (!vka_gp_active || !g_ps_on || cb != g_cb || g_psn >= PSN) return -1;
-    extern uint64_t vka_n_rp;
-    vka_enc_sync(); g_qb(cb, g_ps, (uint32_t)g_psn, 0);
-    g_psd[g_psn].vs = vs; g_psd[g_psn].fs = fs; g_psd[g_psn].pass = vka_n_rp; g_psd[g_psn].w = w; g_psd[g_psn].h = h; g_psd[g_psn].ib = ib; g_psd[g_psn].cnt = cnt; g_psd[g_psn].bv = bv; g_psd[g_psn].vx = vx;
-    return g_psn++;
-}
-void vka_gp_draw_end(VkCommandBuffer cb, int q) { if (q >= 0) { vka_enc_sync(); g_qe(cb, g_ps, (uint32_t)q); } }
-typedef struct { uint64_t a, b; uint32_t n, w, h; uint64_t v[PSV]; } ps_agg;
-static int64_t ps_rej(const ps_agg *g) { return (int64_t)g->v[2] - (int64_t)g->v[3]; }
-static int ps_by_rej(const void *x, const void *y) { int64_t a = ps_rej(x), b = ps_rej(y); return b > a ? 1 : b < a ? -1 : 0; }
-static void ps_report(void) {
-    if (!g_ps_on || !g_psn) return;
-    static uint64_t r[PSN][PSV];
-    if (g_get(V.dev, g_ps, 0, (uint32_t)g_psn, sizeof r, r, PSV * 8, VK_QUERY_RESULT_64_BIT)) { VLOG("gpu prof pstats: results not ready"); return; }
-    uint64_t t[PSV] = {0}; for (int i = 0; i < g_psn; i++) for (int v = 0; v < PSV; v++) t[v] += r[i][v];
-    VLOG("gpu prof pstats: frame %llu, %d draws: %llu input primitives, %llu vertex shader invocations, %llu primitives into clipping, %llu out (%.1f %% rejected there), %llu fragment shader invocations",
-         (unsigned long long)g_frame, g_psn, (unsigned long long)t[0], (unsigned long long)t[1], (unsigned long long)t[2], (unsigned long long)t[3], t[2] ? 100.0 * ((double)t[2] - (double)t[3]) / (double)t[2] : 0.0, (unsigned long long)t[4]);
-    {   // draws wholly outside the view volume (no primitive out of clipping) against those partly in it: object culling missed the first, the second straddle the view
-        uint64_t nw = 0, pw = 0, np = 0, pp = 0, nh = 0, ph = 0;
-        for (int i = 0; i < g_psn; i++) { uint64_t in = r[i][2], out = r[i][3]; if (!in) continue;
-            if (!out) { nw++; pw += in; } else if (out * 2 < in) { nh++; ph += in; } else { np++; pp += in; } }
-        VLOG("gpu prof pstats: draws wholly outside the view %llu (%llu primitives), more than half outside %llu (%llu), at least half inside %llu (%llu)",
-             (unsigned long long)nw, (unsigned long long)pw, (unsigned long long)nh, (unsigned long long)ph, (unsigned long long)np, (unsigned long long)pp);
-    }
-    {   // the wholly-outside draws by shader pair and pass, and their place in the frame (draw index, pass, viewport)
-        enum { NW = 64 }; struct { uint64_t vs, fs; uint32_t n; uint64_t prims; uint64_t pmin, pmax; } w[NW]; int nwk = 0;
-        for (int i = 0; i < g_psn; i++) { if (!r[i][2] || r[i][3]) continue;
-            int j = 0; while (j < nwk && !(w[j].vs == g_psd[i].vs && w[j].fs == g_psd[i].fs)) j++;
-            if (j == nwk) { if (nwk == NW) continue; w[j].vs = g_psd[i].vs; w[j].fs = g_psd[i].fs; w[j].n = 0; w[j].prims = 0; w[j].pmin = UINT64_MAX; w[j].pmax = 0; nwk++; }
-            w[j].n++; w[j].prims += r[i][2]; if (g_psd[i].pass < w[j].pmin) w[j].pmin = g_psd[i].pass; if (g_psd[i].pass > w[j].pmax) w[j].pmax = g_psd[i].pass; }
-        for (int x = 0; x < nwk; x++) for (int y = x + 1; y < nwk; y++) if (w[y].prims > w[x].prims) { typeof(w[0]) t = w[x]; w[x] = w[y]; w[y] = t; }
-        for (int x = 0; x < nwk && x < 12; x++) VLOG("gpu prof pstats:  wholly outside: v %016llx/%016llx %u draws, %llu primitives, passes %llu-%llu", (unsigned long long)w[x].vs,
-                                                     (unsigned long long)w[x].fs, w[x].n, (unsigned long long)w[x].prims, (unsigned long long)w[x].pmin, (unsigned long long)w[x].pmax);
-        {   // split screen: is a wholly-outside draw the same mesh (index buffer, count, base vertex) as a draw of the frame at another viewport x that is visible?
-            uint64_t same_vis = 0, same_out = 0, alone = 0, p_vis = 0;
-            for (int i = 0; i < g_psn; i++) { if (!r[i][2] || r[i][3]) continue;
-                int found = 0;
-                for (int k = 0; k < g_psn && found < 2; k++) if (k != i && g_psd[k].ib == g_psd[i].ib && g_psd[k].cnt == g_psd[i].cnt && g_psd[k].bv == g_psd[i].bv && g_psd[k].vx != g_psd[i].vx)
-                    found = r[k][3] ? 2 : 1;
-                if (found == 2) { same_vis++; p_vis += r[i][2]; } else if (found == 1) same_out++; else alone++; }
-            VLOG("gpu prof pstats: wholly-outside draws whose mesh is drawn visible at the other view's viewport %llu (%llu primitives), drawn there but outside too %llu, in one view only %llu",
-                 (unsigned long long)same_vis, (unsigned long long)p_vis, (unsigned long long)same_out, (unsigned long long)alone);
-        }
-        if (VKA_ENV("DM_VK_GPUPROF_PSTATS", 0) >= 2)   // =2: each wholly-outside draw's index in the profiled frame's draws, for DM_VK_RT_LOG's lines
-            for (int i = 0, k = 0; i < g_psn && k < 200; i++) if (r[i][2] && !r[i][3]) { k++; VLOG("gpu prof pstats:   outside draw %d: pass %llu, v %016llx/%016llx, %llu primitives",
-                                                                                           i, (unsigned long long)g_psd[i].pass, (unsigned long long)g_psd[i].vs, (unsigned long long)g_psd[i].fs, (unsigned long long)r[i][2]); }
-    }
-    enum { NA = 1024 }; static ps_agg agg[2][NA]; int na[2] = {0, 0};   // [0] by shader pair, [1] by pass
-    for (int i = 0; i < g_psn; i++) for (int m = 0; m < 2; m++) {
-        uint64_t a = m ? g_psd[i].pass : g_psd[i].vs, b = m ? 0 : g_psd[i].fs; int j = 0;
-        while (j < na[m] && !(agg[m][j].a == a && agg[m][j].b == b)) j++;
-        if (j == na[m]) { if (na[m] == NA) continue; memset(&agg[m][j], 0, sizeof agg[m][j]); agg[m][j].a = a; agg[m][j].b = b; agg[m][j].w = g_psd[i].w; agg[m][j].h = g_psd[i].h; na[m]++; }
-        agg[m][j].n++; for (int v = 0; v < PSV; v++) agg[m][j].v[v] += r[i][v];
-    }
-    for (int m = 0; m < 2; m++) {
-        qsort(agg[m], (size_t)na[m], sizeof agg[m][0], ps_by_rej);
-        for (int x = 0; x < na[m] && x < 16; x++) {
-            const ps_agg *g = &agg[m][x]; double rej = g->v[2] ? 100.0 * (double)ps_rej(g) / (double)g->v[2] : 0;
-            if (m) VLOG("gpu prof pstats:  pass %llu (viewport %ux%u), %u draws: %llu primitives, %llu into clipping, %llu out (%.1f %% rejected), %llu vertex invocations, %llu fragment",
-                        (unsigned long long)g->a, g->w, g->h, g->n, (unsigned long long)g->v[0], (unsigned long long)g->v[2], (unsigned long long)g->v[3], rej, (unsigned long long)g->v[1], (unsigned long long)g->v[4]);
-            else VLOG("gpu prof pstats:  v %016llx/%016llx (viewport %ux%u), %u draws: %llu primitives, %llu into clipping, %llu out (%.1f %% rejected), %llu vertex invocations, %llu fragment",
-                      (unsigned long long)g->a, (unsigned long long)g->b, g->w, g->h, g->n, (unsigned long long)g->v[0], (unsigned long long)g->v[2], (unsigned long long)g->v[3], rej, (unsigned long long)g->v[1], (unsigned long long)g->v[4]);
-        }
-    }
-}
 void vka_gp_note(char k, uint64_t key, uint64_t pkey, uint64_t work) {
     if (!vka_gp_active) return;
     if (k == 'm') g_w.nm++; else if (k == 'c') g_w.nc++; else g_w.nv++;
@@ -129,13 +39,20 @@ void vka_gp_note(char k, uint64_t key, uint64_t pkey, uint64_t work) {
     if (i == g_w.nk) { if (g_w.nk == NK) return; g_w.key[g_w.nk++] = (gp_key){k, key, pkey, 0, 0}; }
     g_w.key[i].n++; g_w.key[i].work += work;
 }
+// A task or mesh dispatch through compute: its workgroups are decided on the GPU, so the note keeps where the count will be (cnt, vka_memu_prof_word; NULL none).
+// A key noted more than once in a step shows its first dispatch's count
+void vka_gp_note_wg(uint64_t key, const volatile uint32_t *cnt) {
+    if (!vka_gp_active) return;
+    vka_gp_note('m', key, 0, 0);
+    for (uint32_t i = 0; i < g_w.nk; i++) if (g_w.key[i].k == 'm' && g_w.key[i].key == key && g_w.key[i].n == 1) g_w.key[i].cnt = cnt;
+}
 static void what_str(const gp_what *w, char *o, size_t on) {
     size_t n = (size_t)snprintf(o, on, "; %uv %um %uc", w->nv, w->nm, w->nc);
     gp_key k[NK]; memcpy(k, w->key, sizeof k);
     for (uint32_t a = 0; a < w->nk; a++) for (uint32_t b = a + 1; b < w->nk; b++) if (k[b].n > k[a].n) { gp_key t = k[a]; k[a] = k[b]; k[b] = t; }
     for (uint32_t a = 0; a < w->nk && a < 2 && n < on; a++)
         n += (size_t)snprintf(o + n, on - n, " %c %016llx/%016llx x%u (%llu %s)", k[a].k, (unsigned long long)k[a].key, (unsigned long long)k[a].pkey, k[a].n,
-                              (unsigned long long)k[a].work, k[a].k == 'v' ? "vertices" : "workgroups");
+                              (unsigned long long)(k[a].cnt ? *k[a].cnt : k[a].work), k[a].k == 'v' ? "vertices" : "workgroups");
     if (w->nk == NK && n < on) snprintf(o + n, on - n, " +more");
 }
 
@@ -155,7 +72,7 @@ static void mark(VkCommandBuffer cb, int kind, const char *file, int line) {
     if (g_n >= NQ) return;
     gp_mark *m = &g_m[g_n]; m->file = file; m->line = line; m->kind = kind;
     uint64_t sk, di, pi; vka_draw_stats(&m->draws, &sk, &di, &pi); (void)sk; (void)di; (void)pi;
-    extern uint64_t vka_n_rp; m->passes = vka_n_rp; uint64_t subs, rec; vka_exec_counts(&m->ops, &subs, &rec); m->oq = vka_oq_begun();
+    extern uint64_t vka_n_rp; m->passes = vka_n_rp; uint64_t subs, rec; vka_exec_counts(&m->ops, &subs, &rec);
     if (g_pass_new) { memcpy(m->desc, g_pass, DESC); g_pass_new = 0; } else m->desc[0] = 0;
     m->w = g_w; memset(&g_w, 0, sizeof g_w);
     vka_enc_sync();
@@ -178,14 +95,12 @@ static void report(void) {
     static step s[NQ]; int ns = 0; double tot = 0, pass = 0, xfer = 0, disp = 0, bare = 0, first = 0; int npass = 0, ndisp = 0;
     double vka_ts_tick_ns(void); double tick = vka_ts_tick_ns(); if (!(tick > 0)) tick = g_tick_ns;   // (the tick measured against the host clock where the driver's period is off: vka_exec.c tick_sample)
     for (int i = 1; i < g_n; i++) {
-        gps_mark pa = {g_m[i - 1].kind, g_m[i - 1].passes, g_m[i - 1].ops, g_m[i - 1].draws, g_m[i - 1].w.nc}, pb = {g_m[i].kind, g_m[i].passes, g_m[i].ops, g_m[i].draws, g_m[i].w.nc};
-        int ty = gps_type(&pa, &pb);   // (286 item 8: 284's rule, vka_gpstep.h)
-        if (ty == GPS_SKIP) continue;   // the gap before a submission or part: the GPU waited for recording
+        if (g_m[i].kind == 1 || g_m[i].kind == 2) continue;   // the gap before a submission or part: the GPU waited for recording
         double ms = t[i] > t[i - 1] ? (t[i] - t[i - 1]) * tick / 1e6 : 0;
         tot += ms; s[ns++] = (step){i, ms};
         // a dispatch counts neither as a draw nor as an op: its step is told by what it recorded (vka_gp_note), or it would be taken for a bare barrier
-        if (ty == GPS_PASS) { pass += ms; npass++; } else if (ty == GPS_DISP) { disp += ms; ndisp++; }
-        else if (ty == GPS_XFER) xfer += ms; else bare += ms;
+        if (g_m[i].passes > g_m[i - 1].passes) { pass += ms; npass++; } else if (g_m[i].w.nc) { disp += ms; ndisp++; }
+        else if (g_m[i].ops > g_m[i - 1].ops || g_m[i].draws > g_m[i - 1].draws) xfer += ms; else bare += ms;
         if (g_m[i - 1].kind == 1) first += ms;
     }
     VLOG("gpu prof: frame %llu: %d timestamps, %.2f ms GPU: passes %.2f ms (%d), dispatches %.2f ms (%d), clears / copies %.2f ms, steps with nothing recorded (barriers, uploads, writebacks) %.2f ms",
@@ -197,48 +112,6 @@ static void report(void) {
                  (unsigned long long)(b->ops - a->ops), b->desc[0] ? "; pass " : "", b->desc, ws); }
     if (g_split) split_report(s, ns);   // the steps still in GPU order
     qsort(s, (size_t)ns, sizeof *s, by_ms);
-    {   // EVOLVED: 275 item 5 — the 10 costliest steps by type, and the totals by type: passes / barriers+uploads+writebacks / mesh compute / other compute
-        double tp = 0, tb = 0, tm = 0, tc = 0;
-        for (int k = 0; k < ns; k++) { const gp_mark *a = &g_m[s[k].i - 1], *b = &g_m[s[k].i];
-            if (b->passes > a->passes) tp += s[k].ms; else if (b->w.nm) tm += s[k].ms; else if (b->w.nc) tc += s[k].ms; else tb += s[k].ms; }
-        VLOG("gpu prof top: frame %llu: passes %.2f / barriers+uploads+writebacks %.2f / mesh compute %.2f / other compute %.2f ms", (unsigned long long)g_frame, tp, tb, tm, tc);
-        // EVOLVED: 277 item 5 — by pass type: depth only, colour, full screen (one draw covering the target: fog, post, upscaler), shadow (a depth-only target of 1000x1000
-        // or more, square, or layered: the cascades), the game's compute, mesh; and the 10 fragment shaders (vertex / fragment key pair) with the most time, a step's time
-        // shared by its draws of each pair
-        double tt[6] = {0}; static const char *const tn[6] = {"depth only", "colour", "full screen", "shadow", "game compute", "mesh"};
-        enum { FS_N = 256 }; static struct { uint64_t a, b; double ms; uint32_t n; } fs[FS_N]; int nfs = 0;
-        const char *cur = "";
-        for (int k = 0; k < ns; k++) {   // (s is sorted by time here: the pass a step belongs to is its own desc, or the last one seen before it in GPU order — taken from its mark)
-            const gp_mark *a = &g_m[s[k].i - 1], *b = &g_m[s[k].i]; const gp_what *w = &b->w;
-            cur = b->desc[0] ? b->desc : a->desc[0] ? a->desc : "";
-            int t;
-            if (w->nm) t = 5; else if (w->nc && !w->nv) t = 4;
-            else {
-                unsigned pw = 0, ph = 0, pl = 0; sscanf(cur, "%ux%ux%u", &pw, &ph, &pl);
-                int color = strstr(cur, " c") != NULL, depth = strstr(cur, " d:") != NULL;
-                if (!color && depth && ((pw >= 1000 && pw == ph) || pl > 1)) t = 3;
-                else if (!color && depth) t = 0;
-                else if (b->draws - a->draws == 1) t = 2;
-                else t = 1;
-            }
-            tt[t] += s[k].ms;
-            uint32_t kn = 0; for (uint32_t x = 0; x < w->nk; x++) kn += w->key[x].n;
-            for (uint32_t x = 0; x < w->nk && kn; x++) { const gp_key *g = &w->key[x]; if (g->k == 'c') continue;
-                int j = 0; while (j < nfs && !(fs[j].a == g->key && fs[j].b == g->pkey)) j++;
-                if (j == nfs) { if (nfs == FS_N) continue; fs[nfs++] = (typeof(fs[0])){g->key, g->pkey, 0, 0}; }
-                fs[j].ms += s[k].ms * g->n / kn; fs[j].n += g->n; }
-        }
-        VLOG("gpu prof types: frame %llu: %s %.2f, %s %.2f, %s %.2f, %s %.2f, %s %.2f, %s %.2f ms", (unsigned long long)g_frame, tn[0], tt[0], tn[1], tt[1], tn[2], tt[2], tn[3], tt[3], tn[4], tt[4], tn[5], tt[5]);
-        for (int x = 0; x < nfs; x++) for (int y = x + 1; y < nfs; y++) if (fs[y].ms > fs[x].ms) { typeof(fs[0]) z = fs[x]; fs[x] = fs[y]; fs[y] = z; }
-        for (int x = 0; x < nfs && x < 10; x++) VLOG("gpu prof fragment %d: %016llx/%016llx %.3f ms, %u draws", x + 1, (unsigned long long)fs[x].a, (unsigned long long)fs[x].b, fs[x].ms, fs[x].n);
-        for (int k = 0; k < ns && k < 10; k++) {
-            const gp_mark *a = &g_m[s[k].i - 1], *b = &g_m[s[k].i];
-            const char *ty = b->passes > a->passes ? "pass" : b->w.nm || b->w.nc ? "compute" : b->ops > a->ops ? "copy" : b->draws > a->draws ? "upload" : "barrier/writeback";
-            uint64_t q = b->oq - a->oq;
-            VLOG("gpu prof top %d: %s %.3f ms, %llu draws, %u dispatches; attachments %s; barrier at %s:%d; occlusion queries %s (%llu)", k + 1, ty, s[k].ms,
-                 (unsigned long long)(b->draws - a->draws), b->w.nc, b->desc[0] ? b->desc : "-", b->file, b->line, q ? "yes" : "no", (unsigned long long)q);
-        }
-    }
     for (int k = 0; k < ns && k < 16; k++) {
         const gp_mark *a = &g_m[s[k].i - 1], *b = &g_m[s[k].i];
         char ws[200]; what_str(&b->w, ws, sizeof ws);
@@ -266,7 +139,6 @@ static void report(void) {
     char line[1200]; size_t ln = 0; line[0] = 0;
     for (int j = 0; j < nsite && ln < sizeof line; j++) ln += (size_t)snprintf(line + ln, sizeof line - ln, " %s:%d %dx %.2fms;", site[j].f, site[j].l, site[j].n, site[j].ms);
     VLOG("gpu prof: by site:%s", line);
-    ps_report();
 }
 // mtl_sub_begin, after the command buffer begins: arms the profile at a new frame, reports a finished one
 void vka_gp_sub_begin(VkCommandBuffer cb, uint64_t frame) {
@@ -276,16 +148,10 @@ void vka_gp_sub_begin(VkCommandBuffer cb, uint64_t frame) {
     if (g_state == 2 && vka_done() >= g_fence) { report(); g_state = 0; }
     if (g_state == 0) {
         int every = VKA_ENV("DM_VK_GPUPROF", 0);
-        // EVOLVED: 275 item 5 — DM_VK_GPUPROF_ONCE (live; the in-game panel's "Capture GPU profile" sends a new value each tap): one frame, once per new value
-        static int once_seen = -1; int once = VKA_ENV("DM_VK_GPUPROF_ONCE", 0), shot = 0;
-        if (once_seen < 0) once_seen = once; else if (once != once_seen) { once_seen = once; shot = 1; }
-        if (atomic_exchange(&g_spike_req, 0)) shot = 1;   // EVOLVED: 282 item 11 — a GPU spike (vka_perf.c): the same one-frame capture as the panel's button
-        if (shot && frame != g_frame && init()) { VLOG("gpu prof: capturing frame %llu (DM_VK_GPUPROF_ONCE)", (unsigned long long)frame); every = 1; g_last_frame = 0; }
-        else if (every <= 0 || frame == g_frame || (g_last_frame && frame < g_last_frame + (uint64_t)every) || !init()) return;
+        if (every <= 0 || frame == g_frame || (g_last_frame && frame < g_last_frame + (uint64_t)every) || !init()) return;
         g_state = 1; g_frame = g_last_frame = frame; g_n = 0; vka_gp_active = 1; g_pass_new = 0; memset(&g_w, 0, sizeof g_w);
         g_split = VKA_ENV("DM_VK_GPUPROF_SPLIT", 0); if (g_split < 0) g_split = 0;
         g_reset(cb, g_qp, 0, NQ);
-        g_psn = 0; g_ps_on = VKA_ENV("DM_VK_GPUPROF_PSTATS", 0) && ps_init(); if (g_ps_on) g_reset(cb, g_ps, 0, PSN);
     }
     if (g_state == 1) { g_cb = cb; mark(cb, 1, "submission", 0); }
 }

@@ -182,7 +182,7 @@ static void probe_add(module_t *m, uint64_t off, long dump, probe_fn fn) {
     __atomic_store_n(w, 0xD43E0000u, __ATOMIC_RELEASE);   // brk #0xf000
     mprotect((void *)pg, ps, PROT_READ | PROT_EXEC);
     plat_icache_invalidate(w, 4);
-    LOG("probe %s (original instruction %08x)", g_probe[k].name, sl[0]);
+    LOGQ(boot, "probe %s (original instruction %08x)", g_probe[k].name, sl[0]);
 }
 
 // DM_PROBE_WATCH=<address>[+<length>] (hex guest address, length 8 by default): who writes these bytes, without a debugger. Their host page is write-protected for good once it is writable,
@@ -653,8 +653,8 @@ static void drs_sync(uint32_t w) {
     pending = 0;
     if (w == said_w && lo == said[0] && hi == said[1]) return;
     said_w = w; said[0] = lo; said[1] = hi;
-    if (w) LOG("dynamic resolution: %u-%u %% of the upscaler's target (rates %.3f-%.3f)", w >> 16, w & 0xffff, lo, hi);
-    else LOG("dynamic resolution: the game's own range (rates %.3f-%.3f)", lo, hi);
+    if (w) LOGQ(perf, "dynamic resolution: %u-%u %% of the upscaler's target (rates %.3f-%.3f)", w >> 16, w & 0xffff, lo, hi);
+    else LOGQ(perf, "dynamic resolution: the game's own range (rates %.3f-%.3f)", lo, hi);
 }
 // The steps and the cap, read every 64th decision and at once when the choice changes. Steps that cannot be read, or are not 1 to 9 rising rates, leave the last fit for
 // that choice, else the range as chosen, with one red line; at most 16 lines for new fits
@@ -679,7 +679,7 @@ static void drs_fit(uint64_t ctrl, uint32_t w) {
         if (r < 0) { b[k] = 0; break; }
         k = (size_t)r < sizeof b - k ? k + (size_t)r : sizeof b - 1;
     }
-    LOG("dynamic resolution: the game's sizes here are%s %% under its cap rate %.3f: %u-%u %% is used as %.1f-%.1f %% (rates %.3f-%.3f), the nearest it holds", b, cap,
+    LOGQ(perf, "dynamic resolution: the game's sizes here are%s %% under its cap rate %.3f: %u-%u %% is used as %.1f-%.1f %% (rates %.3f-%.3f), the nearest it holds", b, cap,
         w >> 16, w & 0xffff, 100.0f / fhi, 100.0f / flo, flo, fhi);
 }
 static void drs_clamp(ucontext_t *uc) {
@@ -720,7 +720,7 @@ static void drs_clamp(ucontext_t *uc) {
     static float last_out, last_cur; static _Atomic int nlog;   // a line when the rate passed on changes, or the rate in use (what the game stored after the decision before)
     if ((out != last_out || cur != last_cur) && atomic_fetch_add(&nlog, 1) < 300)
         { float v[1] = {0}; if (&nxhost_fps) nxhost_fps(v, 1);
-          LOG("dynamic resolution: rate %.3f at %.2f s (controller picked %.3f, in use %.3f, range %.3f-%.3f, step-up wait %.0f s, %.1f fps)", out, now, pick, cur, lo, hi, wait_s, v[0]); }
+          LOGQ(perf, "dynamic resolution: rate %.3f at %.2f s (controller picked %.3f, in use %.3f, range %.3f-%.3f, step-up wait %.0f s, %.1f fps)", out, now, pick, cur, lo, hi, wait_s, v[0]); }
     last_out = out; last_cur = cur;
 }
 // The controller holds the GPU time under a budget, [x1+8] minus a margin [ctrl+0xe8] (main+0x38dcb8: ldr s1, [x20, #8]), the game's 60 fps frame whatever the frame
@@ -728,17 +728,17 @@ static void drs_clamp(ucontext_t *uc) {
 // x16 unused here), sets s1 to the frame time of the cap the player chose (drs_cap), in the unit the game's own value is in
 static void drs_budget(ucontext_t *uc) {
     float *s1 = uc_sreg(uc, 1); if (!s1) return;
-    static _Atomic int noted; if (!atomic_exchange(&noted, 1)) LOG("dynamic resolution: the game's GPU budget %.1f %% of its frame", *s1);
+    static _Atomic int noted; if (!atomic_exchange(&noted, 1)) LOGQ(perf, "dynamic resolution: the game's GPU budget %.1f %% of its frame", *s1);
     int cap = drs_cap();
     *s1 *= 60.0f / (float)cap;   // the budget is a share of the game's 60 fps frame (the frame-rate controller is held at 1 interval): a cap of 30 allows twice the GPU time
-    static int last; if (cap != last) { last = cap; LOG("dynamic resolution: aimed at %d fps (budget %.1f %% of a 60 fps frame)", cap, *s1); }
+    static int last; if (cap != last) { last = cap; LOGQ(perf, "dynamic resolution: aimed at %d fps (budget %.1f %% of a 60 fps frame)", cap, *s1); }
 }
 // Some areas' presets turn the dynamic resolution off ([preset+0x29] = 0: a fixed rate, [preset+0x2c], 1.5 in the Wild level's battle stages): with a range chosen the flag
 // is set before the controller reads it (main+0x38dbc8, ldrb w8, [x20, #0x29]), so every area adapts within the range
 static void drs_auto(ucontext_t *uc) {
     if (!atomic_load(&g_drs_want)) return;
     uint8_t *f = (uint8_t *)(uintptr_t)(PLAT_UC_X(uc, 20) + 0x29);
-    if (!*f) { *f = 1; static _Atomic int n; if (atomic_fetch_add(&n, 1) < 20) LOG("dynamic resolution: preset %#llx made automatic (its fixed rate %.3f)", (unsigned long long)PLAT_UC_X(uc, 20), *(float *)(void *)(f + 3)); }
+    if (!*f) { *f = 1; static _Atomic int n; if (atomic_fetch_add(&n, 1) < 20) LOGQ(perf, "dynamic resolution: preset %#llx made automatic (its fixed rate %.3f)", (unsigned long long)PLAT_UC_X(uc, 20), *(float *)(void *)(f + 3)); }
 }
 static _Atomic int g_drs_clamp_on;
 static void drs_hit(ucontext_t *uc) { if (!atomic_load(&g_drs_params)) { atomic_store(&g_drs_params, PLAT_UC_X(uc, 10)); drs_sync(atomic_load(&g_drs_want)); } }   // (game thread)
@@ -747,7 +747,7 @@ __attribute__((visibility("default"))) void nxhost_drs_set(int min_pct, int max_
     atomic_store(&g_drs_want, min_pct > 0 ? (uint32_t)min_pct << 16 | (uint32_t)max_pct : 0);   // the game thread gives it to the parameter object at its next decision (drs_sync)
     if (g_drs_mod && !atomic_exchange(&g_drs_clamp_on, 1)) {
         // each place is checked for the instruction it must hold (the profile row could be for another build): a mismatch leaves that part out, with a red line
-        if (*(uint32_t *)(g_drs_mod->base + g_drs_pick) == 0xf9407a69u) { probe_add(g_drs_mod, g_drs_pick, -1, drs_clamp); LOG("dynamic resolution: the controller's own picks clamped into the range too"); }
+        if (*(uint32_t *)(g_drs_mod->base + g_drs_pick) == 0xf9407a69u) { probe_add(g_drs_mod, g_drs_pick, -1, drs_clamp); LOGQ(perf, "dynamic resolution: the controller's own picks clamped into the range too"); }
         else LOG("[RED] dynamic resolution: main+%#llx (drs_ctl) is not ldr x9, [x19, #0xf0], the controller's meeting point: its own picks stay", (unsigned long long)g_drs_pick);
         if (*(uint32_t *)(g_drs_mod->base + g_drs_budget) == 0xbd40ea62u) probe_add(g_drs_mod, g_drs_budget, -1, drs_budget);
         else LOG("[RED] dynamic resolution: main+%#llx (drs_ctl) is not ldr s2, [x19, #0xe8], the budget load: it aims at the game's own frame rate", (unsigned long long)g_drs_budget);

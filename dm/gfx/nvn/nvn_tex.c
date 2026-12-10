@@ -88,6 +88,10 @@ static int sparse_of(const nvn_texdesc *d) { return (d->flags & 0x20) && !(d->fl
 // height: Yoshi's Crafted World's 192×160 DXT5 loading icon (12 × 5 GOBs) is laid out in 4 GOBs, its 384×384 DXT1 textures (12 GOBs wide, 96 block rows) in 16; read with 8, the icon lost
 // its right half and bottom to the padding
 static int sparse_tile_h(unsigned bpb) { return bpb == 1 ? 5 : bpb == 2 || bpb == 4 ? 4 : bpb == 8 || bpb == 16 ? 3 : -1; }
+// Standard 64 KB volume tiles use two GOB rows for 8- and 16-byte blocks.
+// See nxnative f083873 for the 3D layout measured on Metroid Prime Remastered.
+static int sparse_tile_h3(unsigned bpb) { return bpb == 1 || bpb == 2 || bpb == 4 ? 2 : bpb == 8 || bpb == 16 ? 1 : -1; }
+static int sparse_tile_d3(unsigned bpb) { return bpb == 1 || bpb == 2 ? 5 : 4; }
 // The block height that shapes a sparse texture's 64 KB tiles: the standard one for its block size, or its own when it has a packaged layout or another block size
 static unsigned tile_shape_h(const nvn_texdesc *d, unsigned dpl, fmt_t t, unsigned tileH) {
     return dpl == 2 && !d->pkg_layout && sparse_tile_h(t.bpb) >= 0 ? (unsigned)sparse_tile_h(t.bpb) : tileH;
@@ -160,6 +164,12 @@ void nvn_tex_layout(const nvn_texdesc *d, nvn_texlayout *o) {
         if (dpl == 3) tileD = pl >> 4;
     } else if (dpl == 2 && sparse_of(d) && sparse_tile_h(t.bpb) >= 0 && blk(w * sx, t.bw) * t.bpb >= (128u >> sparse_tile_h(t.bpb)) * 64
                && blk(h * sy, t.bh) >= 8u << sparse_tile_h(t.bpb)) tileH = (unsigned)sparse_tile_h(t.bpb);
+    else if (dpl == 3 && sparse_of(d) && sparse_tile_h3(t.bpb) >= 0 &&
+             blk(w * sx, t.bw) * t.bpb >= (128u >> (sparse_tile_h3(t.bpb) + sparse_tile_d3(t.bpb))) * 64 &&
+             blk(h * sy, t.bh) >= 8u << sparse_tile_h3(t.bpb) && z >= 1u << sparse_tile_d3(t.bpb)) {
+        tileH = (unsigned)sparse_tile_h3(t.bpb);
+        tileD = (unsigned)sparse_tile_d3(t.bpb);
+    }
     else if (dpl == 2) { uint32_t ah = blk(h * sy, t.bh); tileH = pick_tile(ah * 3 / 16); }
     else if (dpl == 3) tileD = pick_tile(z + z / 2);
     uint64_t ls = layer_bytes(d, dpl, layered, w, h, z, tileH, tileD, t);
@@ -209,6 +219,25 @@ int nvn_tex_level_of(const nvn_texdesc *p, const nvn_texdesc *c, uint64_t off, u
     }
     *k = kk; return 1;
 }
+int nvn_tex_block_alias(const void *rt_mem, const nvn_texdesc *rt, const nvn_texlayout *rl,
+                        const void *bc_mem, const nvn_texdesc *bc, const nvn_texlayout *bl) {
+    if (!rt_mem || rt_mem != bc_mem || rt->target != bc->target || (rt->target != 1 && rt->target != 4)) return 0;
+    // Plain block-linear colour storage, allowing MINIMAL_LAYOUT when its resolved tiling agrees.
+    if (((rt->flags | bc->flags) & ~0x200) || rt->samples > 1 || bc->samples > 1 ||
+        !rl->size || rl->size != bl->size || rl->layer_size != bl->layer_size || rl->layers != bl->layers ||
+        rl->tileH != bl->tileH || rl->tileD != bl->tileD || packaged_width_log2(rt) != packaged_width_log2(bc)) return 0;
+    fmt_t r = fmt_of(rt->format), b = fmt_of(bc->format);
+    if (r.bw != 1 || r.bh != 1 || (b.bw == 1 && b.bh == 1) || r.bpb != b.bpb || r.bpb != rl->bpb || b.bpb != bl->bpb || (rt->format >= 0x31 && rt->format <= 0x36)) return 0;
+    unsigned levels = rt->levels ? rt->levels : 1;
+    if (levels != (bc->levels ? bc->levels : 1) || levels > 32 ||
+        !rt->width || !rt->height || !bc->width || !bc->height) return 0;
+    // Equal block grids, bytes/block and tile/width alignment imply identical row pitches and mip offsets in level_walk.
+    for (unsigned i = 0; i < levels; i++) {
+        if (mip(rt->width, i) != blk(mip(bc->width, i), b.bw) || mip(rt->height, i) != blk(mip(bc->height, i), b.bh)) return 0;
+    }
+    return 1;
+}
+
 uint64_t nvn_tex_parent_off(const nvn_texdesc *c, unsigned k) {
     if (!k || k > 15 || !level_run(c) || (uint64_t)c->width << k > 65536 || (uint64_t)c->height << k > 65536) return 0;
     nvn_texdesc g = *c; g.width = c->width << k; g.height = c->height << k; g.levels = (c->levels ? c->levels : 1) + k;

@@ -41,6 +41,12 @@ The Legend of Zelda: Ocarina of Time's cheat file (`dm/games/0400486024DEC000/ch
 rupees, the ammunition and the tokens) from [NX2navi-Trainer](https://github.com/Miragui/NX2navi-Trainer) by Miragui (MIT); no code of it is used: the pointer chain,
 the record layout and the key function were found again in the game's code (the game note's "Cheats"). Thanks to them.
 
+Cherry Native Legacy carries a Turnip build ("Turnip-Autotuner-Ultimate", `assets/gpu_drivers/`), Mesa's Vulkan driver for Adreno GPUs: Mesa is under the MIT license
+(Copyright the Mesa authors). It is installed as a selectable GPU driver; the app runs on the system's driver unless the player picks it.
+
+Cherry Native Mali's Switch 1 engine (`s1/dm/gfx/vk_android_mali`, built only with `-PnxFlavor=mali`) comes from MaliPeanutGPT by its developers (MIT, with the MIT
+permission notice in [LICENSE](../LICENSE)); its GPL parts are not taken. Thanks to them.
+
 The launcher's gate on adb control commands (`AdbControl.java`, Settings › ADB control in `MainActivity.java` and `Prefs.java`) is ported from
 [Anka Native](https://github.com/EddizEge/AnkaNative) 0.2.2 by EddizEge (MIT: "Copyright (c) 2026 seedds", "Copyright (c) 2026 EddizEge" and the MIT permission notice
 in [LICENSE](../LICENSE)). Thanks to them.

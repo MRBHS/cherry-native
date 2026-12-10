@@ -4,7 +4,7 @@
 # Usage: nacp.py <control.nacp> (prints the game name), nacp.py --publisher <control.nacp> (prints the publisher), nacp.py --version <control.nacp> (prints the display version), nacp.py --languages <control.nacp> (prints the supported language codes);
 #   each prints an empty line and exits 1 when none can be read. From Python: import nacp; nacp.name(path), nacp.publisher(path), nacp.version(path), nacp.languages(path)
 import re, struct, sys, zlib
-from pathlib import Path
+from romfs import Path   # control data in a dump folder or a NUP package
 
 # The NACP's languages in its own order (the bit order of SupportedLanguageFlag and the order of the title entries): the language code nn::oe::GetDesiredLanguage returns for each, and its name
 LANGUAGES = [('en-US', 'American English'), ('en-GB', 'British English'), ('ja', 'Japanese'), ('fr', 'French'), ('de', 'German'), ('es-419', 'Latin American Spanish'), ('es', 'Spanish'), ('it', 'Italian'),
@@ -16,7 +16,8 @@ def _title(path, at, size):
     a missing file or no sensible text returns an empty string"""
     p = Path(path)
     if not p.is_file(): return ''
-    b = p.read_bytes(); t = b[:0x3000]
+    with p.open('rb') as f: b = f.read(0x10001)   # u16 compressed length and its two-byte prefix
+    t = b[:0x3000]
     if len(b) >= 2:
         try:   # newer SDKs compress the title area: a u16 size + raw deflate, inflating to 32 languages × 0x300 (Mario 1.2.1 does); inflate no further than that (a crafted size could inflate about 1,000 times)
             d = zlib.decompressobj(-15); z = d.decompress(b[2:2 + struct.unpack_from('<H', b)[0]], 0x6000 + 1)
@@ -41,7 +42,9 @@ def version(path):
     """The display version (0x10 bytes at 0x3060, e.g. 1.2.1), cut to what iOS accepts as a bundle version (up to three dot-separated integers); a missing file or no leading number returns an empty string"""
     p = Path(path)
     if not p.is_file(): return ''
-    m = re.match(rb'\d+(\.\d+){0,2}', p.read_bytes()[0x3060:0x3070])
+    with p.open('rb') as f:
+        f.seek(0x3060); display = f.read(0x10)
+    m = re.match(rb'\d+(\.\d+){0,2}', display)
     return m.group().decode() if m else ''
 
 

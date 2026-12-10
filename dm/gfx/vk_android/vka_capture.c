@@ -9,6 +9,7 @@
 // The path's folder is made when missing. A capture is game data: it stays on the phone or in the game's work folder, never in the repository
 #if defined(__ANDROID__)
 #include "vka_capture.h"
+#include "vka_tf.h"
 #include "../nvn/nvn_hmap.h"
 #include "../../host/plat/plat.h"
 #include <errno.h>
@@ -50,7 +51,7 @@ int vcap_cb_run(VkCommandBuffer cb) {
     int ok = 0; VkFence f = VK_NULL_HANDLE; VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     if (!vk.vkEndCommandBuffer(cb) && !vk.vkCreateFence(V.dev, &fi, NULL, &f)) {
         VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
-        pthread_mutex_lock(&V.qmu); void vka_submit_flush_locked(void); vka_submit_flush_locked(); VkResult r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, f); pthread_mutex_unlock(&V.qmu);
+        pthread_mutex_lock(&V.qmu); VkResult r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, f); pthread_mutex_unlock(&V.qmu);
         ok = !r && !vk.vkWaitForFences(V.dev, 1, &f, VK_TRUE, 30000000000ull);
         if (!ok) LOG("[RED] vk: capture / replay copy: submit %d, fence not reached in 30 s", r);
         if (ok || r) vk.vkDestroyFence(V.dev, f, NULL);   // a fence the GPU may still signal is left alone
@@ -226,7 +227,7 @@ static int g_cap_no_read;
 static uint32_t g_cap_ntex, g_cap_nprog, g_cap_ndpol, g_cap_nsync, g_cap_npool;
 static cap_buf g_cap_tobj, g_cap_pobj, g_cap_progb, g_cap_dpolb, g_cap_kind;
 typedef struct { uint8_t ok, has_v, img; tex_t t; view_t v; } treg_seen;
-static treg_seen *g_cap_treg0; static int g_cap_ntreg0; static samp_par *g_cap_sreg0; static uint8_t *g_cap_sreg0_ok; static int g_cap_nsreg0;
+static treg_seen *g_cap_treg0[2]; static int g_cap_ntreg0[2]; static samp_par *g_cap_sreg0[2]; static uint8_t *g_cap_sreg0_ok[2]; static int g_cap_nsreg0[2];
 static char g_cap_where[96]; static const uint8_t *g_cap_where_base, *g_cap_orig;
 #define CAP_WHERE(base, ...) (snprintf(g_cap_where, sizeof g_cap_where, __VA_ARGS__), g_cap_where_base = (const uint8_t *)(base))
 
@@ -241,15 +242,6 @@ static int nvn_cap_enabled(void) {
     if (n != 1) CRED("%d frames asked, one is captured", n);
     strlcpy(g_cap_path, e + used, sizeof g_cap_path); g_cap_frame = f; g_cap_at_s = s;
     if (f) CLOG("capturing frame %d into %s", f, g_cap_path); else CLOG("capturing the first frame after %.1f s into %s", s, g_cap_path);
-    return 1;
-}
-// "framecapture <path>" (DM_CTL, vka_ctl.c): the next frame into path, as DM_NVN_CAPTURE=@<now>:1:<path> would, for something that shows for a second at a time no
-// script can aim at (Orbitals' smoke particles turning into squares in its opening scene). One capture a run: 0 when one was asked already
-int vka_capture_arm(const char *path) {
-    nvn_cap_enabled();
-    if (g_cap_frame > 0 || g_cap_at_s > 0 || g_cap_done || !path || !*path) return 0;
-    strlcpy(g_cap_path, path, sizeof g_cap_path); g_cap_at_s = 1e-9;   // (the path first: the present thread reads it once this is set)
-    CLOG("capturing the next frame into %s (DM_CTL framecapture)", g_cap_path);
     return 1;
 }
 static uint64_t cap_hash_block(const uint8_t *p, size_t n) {
@@ -351,7 +343,17 @@ static int cap_enc_obj(void *ctx, int kind, uint64_t *field, uint8_t *payload, u
             void *have = nvn_hm_get(&g_cap_prog, k); if (have) { *field = cap_obj(CAP_K_PROG, (uint64_t)(uintptr_t)have - 1); return 1; }
             uint32_t idx = g_cap_nprog++; nvn_hm_put(&g_cap_prog, k, (void *)(uintptr_t)(idx + 1));
             cap_prog o = {idx, p->nstage, p->serial, {{0}}, 0, {0}, {0}};
-            for (unsigned s = 0; s < p->nstage && s < 6; s++) if (prog_key(p, s, o.key[s])) o.ok |= (uint8_t)(1u << s);
+            for (unsigned s = 0; s < p->nstage && s < 6; s++) {
+                if (!prog_key(p, s, o.key[s])) continue;
+                o.ok |= (uint8_t)(1u << s);
+                uint32_t size;
+                const uint8_t *ctl = nvn_prog_ctl(p, s, &size);
+                vka_tf_record tf;
+                if (vka_tf_layout_read(ctl, size, &tf.layout)) {
+                    memcpy(tf.key, o.key[s], sizeof tf.key);
+                    cap_put(&g_cap_w, CAP_TFL1, g_cap_cur_submit, &tf, sizeof tf, 0);
+                }
+            }
             vcap_iface(p, o.iface);
             cap_buf_put(&g_cap_progb, &o, sizeof o); *field = cap_obj(CAP_K_PROG, idx); return 1;
         }
@@ -441,28 +443,29 @@ static void cap_tex_read(const tex_t *t, int rec) {
 }
 
 // ---------- Registries ----------
-static void cap_registries(uint32_t submit) {
-    cap_buf tb = {0}, sb = {0}; tex_t *reads = NULL; int nreads = 0, nt = 0, ns = 0;
+static void cap_registries(uint32_t submit, int high) {
+    cap_buf tb = {0}, sb = {0}; tex_t *reads = NULL; int nreads = 0, nt = 0, ns = 0, id;
     tex_t t; view_t v; uint8_t has_v, img; samp_par sp;
-    vka_cap_treg(-1, &t, &v, &has_v, &img, &nt); vka_cap_sreg(-1, &sp, &ns);
-    if (g_cap_ntreg0 < nt) { g_cap_treg0 = realloc(g_cap_treg0, (size_t)nt * sizeof *g_cap_treg0); memset(g_cap_treg0 + g_cap_ntreg0, 0, (size_t)(nt - g_cap_ntreg0) * sizeof *g_cap_treg0); g_cap_ntreg0 = nt; }
+    vka_cap_treg(high, -1, NULL, &t, &v, &has_v, &img, &nt); vka_cap_sreg(high, -1, NULL, &sp, &ns);
+    if (!nt && !ns) return;
+    if (g_cap_ntreg0[high] < nt) { g_cap_treg0[high] = realloc(g_cap_treg0[high], (size_t)nt * sizeof *g_cap_treg0[high]); memset(g_cap_treg0[high] + g_cap_ntreg0[high], 0, (size_t)(nt - g_cap_ntreg0[high]) * sizeof *g_cap_treg0[high]); g_cap_ntreg0[high] = nt; }
     reads = malloc((size_t)MAX(nt, 1) * sizeof *reads);
     for (int i = 0; i < nt; i++) {
         memset(&t, 0, sizeof t); memset(&v, 0, sizeof v); has_v = img = 0;
-        int ok = vka_cap_treg(i, &t, &v, &has_v, &img, NULL); treg_seen *o = &g_cap_treg0[i];
+        int ok = vka_cap_treg(high, i, &id, &t, &v, &has_v, &img, NULL); treg_seen *o = &g_cap_treg0[high][i];
         if (ok == o->ok && (!ok || (has_v == o->has_v && img == o->img && !memcmp(&t, &o->t, sizeof t) && (!has_v || !memcmp(&v, &o->v, sizeof v))))) continue;
         *o = (treg_seen){(uint8_t)ok, has_v, img, t, v};
-        cap_treg e = {i, (uint8_t)ok, has_v, 0, img, t, v};   // pad: 1 = RegisterImage
+        cap_treg e = {id, (uint8_t)ok, has_v, 0, img, t, v};   // pad: 1 = RegisterImage
         // Storage in no live pool: the ID was registered before its pool was finalized (the Vulkan replay keeps such entries and their images, where nvn_mtl.m drops their views:
         // treg_drop_pool_views). gone = 1 says so; the entry stays registered at replay, without storage
         if (ok && !cap_in_pool(&t)) { e.gone = 1; g_cap_gone++; }   // kept registered (its image's content is captured by serial), without storage (cap_tex_enc)
         if (ok) reads[nreads++] = t;
         cap_buf_put(&tb, &e, sizeof e);
     }
-    if (g_cap_nsreg0 < ns) { g_cap_sreg0 = realloc(g_cap_sreg0, (size_t)ns * sizeof *g_cap_sreg0); g_cap_sreg0_ok = realloc(g_cap_sreg0_ok, (size_t)ns); memset(g_cap_sreg0_ok + g_cap_nsreg0, 0, (size_t)(ns - g_cap_nsreg0)); g_cap_nsreg0 = ns; }
+    if (g_cap_nsreg0[high] < ns) { g_cap_sreg0[high] = realloc(g_cap_sreg0[high], (size_t)ns * sizeof *g_cap_sreg0[high]); g_cap_sreg0_ok[high] = realloc(g_cap_sreg0_ok[high], (size_t)ns); memset(g_cap_sreg0_ok[high] + g_cap_nsreg0[high], 0, (size_t)(ns - g_cap_nsreg0[high])); g_cap_nsreg0[high] = ns; }
     for (int i = 0; i < ns; i++) {
-        if (!vka_cap_sreg(i, &sp, NULL) || (g_cap_sreg0_ok[i] && !memcmp(&sp, &g_cap_sreg0[i], sizeof sp))) continue;
-        cap_sreg e = {i, 0, sp}; g_cap_sreg0[i] = sp; g_cap_sreg0_ok[i] = 1; cap_buf_put(&sb, &e, sizeof e);
+        if (!vka_cap_sreg(high, i, &id, &sp, NULL) || (g_cap_sreg0_ok[high][i] && !memcmp(&sp, &g_cap_sreg0[high][i], sizeof sp))) continue;
+        cap_sreg e = {id, 0, sp}; g_cap_sreg0[high][i] = sp; g_cap_sreg0_ok[high][i] = 1; cap_buf_put(&sb, &e, sizeof e);
     }
     for (size_t o = 0; o < tb.n; o += sizeof(cap_treg)) { cap_treg *e = (cap_treg *)(tb.p + o); if (e->ok) { char w[32]; snprintf(w, sizeof w, "texture registry entry %d", e->tid); cap_tex_enc(&e->t, w); } }
     for (int i = 0; i < nreads; i++) cap_tex_read(&reads[i], 0);
@@ -580,7 +583,7 @@ void nvn_cap_submit(int n, const uint64_t *h) {
         cap_head();
     }
     cap_pools(g_cap_cur_submit);
-    uint64_t t1 = now_ns(); cap_registries(g_cap_cur_submit);
+    uint64_t t1 = now_ns(); cap_registries(g_cap_cur_submit, 0); cap_registries(g_cap_cur_submit, 1);
     uint64_t t2 = now_ns(); nvn_hm_clear(&g_cap_seg, NULL); g_cap_nseg = 0;
     uint32_t *top = malloc((size_t)MAX(n, 1) * 4);
     for (int i = 0; i < n; i++) top[i] = (uint32_t)cap_seg_get(h[i]);

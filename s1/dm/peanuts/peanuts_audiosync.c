@@ -65,11 +65,11 @@ static as_t *g_st[AS_R];
 
 static uint64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 
-void pn_as_frame(uint64_t now_ns, int fps) {
-    if (fps <= 0) fps = 60;
-    atomic_fetch_add_explicit(&g_game_ns, 1000000000ull / (uint64_t)fps, memory_order_relaxed);
+void pn_as_frame_step(uint64_t now_ns, uint64_t step_ns) {
+    atomic_fetch_add_explicit(&g_game_ns, step_ns, memory_order_relaxed);
     atomic_store_explicit(&g_last_frame_ns, now_ns, memory_order_relaxed);
 }
+void pn_as_frame(uint64_t now_ns, int fps) { pn_as_frame_step(now_ns, 1000000000ull / (uint64_t)(fps > 0 ? fps : 60)); }
 
 static double bessel_i0(double x) { double s = 1, t = 1; for (int k = 1; k < 30; k++) { t *= (x / (2 * k)) * (x / (2 * k)); s += t; } return s; }
 static void taps_init(void) {

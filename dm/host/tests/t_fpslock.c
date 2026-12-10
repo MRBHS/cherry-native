@@ -389,7 +389,19 @@ static void half_check(int which) {
     dm_fps_target_set(45, "test"); dm_fps_lock_tick(); assert(dm_fps_target() == 0 && *flag == 0x49 && writes == 5);   // a cap set while running that it cannot hold
 }
 
+// The limiter's schedule (limit_wait_until): a steady 60 waits for each deadline, and a limit raised live (30 to 60) starts a new schedule that waits again
+static void limit_schedule_check(void) {
+    const uint64_t ms = 1000000, p30 = 1000000000ull / 30, p60 = 1000000000ull / 60;
+    uint64_t next = 0, now = 1000 * ms;
+    assert(limit_wait_until(&next, now, p30) == 0 && next == now + p30);   // the first frame: no wait
+    now += 2 * ms; assert(limit_wait_until(&next, now, p30) == now - 2 * ms + p30);   // a quick frame waits for the deadline
+    now = next - p30 + ms;   // 1 ms after that frame, the limit goes up to 60 with the deadline still 32 ms ahead
+    assert(limit_wait_until(&next, now, p60) == 0 && next == now + p60);   // a new schedule
+    for (int i = 0; i < 4; i++) { uint64_t d = next; now += 8 * ms; assert(limit_wait_until(&next, now, p60) == d && next == d + p60); now = d; }   // 120 Hz frames wait to 60
+}
+
 int main(void) {
+    limit_schedule_check();
     for (int i = 0; i < 3; i++) { pid_t p = fork(); assert(p >= 0); if (!p) { half_check(i); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }
     for (int i = 0; i < 3; i++) { pid_t p = fork(); assert(p >= 0); if (!p) { steps_check(i); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }
     sead_rate_check();
@@ -400,5 +412,25 @@ int main(void) {
         if (!p) { check(i); _exit(0); }
         int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     }
+    uint32_t rate = 30, period = 33333;
+    atomic_store(&g_target, 60);
+    atomic_store(&g_fps_limit, 0);
+    dm_fpslocker_rate_start(&rate, &period);
+    rate_pair_tick();
+    assert(rate == 60 && period == 16667);
+    atomic_store(&g_target, 30);
+    rate_pair_tick();
+    assert(rate == 30 && period == 33333);
+    period = 1;
+    atomic_store(&g_target, 60);
+    rate_pair_tick();
+    assert(rate == 30 && period == 1);
+    uint64_t clock_pair;
+    assert(dm_fpslocker_interval(2) == 2);
+    dm_fpslocker_start(&clock_pair, 1);
+    float pair[2];
+    memcpy(pair, &clock_pair, sizeof pair);
+    assert(pair[0] == 1.0f && pair[1] == 1.0f / 60.0f);
+    assert(dm_fpslocker_interval(2) == 1);
     puts("Frame limits: integer/float FPS, milliseconds, vsync copies, floors behind pointers and under the controller's maximum, caps set while running, build gates and overrides, sead's controller at the measured rate (on and off live), the engine's draw-every-other-step flag in an NRO, framework step counts, Unreal's fixed frame rate, Unity's frame rate and Monolith's interval found in any build passed");
 }

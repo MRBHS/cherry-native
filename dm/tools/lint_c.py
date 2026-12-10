@@ -25,6 +25,8 @@ BASELINE = REPO / 'dm' / 'tools' / 'lint_c_baseline.tsv'
 WORKFLOW = '.github/workflows/lint-c.yml'
 LINT_DIRS = ('dm/host', 'dm/gfx')
 SKIP = ('dm/third_party/', 'dm/host/gen/', 'dm/gfx/nvn/include/')   # third-party code, generated headers, the NVN API header
+# The tests are compiled (a test that includes a .c file is how some host code gets analyzed) but their own findings do not count: test code was most of the noise
+TESTS = ('dm/host/tests/', 'dm/gfx/tests/', 'dm/gfx/tex/tests/')
 SOURCES = ('.c', '.m', '.mm', '.cpp')
 DEFAULT_GAME = '010015100B514000'
 
@@ -119,7 +121,7 @@ def parse_diags(text):
         if not m: continue
         path, ln, col, _, msg, checks = m.groups()
         r = rel(path)
-        if not linted(r): continue
+        if not linted(r) or r.startswith(TESTS): continue
         for check in checks.split(','):
             # the compiler's own warnings are the build's to report; a parse error is kept (the file was not fully checked)
             if check.startswith('clang-diagnostic-') and check != 'clang-diagnostic-error': continue

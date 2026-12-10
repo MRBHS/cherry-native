@@ -140,7 +140,7 @@ def landing_pads(img):
     return out
 
 
-def data_blocks(img, text_end, md):
+def data_blocks(img, text_end, md, count_undecodable=None):
     """Sorted [(start, end)] of the data blocks in text [0, text_end) (see the module docstring). md: a capstone AArch64 disassembler"""
     # An NRO's text includes its header: the build ID at +0x40 is arbitrary bytes, not instructions. FFX/X-2's magic_0898_2015.nro has a literal ldr x18 there.
     # Keep the entry branch and MOD0 pointer (+0..+8), but never scan the reserved word or NRO0 header (+8..+0x80), even when this gap is shorter than DATA_MIN.
@@ -155,7 +155,7 @@ def data_blocks(img, text_end, md):
     for s, e in gaps:
         s, e = (s + 3) & ~3, e & ~3
         if e - s < DATA_MIN: continue
-        undecodable = sum(1 for a in range(s, e, 4) if next(md.disasm_lite(bytes(img[a:a + 4]), a), None) is None)
+        undecodable = count_undecodable(s, e) if count_undecodable else sum(1 for a in range(s, e, 4) if next(md.disasm_lite(bytes(img[a:a + 4]), a), None) is None)
         if undecodable * 4 > (e - s) // 4: out.append((s, e))
     return out
 

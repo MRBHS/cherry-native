@@ -4,6 +4,7 @@
 #include "../hle_fs.c"
 #include "../hle_mii.c"
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <zlib.h>
 struct dm_flags g_flag; uint64_t g_t0_ns;
 uint64_t now_ns(void) { return 0; }
@@ -54,10 +55,66 @@ static int shape_ok(const char *path) {
     for (int i = 0; ok && i < 857; i++) { size_t e = 0x6c + 0x58 * (size_t)i; ok = u32(b, e) + u32(b, e + 8) <= (uint64_t)n && u32(b, e + 4) > 0; }
     free(b); return ok;
 }
+// Separate processes exercise each launch-time snapshot with its own pthread_once state.
+static void check_database(const char *root) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/miis.bin", root);
+    unsetenv("DM_MII_DB");
+    for (int variant = 0; variant < 3; variant++) {
+        if (variant) {
+            static const uint8_t header[] = {'D', 'M', 'M', 'I', 'I', '1', 0, 0, 3, 0, 0, 0};
+            FILE *f = fopen(path, "wb");
+            CHECK(f != NULL, "create a Mii snapshot fixture");
+            if (!f) return;
+            mii_charinfo mii;
+            mii_default(&mii, 1, -1);
+            mii.nickname[0] = 'A';
+            int written = fwrite(header, sizeof header, 1, f) == 1;
+            written &= fwrite(&mii, sizeof mii, 1, f) == 1;
+            if (variant == 2) {
+                written &= fwrite(&mii, sizeof mii, 1, f) == 1;  // duplicate create ID
+                mii.create_id[0] ^= 1;
+                mii.hair_type = 255;
+                written &= fwrite(&mii, sizeof mii, 1, f) == 1;
+            }
+            CHECK(!fclose(f) && written && !setenv("DM_MII_DB", path, 1), "write a Mii snapshot");
+        }
+        pid_t child = fork();
+        if (child == 0) {
+            struct { mii_charinfo info; uint32_t source; } records[2];
+            int own = variant == 2, n = -1, index = -1;
+            int ok = h_mii_Count(NULL, 1) == own && h_mii_Count(NULL, 2) == 6
+                  && h_mii_Count(NULL, 3) == 6 + own && !h_mii_Full(NULL);
+            ok &= h_mii_GetE(NULL, &n, records, 2, 3) == RES_OK && n == 2;
+            ok &= records[0].source == (own ? 0 : 1) && records[1].source == 1;
+            ok &= records[own].info.hair_type == (own ? 68 : 33);
+            if (own) {
+                mii_charinfo mii = records[0].info;
+                ok &= mii.nickname[0] == 'A' && h_mii_Index(NULL, &index, &mii) == RES_OK && index == 0;
+                mii.nickname[0] = 'B';
+                ok &= h_mii_Latest(NULL, &mii, 2) == MII_RES_NOT_FOUND && mii.nickname[0] == 'B';
+                ok &= h_mii_Latest(NULL, &mii, 1) == RES_OK && mii.nickname[0] == 'A';
+                ok &= h_mii_Get(NULL, &n, &mii, 0, 1) == RES_OK && n == 0;
+            } else {
+                ok &= h_mii_Index(NULL, &index, &records[0].info) == MII_RES_NOT_FOUND && index == -1;
+            }
+            _exit(ok ? 0 : 1);
+        }
+        int status = 0;
+        int passed = child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        CHECK(passed, variant == 0 ? "unset database keeps the original defaults"
+                   : variant == 1 ? "truncated snapshot exposes no custom records"
+                   : "custom Miis precede defaults, support lookup and refresh, and skip invalid entries");
+    }
+    unsetenv("DM_MII_DB");
+    unlink(path);
+}
+
 int main(void) {
     char root[1024], p[1200];
     snprintf(root, sizeof root, "%s/mii.XXXXXX", getenv("TMPDIR") ?: "/tmp");
     if (!mkdtemp(root)) { perror("mkdtemp"); return 2; }
+    check_database(root);
     snprintf(p, sizeof p, "%s/temp", root); setenv("DM_TEMP", p, 1);
     size_t cache = 0;
     CHECK(h_fs_QuerySysDataCache(&cache, 0x0400000000000849ull) == RES_OK && cache > 0, "the Switch 2's MiiResource has a cache size");

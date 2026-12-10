@@ -91,6 +91,15 @@ class Versions(unittest.TestCase):
         self.assertIn(f'its tables match the profile for {OLD}', said)
         self.same(full, t)
 
+    def test_a_hand_written_fact_of_the_other_versions_shader_keeps_the_targeted_scan(self):   # Tears of the Kingdom 1.0.0: every file was scanned
+        (self.prof / 'shader_facts_manual.tsv').write_text(f'# by hand\n{self.key(T.ps(6))}\t{{"fout":{{"0":"uint"}}}}\n')   # a shader only the new version has
+        self.union()
+        full, _ = self.split('full', [OLD], False)
+        t, said = self.split('targeted', [OLD], True)
+        self.assertIn(f'its tables match the profile for {OLD}', said)
+        self.assertNotIn('not taken', said)
+        self.same(full, t)
+
     def test_without_shader_optional_the_later_version_takes_the_full_scan(self):   # the old version's own shaders are not known to be absent
         self.union(optional=False)
         full, _ = self.split('full', [NEW], False)

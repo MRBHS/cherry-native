@@ -1,0 +1,31 @@
+# Companion packages bundled into the APK (assets/companions/), from https://github.com/igawa6/eden-duo-companions releases (GPL-3.0; package and native module sources in that repository, main at  when pinned, 2026-11-28).
+# One per title whose package lists a build of Asterwake's profile (dm/games/<title>/game.tsv main=). build.gradle -PnxCompanions=<folder of these files> copies them after checking size and sha256; fetch_packages.py downloads them.
+title	tag	file	size	sha256
+0100000000010000	super-mario-odyssey-1.0.0	0100000000010000-SuperMarioOdyssey-1.0.0.dsmod.zip	723311	b5571382663f0b97ac78f0cc7d959f0d78f062dc00b4e288e71bf141960a93fa
+0100000011D90000	pokemon-luminescent-platinum-1.0.2	0100000011D90000-BrilliantDiamondLuminescentPlatinumDS-1.0.2.dsmod.zip	1320934	5f30ffdc468ff57cf65d7e6a0c1ca196181b75444f143494dbeebe0a9565af9a
+010015100B514000	super-mario-bros-wonder-1.0.2	010015100B514000-SuperMarioWonderDS-1.0.2.dsmod.zip	473414	b870fe6bd30f7933becf41207c6e71d3e9d0743dbeb4d13fc6ac145245cbe2f6
+0100152000022000	mario-kart-8-deluxe-1.0.1	0100152000022000-MarioKart8DeluxeDS-1.0.1.dsmod.zip	435595	e98e16e2494ab5da4c081643527c98b84f857ce2c9cb8a82e91f1364d673c8a1
+010018E011D92000	pokemon-shining-pearl-1.0.2	010018E011D92000-ShiningPearlLuminescentPlatinumDS-1.0.2.dsmod.zip	1320964	bcdae397763ffc332785aca213deb6f67085bc62bb70cd869035794931b2dfe8
+01001F5010DFA000	pokemon-legends-arceus-1.0.0	01001F5010DFA000-PokemonLegendsArceus-1.0.0.dsmod.zip	870094	74e98e603d9a68300e6ff88e33344627dcfb640231db4c4a422a88e4821ac138
+01002DA013484000	skyward-sword-hd-1.0.0	01002DA013484000-SkywardSwordHD-1.0.0.dsmod.zip	658963	6e047d4a169b5ccee16630104310b37c9b428abc75e7e137d820790b7f593cdf
+01002E7016C46000	cult-of-the-lamb-1.1.0	01002E7016C46000-CultOfTheLambDS-1.1.0.dsmod.zip	1206250	547c58de9f335835aee609b1c7cf0745146d0786586001b57cb2beb344524b0c
+01005270232F2000	octopath-traveler-0-1.0.0	01005270232F2000-OctopathTraveler0DS-1.0.0.dsmod.zip	1613879	8248a934d0fa32fd6161fc5cbff0de0aa7bddb637482d99dcb2d6264a809c311
+010055D009F78000	fire-emblem-three-houses-1.0.3	010055D009F78000-FireEmblemThreeHousesDS-1.0.3.dsmod.zip	1021864	12aa9c6b88e75f5524a4944971a1dbf25fec0e9304bad3194ab68bf888015e40
+01005CA01580E000	persona5royal-1.1.0	01005CA01580E000-Persona5RoyalDS-1.1.0.dsmod.zip	1195030	2588ca6bfcc6cb8e9daea5be4ea2f1eadcf8890867b639ed2d44c3290a0d5d0a
+0100606026F12000	final-fantasy-resonance-1.0.2	0100606026F12000-FinalFantasyResonance-1.0.2.dsmod.zip	983144	3b86e1bed23e09cec25322337db215ffe49ccc2237d38e334ba2c30b41d4445a
+01006B601380E000	kirbys-return-to-dream-land-deluxe-1.0.0	01006B601380E000-KirbysReturnToDreamLandDeluxe-1.0.0.dsmod.zip	2616033	5491721110a485b9b44c888e0c527276b2e0575359a9a7b31548492655a6483f
+01006BB00C6F0000	links-awakening-1.0.0	01006BB00C6F0000-LinkAwakeningDS-1.0.0.dsmod.zip	56115	1c14a7bba8ab6217c5d939b648316254f1492ce86739aa216f9cc8fb59ec0e28
+01006F8002326000	animal-crossing-new-horizons-1.0.0	01006F8002326000-AnimalCrossingNH-1.0.0.dsmod.zip	1609497	a08eab2a6e6c2dedf9bc27c864d09a3550cc1df47f661b2e973cc09551a606f1
+01007EF00011E000	breath-of-the-wild-1.1.0	01007EF00011E000-BreathOfTheWild-1.1.0.dsmod.zip	2999017	d15996f09ea850fe406d94545d530c61b6bc66680b36efe96578d13367ff998b
+01008CF01BAAC000	echoes-of-wisdom-1.0.2	01008CF01BAAC000-EchoesOfWisdom-1.0.2.dsmod.zip	1645975	aa2728411b82d19e6ae84d1a581ddf1a26ef3e787a70d8a691f6670e4a9b323f
+010093801237C000	metroid-dread-1.0.0	010093801237C000-MetroidDreadDS-1.0.0.dsmod.zip	808610	055ca07adc38cb40054dc677ee2953cdd6427f76c6286acebbc6cb4acd0c844a
+010099A00BC1E000	resident-evil-4-1.0.0	010099A00BC1E000-ResidentEvil4-1.0.0.dsmod.zip	1335210	5c50a8f283b8f746f24d734fa9639598e404ee487d5279ffdb93dde627ec7d62
+0100A0F00DA68000	monster-sanctuary-1.0.0	0100A0F00DA68000-MonsterSanctuary-1.0.0.dsmod.zip	894300	dfc696db538b1e32a53e5508489b05928a297514dcbc12c8cb2dde8f5a246631
+0100A6301214E000	fire-emblem-engage-1.0.0	0100A6301214E000-FireEmblemEngageDS-1.0.0.dsmod.zip	966871	7741a0215c0f469361def9a31878a2588deed164b0a923b215cb21c1459a9751
+0100B63016916000	my-time-at-sandrock-1.0.0	0100B63016916000-MyTimeAtSandrock-1.0.0.dsmod.zip	1194246	a1623a0884d51c3abc0e2cd9204d3a18727bdfb55fa98c5553655b93cfa21996
+0100BA4026E94000	castlevania-belmonts-curse-1.0.0	0100BA4026E94000-BelmontsCurse-1.0.0.dsmod.zip	1493927	51859c6ea9906c61bee4d718727abedae0b5852713ca1fda835a1f9172427237
+0100C2901153C000	yoru-tomosu-1.0.0	0100C2901153C000-YoruTomosu-1.0.0.dsmod.zip	254548	26475edc091263f32418230f937aa530f6f9bda2b88659fb4d976c9fc5749fb3
+0100C510166F0000	chained-echoes-1.0.0	0100C510166F0000-ChainedEchoesDS-1.0.0.dsmod.zip	1422648	0afe2e08cec91141c119553adcbd5440fe02c9cafb45b9a466a7906b35186aa9
+0100F2C0115B6000	tears-of-the-kingdom-1.0.0	0100F2C0115B6000-TearsOfTheKingdom-1.0.0.dsmod.zip	160211	0eec800ea95c6cde64e6fe407c25bdfbdd640469d08c6652ac5c210fac134267
+0100F43008C44000	pokemon-legends-z-a-1.0.0	0100F43008C44000-PokemonLegendsZA-1.0.0.dsmod.zip	4773898	827a61df8b71fddb5a7afe39960838d784019acb990187106620b26546d8350c
+0100F9F00C696000	crash-team-racing-nitro-fueled-1.0.0	0100F9F00C696000-CrashTeamRacingNitroFueledDS-1.0.0.dsmod.zip	321906	3fc0392e64e99ec7427414732837b484c7792d480d2fa70309f86e280e38913f

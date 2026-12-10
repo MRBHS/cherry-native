@@ -414,7 +414,7 @@ public final class GamePage {
         FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(PUi.dp(a, PANEL_DP), ViewGroup.LayoutParams.MATCH_PARENT);
         frame.addView(side, at + 1, sp);
         scroll.setOnApplyWindowInsetsListener((v, in) -> {   // Ui.page's gutter and width (its game page's: 1040 dp), the game in its left part
-            Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            Insets i = dev.nxnative.android.Compat.barsCutout(in);
             int w = a.getResources().getDisplayMetrics().widthPixels;
             int gutter = PUi.dp(a, a.getResources().getConfiguration().screenWidthDp < 360 ? 16 : 20);
             int edge = Math.max(gutter, (w - i.left - i.right - PUi.dp(a, 1040)) / 2);
@@ -450,11 +450,15 @@ public final class GamePage {
         frame.addView(bar, lp);
         View.OnAttachStateChangeListener gone = new View.OnAttachStateChangeListener() {   // the page drawn again (another area, Back): the bar goes with it
             @Override public void onViewAttachedToWindow(View v) {}
-            @Override public void onViewDetachedFromWindow(View v) { if (bar.getParent() == frame) frame.removeView(bar); }
+            @Override public void onViewDetachedFromWindow(View v) {
+                // Not at once: when the whole window goes (a fold or unfold makes the activity again) the frame is walking its children, and one taken away there ended the app
+                bar.setVisibility(View.GONE);
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> { if (bar.getParent() == frame) frame.removeView(bar); });
+            }
         };
         pane.addOnAttachStateChangeListener(gone);
         bar.setOnApplyWindowInsetsListener((v, in) -> {   // above the system's own bar at the bottom
-            Insets i = in.getInsets(WindowInsets.Type.systemBars());
+            Insets i = dev.nxnative.android.Compat.bars(in);
             v.setPadding(p16, PUi.dp(a, 10), p16, PUi.dp(a, 14) + i.bottom);
             return in;
         });

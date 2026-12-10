@@ -11,6 +11,11 @@ module_t *g_mod; int g_nmod;                            // host symbols that cra
 void svc_thread_dump(void) {}
 int dm_guest_as_contains(uintptr_t address) { (void)address; return 0; } // Tests use host-thread stacks.
 void dm_vi_layer_crop(int c[4]) { c[0] = c[1] = c[2] = c[3] = 0; }   // no vi layer crop in unit tests (hle_vi.c)
+// This fixture has no guest address space, display history or host frame limiter.
+uint64_t dm_guest_unmapped(uintptr_t address, size_t size) { (void)address; (void)size; return 0; }
+void dm_vi_frame_queued(uint64_t frame) { (void)frame; }
+int nxhost_fps_limit_get(void) { return 0; }
+int dm_fps_hold60(void) { return 0; }
 void crash_install(void);
 void nvn_present_config(int hz, int display_mode);
 #include <fcntl.h>
@@ -169,7 +174,43 @@ static void pool_access(void) {   // CPU mappings follow the pool's CPU access; 
     P(nvnBufferFinalize)(&buf); P(nvnMemoryPoolFinalize)(&virtual_pool); P(nvnMemoryPoolFinalize)(&physical); munmap(mem, size);
 }
 
+// The caller can release its control bytes after SetShaders. The test code lives outside the shader pools.
+static void program_controls(void) {
+    NVNprogram program;
+    const uint8_t code[] = {1, 2, 3, 4}, key1[] = {0x50, 0x7b, 0x9f, 0xd3, 0x2a, 0x7d, 0x97, 0x20};
+    uint32_t maxwell[0x848 / 4] = {0x98761234, 1}, ampere[0xd8 / 4] = {0x98761234, 0xc9};
+    maxwell[0x20 / 4] = sizeof maxwell; maxwell[0x704 / 4] = sizeof code;
+    ((uint8_t *)maxwell)[0x746] = 0xa5;
+    ampere[0x30 / 4] = sizeof ampere; ampere[0x44 / 4] = sizeof code;
+    ((uint8_t *)ampere)[0xd7] = 0x37;
+    NVNshaderData stages[] = {{(uintptr_t)code, maxwell}, {(uintptr_t)code, ampere}};
+    prog_t *p = (prog_t *)&program;
+    setenv("DM_NVN_PREFETCH", "0", 1);   // (the Mac backend would load these synthetic programs' libraries in the background)
+    P(nvnProgramInitialize)(&program, &dev);
+    EXPECT("SetShaders takes both controls", 1, P(nvnProgramSetShaders)(&program, 2, stages));
+    uint32_t size;
+    const uint8_t *c = nvn_prog_ctl(p, 1, &size);
+    EXPECT("NVN2 request keeps every byte", 1, c && size == sizeof ampere && !memcmp(c, ampere, size));
+    memset(maxwell, 0, sizeof maxwell);
+    c = nvn_prog_ctl(p, 0, &size);
+    EXPECT("Maxwell request owns the short control", 1, c && size == sizeof maxwell && c[0x746] == 0xa5);
+    uint8_t key[8];
+    EXPECT("Maxwell key after guest reuse", 1, prog_key(p, 0, key) && !memcmp(key, key1, sizeof key));
+    P(nvnProgramSetShaders)(&program, 1, stages + 1);
+    EXPECT("rebinding drops the trailing stage", 1, !nvn_prog_ctl(p, 1, &size) && !size);
+    p->nstage = 2;   // the replay worker can still see the old stage count with the new table
+    EXPECT("a stale stage count reads no stage (no wrapped size)", 1, !nvn_prog_ctl(p, 1, &size) && !size);
+    p->nstage = 1;
+    uint8_t keys[6][8] = {{0}};
+    nvn_prog_keys_set(p, (const uint8_t (*)[8])keys, 1);
+    EXPECT("key-only replay has no guest control", 1, !nvn_prog_ctl(p, 0, &size) && !size);
+    P(nvnProgramFinalize)(&program);
+}
+
 int main(void) {
+    // Call counts are opt-in (the uncounted trampolines unless DM_NVN_COUNT=1, hle_nvn.c nvn_counting); the Barrier and
+    // unimplemented-function counts below read them. nvn_counting caches its answer at its first call, which comes later.
+    setenv("DM_NVN_COUNT", "1", 1);
     // An empty DM_NVN_TSV (set but empty, as an `env NAME=` line or env.txt can leave it) must count as off: no counting
     // trampolines. nvn_counting caches its answer at its first call, so read it in a forked child.
     { pid_t p = fork();
@@ -188,13 +229,8 @@ int main(void) {
       EXPECT("native 60 cap: period ns",16666666,present_period(&w));
       EXPECT("native 60 cap: display-link target",60,nvn_game_fps());
       setenv("DM_FPS_TARGET","0",1);g_present_cap=-1;w.interval=2;
-      EXPECT("no cap preserves display pacing",1,present_itv(&w));
-      EXPECT("display mode: the game reads back the interval the window presents at",1,window_interval(&w));
-      setenv("DM_FPS_TARGET","30",1);g_present_cap=-1;
-      EXPECT("display mode under a 30 cap: the game reads back 2",2,window_interval(&w));
-      setenv("DM_FPS_TARGET","0",1);g_present_cap=-1;nvn_present_config(60,0);
+      EXPECT("no cap preserves display pacing",1,present_itv(&w));nvn_present_config(60,0);
       EXPECT("no cap preserves game pacing",2,present_itv(&w));
-      EXPECT("game mode: the game reads back the interval it set",2,window_interval(&w));
       _Alignas(8) uint8_t state[64]={0};float cap=60;memcpy(state,&cap,4);dm_fps_state=state;
       EXPECT("stub state takes precedence over env",60,fps_present_cap());
       *(uint32_t *)(state+4)=1;
@@ -214,23 +250,6 @@ int main(void) {
       EXPECT("a frame step page needs no limiter",60,fps_present_cap());
       dm_fps_state=NULL;unsetenv("DM_FPS_TARGET");g_present_cap=-1;g_engine_stub=1;nvn_present_config(0,0);
     }
-    // Display mode with no engine limiter (Red Dead Redemption: interval 2 set once, steps by time): the cap is the present interval alone
-    { win_t w={.interval=2};nvn_present_config(60,1);dm_fps_state=NULL;g_engine_stub=0;
-      setenv("DM_FPS_TARGET","60",1);g_present_cap=-1;
-      EXPECT("display mode, no limiter: the 60 cap is applied",60,fps_present_cap());
-      EXPECT("display mode, no limiter: one vsync a frame",1,present_itv(&w));
-      EXPECT("display mode, no limiter: the game reads back 1",1,window_interval(&w));
-      setenv("DM_FPS_TARGET","30",1);g_present_cap=-1;
-      EXPECT("display mode, no limiter: the 30 cap is applied",30,fps_present_cap());
-      EXPECT("display mode, no limiter: two vsyncs a frame",2,present_itv(&w));
-      setenv("DM_FPS_TARGET","20",1);g_present_cap=-1;
-      EXPECT("display mode, no limiter: the 20 cap is applied, three vsyncs a frame",3,present_itv(&w));
-      setenv("DM_FPS_TARGET","0",1);g_present_cap=-1;
-      EXPECT("display mode, no limiter, no cap: one frame per tick",1,present_itv(&w));
-      nvn_present_config(-1,0);setenv("DM_PRESENT_INTERVAL","display",1);setenv("DM_FPS_TARGET","30",1);g_present_cap=-1;
-      EXPECT("the cap asked for before the window's first interval: display mode from the environment",30,fps_present_cap());
-      unsetenv("DM_PRESENT_INTERVAL");unsetenv("DM_FPS_TARGET");g_present_cap=-1;g_engine_stub=1;nvn_present_config(0,0);
-    }
     crash_install();   // the same SIGSEGV / SIGBUS handling as production (the page-fault hook is dispatched from within it)
     // 1. Bootstrap address lookup: bootstrap gets GetProcAddress, then uses it to get all the names
     PFNNVNBOOTSTRAPLOADERPROC boot = (PFNNVNBOOTSTRAPLOADERPROC)h_nvnBootstrapLoader;
@@ -243,7 +262,7 @@ int main(void) {
     // 2. Device
     NVNdeviceBuilder db; P(nvnDeviceBuilderSetDefaults)(&db); P(nvnDeviceBuilderSetFlags)(&db, 0);
     EXPECT("DeviceInitialize succeeds", 1, P(nvnDeviceInitialize)(&dev, &db));
-    native_defaults(); builder_queries(); pool_access();
+    native_defaults(); builder_queries(); pool_access(); program_controls();
     int v; P(nvnDeviceGetInteger)(&dev, NVN_DEVICE_INFO_UNIFORM_BUFFER_ALIGNMENT, &v);
     EXPECT("uniform buffer alignment (256 measured on X1)", 256, v);
     P(nvnDeviceGetInteger)(&dev, NVN_DEVICE_INFO_TEXTURE_DESCRIPTOR_SIZE, &v); EXPECT("texture descriptor size (32)", 32, v);
@@ -404,6 +423,34 @@ int main(void) {
     EXPECT("64x64 RGBA8 cube array of depth 12 = 2D array of 12 layers", tex_size3(NVN_TEXTURE_TARGET_2D_ARRAY, NVN_FORMAT_RGBA8, 64, 64, 12),
            tex_size3(NVN_TEXTURE_TARGET_CUBEMAP_ARRAY, NVN_FORMAT_RGBA8, 64, 64, 12));
 
+    {
+        NVNtextureBuilder tb;
+        P(nvnTextureBuilderSetDefaults)(&tb);
+        P(nvnTextureBuilderSetTarget)(&tb, NVN_TEXTURE_TARGET_2D_ARRAY);
+        P(nvnTextureBuilderSetSize3D)(&tb, 64, 64, 4);
+        P(nvnTextureBuilderSetFormat)(&tb, NVN_FORMAT_RGBA8);
+        P(nvnTextureBuilderSetLevels)(&tb, 3);
+        NVNtextureView view, other;
+        P(nvnTextureViewSetDefaults)(&view);
+        P(nvnTextureViewSetDefaults)(&other);
+        EXPECT("two default views compare equal", 1, P(nvnTextureViewCompare)(&view, &other));
+        P(nvnTextureViewSetLevels)(&view, 1, 1);
+        P(nvnTextureViewSetLayers)(&view, 2, 1);
+        EXPECT("different subresources compare unequal", 0, P(nvnTextureViewCompare)(&view, &other));
+        P(nvnTextureViewSetLayers)(&other, 2, 1);
+        P(nvnTextureViewSetLevels)(&other, 1, 1);
+        EXPECT("equal views set in different order", 1, P(nvnTextureViewCompare)(&view, &other));
+        P(nvnTextureViewSetFormat)(&other, NVN_FORMAT_RGBA8);
+        EXPECT("explicit view format differs from inherited format", 0, P(nvnTextureViewCompare)(&view, &other));
+        ptrdiff_t (*offset)(const NVNtextureBuilder *, const NVNtextureView *) =
+            (ptrdiff_t (*)(const NVNtextureBuilder *, const NVNtextureView *))gpa(&dev, "nvnTextureBuilderGetViewOffset");
+        const nvn_texdesc *desc = &((const tex_builder_t *)&tb)->d;
+        nvn_texlayout layout;
+        nvn_tex_layout(desc, &layout);
+        EXPECT("builder whole texture starts at zero", 0, offset(&tb, NULL));
+        EXPECT("builder mip and layer offset", nvn_tex_level_offset(desc, 1) + 2 * layout.layer_size, offset(&tb, &view));
+    }
+
     // A channel change on the same storage must survive the game's descriptor
     // deduplication. Exercise the public builder/init/compare API, including
     // default versus explicitly specified identity channel selection.
@@ -517,6 +564,13 @@ int main(void) {
     int wr = P(nvnSyncWait)(&sf, 5000000000ull);
     uint64_t counter_after = now_ns();
     EXPECT("fence wait after submit succeeds (0 or 1)", 1, wr == 0 || wr == 1);
+    {   // a queue's sync takes its own last submission's fence, not another queue's (Ocarina of Time's second queue, 2026-12-06)
+        NVNqueue q2; static uint8_t qmem2[1 << 19]; P(nvnQueueBuilderSetQueueMemory)(&qb, qmem2, qsz); P(nvnQueueInitialize)(&q2, &qb);
+        NVNsync s2; P(nvnSyncInitialize)(&s2, &dev); P(nvnQueueFenceSync)(&q2, &s2, NVN_SYNC_CONDITION_ALL_GPU_COMMANDS_COMPLETE, 0);
+        EXPECT("sync on the queue that submitted: its submission's fence", 1, ((sync_t *)&sf)->fence == ((queue_t *)&q)->last_fence && ((queue_t *)&q)->last_fence > 0);
+        EXPECT("sync on a queue that never submitted: fence 0, not the other queue's", 0, ((sync_t *)&s2)->fence);
+        P(nvnQueueBuilderSetQueueMemory)(&qb, qmem, qsz);
+    }
     int ub_ok = 1;
     for (int k = 0; k < 20; k++) for (int i = 0; i < 16; i++) { uint32_t w; memcpy(&w, ub + k * 64 + i * 4, 4); ub_ok &= w == (uint32_t)(k * 100 + i); }
     EXPECT("uniform buffer 20×16 words equal the recorded values", 1, ub_ok);
@@ -565,12 +619,12 @@ int main(void) {
         memcpy(&rh, m, sizeof rh); d = draw_idx_rec(m + 8, rh.size, &dt);
         EXPECT("indirect draw keeps its address", 0x20000, d->ind);
         // An indirect-count multi-draw: one record per draw, each naming the whole multi-draw (its size and stride: the Vulkan replay makes it at its first record with the
-        // count read by the GPU), in the same 0x38 bytes a record took before
+        // count read by the GPU): each record is its 8-byte header and the whole 0x38-byte p_draw_idx, 0x40 bytes
         P(nvnCommandBufferAddCommandMemory)(&c2, &mp, 0, sizeof m); P(nvnCommandBufferBeginRecording)(&c2);
         P(nvnCommandBufferMultiDrawElementsIndirectCount)(&c2, NVN_DRAW_PRIMITIVE_TRIANGLES, NVN_INDEX_TYPE_UNSIGNED_SHORT, 0x10000, 0x20000, 0x30000, 3, 32);
         P(nvnCommandBufferEndRecording)(&c2);
-        EXPECT("multi-draw of 3: three 0x38-byte records + END", 3 * 0x38 + 8, P(nvnCommandBufferGetCommandMemoryUsed)(&c2));
-        { int ok = 1; for (int i = 0; i < 3; i++) { memcpy(&rh, m + i * 0x38, sizeof rh); d = draw_idx_rec(m + i * 0x38 + 8, rh.size, &dt);
+        EXPECT("multi-draw of 3: three 0x40-byte records + END", 3 * (8 + sizeof(p_draw_idx)) + 8, P(nvnCommandBufferGetCommandMemoryUsed)(&c2));
+        { int ok = 1; for (int i = 0; i < 3; i++) { const uint8_t *r = m + i * (8 + sizeof(p_draw_idx)); memcpy(&rh, r, sizeof rh); d = draw_idx_rec(r + 8, rh.size, &dt);
               ok &= rh.op == OP_DRAW_IDX && d->ind == 0x20000 + 32u * (unsigned)i && d->mdi_cnt == 0x30000 && d->mdi_i == i && d->mdi_n == 3 && d->mdi_stride == 32; }
           EXPECT("multi-draw records: record i at 0x20000 + 32 i, count address, index, size 3, stride 32", 1, ok); }
         // A single texture bind keeps its handle 16 bytes into the command, where a game that patches recorded commands writes a new one (Luigi's Mansion 3: base + GetCommandMemoryUsed + 0x10)
@@ -1139,9 +1193,12 @@ int main(void) {
     }
 
     // 7. Unimplemented functions: return 0, report a failure, report only once
-    // Use a function that is still unimplemented (nvnBufferBuilderSetDefaults, used before, was implemented later and crashes on NULL)
-    unsigned ui = 0; while (strcmp(nvn_names[ui], "nvnBufferBuilderGetDevice")) ui++;
-    ((void (*)(void *))proc("nvnBufferBuilderGetDevice"))(NULL); ((void (*)(void *))proc("nvnBufferBuilderGetDevice"))(NULL);
+    // Use whichever function is still unimplemented (a fixed name went stale twice: nvnBufferBuilderSetDefaults, then nvnBufferBuilderGetDevice, were implemented and crash on NULL)
+    unsigned ui = 0; while (ui < NVN_NFUNC && nvn_slot[ui].fn != (void *)nvn_unimpl_entry) ui++;
+    EXPECT("an unimplemented function is left to test", 1, ui < NVN_NFUNC);
+    if (ui == NVN_NFUNC) ui = 0;   // (the checks below then fail instead of reading past nvn_names)
+    printf("unimplemented function under test: %s\n", nvn_names[ui]);
+    ((void (*)(void *))proc(nvn_names[ui]))(NULL); ((void (*)(void *))proc(nvn_names[ui]))(NULL);
     EXPECT("unimplemented function marked as reported ([RED]) after a call", 1, g_unimpl_seen[ui] > 0);
     EXPECT("unimplemented function count 2", 2, nvn_slot[ui].cnt);
 

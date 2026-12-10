@@ -1420,7 +1420,7 @@
     <string name="settings_touch_look">屏幕控制外观</string>
     <string name="settings_panel_look">游戏内面板外观</string>
     <string name="settings_player_one_away">所选手柄（未连接）</string>
-    <string name="about_based_on">Based on Banana Native, Peanuts Native, Swap2-Native, Anka Native and other projects</string>
+    <string name="about_based_on">Engine: Asterwake 1.0.13 (GPL-3.0). Based on Banana Native, Peanuts Native, Swap2-Native, Anka Native and other projects</string>
     <string name="about_what">Plays your own Switch games natively on this device.</string>
     <string name="about_made_by">Made by</string>
     <string name="about_credits">Credits</string>

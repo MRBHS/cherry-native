@@ -1,7 +1,7 @@
 """Earlier rewriter files of identical output (dm/tools/rewriter_equiv, scripts/pack_android.py EQUIV): a pack whose code key was made with one counts as up to
 date, in pack_android.py (rewrite_keys: the module is kept, not rewritten) and in the launcher (RewriteKey.java with android/app/src/jvmtest's RewriteKeyJvmTest:
 the same keys, so Home shows no "other tools" chip); unrelated bytes are refused. Also checks the folder's files: each an earlier version of a REWRITER file,
-named <file>.<commit>.
+named for its audited reference and commit, or the exact replacement SHA-256.
 The key hashes game.tsv's build rows only (pack_android.py ROWS, build_rows: the part the rewriter reads); a key of the earlier formula (the whole game.tsv) counts
 with the profile's game.tsv or with the pack's copy when that copy's build rows are the profile's (Formula): a pack whose game.tsv differs only in other rows is
 accepted, a differing build row, rewriter file, module or patches.py is refused, a pack without game.tsv is judged as before. The JVM part is skipped without a JDK."""
@@ -33,10 +33,10 @@ def key_with(tree, files, src, gdir, game_tsv=None, v1=False):   # the key over 
     return h.hexdigest() + ' target=android'
 
 
-def java_keys(t, tree, mod, pack_game=None):   # RewriteKey.keys on the JVM (RewriteKeyJvmTest)
+def java_keys(t, tree, mod, pack_game=None, profile=None):   # RewriteKey.keys on the JVM (RewriteKeyJvmTest); profile: a generated profile's folder (RewriteKey.withProfile)
     classes = t / 'classes'
     if not classes.is_dir(): subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(classes), str(SRC), str(TEST)], check=True, capture_output=True, text=True)
-    r = subprocess.run(['java', *([f'-Dpack.game={pack_game}'] if pack_game else []), '-cp', str(classes), 'dev.nxnative.android.RewriteKeyJvmTest', str(tree), str(mod),
+    r = subprocess.run(['java', *([f'-Dpack.game={pack_game}'] if pack_game else []), *([f'-Dprofile.dir={profile}'] if profile else []), '-cp', str(classes), 'dev.nxnative.android.RewriteKeyJvmTest', str(tree), str(mod),
                         f'dm/games/{GAME}/', 'main', *pack_android.REWRITER], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return r.stdout.split('\n')[:-1]
@@ -48,9 +48,11 @@ class Tree(unittest.TestCase):   # a tree of rewriter files (two with earlier eq
         self.tree = self.t / 'tree'
         tools = self.tree / 'dm/tools'; (tools / 'rewriter_equiv').mkdir(parents=True)
         for f in pack_android.REWRITER: (tools / f).write_bytes(b'current ' + f.encode())
-        (tools / 'rewriter_equiv/patch_nso.py.aaaaaaaaaaaa').write_bytes(b'old patch_nso')
-        (tools / 'rewriter_equiv/nso.py.bbbbbbbbbbbb').write_bytes(b'old nso')
-        (tools / 'rewriter_equiv/README').write_bytes(b'not a rewriter file')   # no <file>.<commit> of a REWRITER file: ignored
+        for name, commit, old in [('patch_nso.py', 'aaaaaaaaaaaa', b'old patch_nso'), ('nso.py', 'bbbbbbbbbbbb', b'old nso')]:
+            digest = hashlib.sha256((tools / name).read_bytes()).hexdigest()
+            (tools / 'rewriter_equiv' / f'{name}.{digest}.{commit}').write_bytes(old)
+        (tools / 'rewriter_equiv/patch_nso.py.aaaaaaaaaaaa').write_bytes(b'unpinned alias')
+        (tools / 'rewriter_equiv/README').write_bytes(b'not a rewriter file')   # unrelated file: ignored
         self.gdir = self.tree / 'dm/games' / GAME; self.gdir.mkdir(parents=True)
         (self.gdir / 'game.tsv').write_text('name\tTest\n'); (self.gdir / 'patches.py').write_text('# patches\n')
         self.mod = self.t / 'main'; self.mod.write_bytes(bytes(range(256)) * 300)
@@ -82,7 +84,7 @@ class Equiv(Tree):
         out = self.t / 'pack'; out.mkdir()
         (out / 'main.patched.bin').write_bytes(b'code')
         (out / 'main.android.key').write_text(key_with(self.tree, self.swap('patch_nso.py', b'old patch_nso'), self.mod, self.gdir) + '\n')
-        pack_android.rewrite(sys.executable, {'main': self.mod}, out, 1, types.SimpleNamespace(dir=self.gdir, id=GAME))
+        pack_android.rewrite(sys.executable, {'main': self.mod}, out, 1, pack_android.game.Game(self.gdir))
         self.assertEqual((out / 'main.patched.bin').read_bytes(), b'code')   # kept: no rewrite ran
 
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -92,6 +94,22 @@ class Equiv(Tree):
         self.assertEqual(jk[0], self.py_keys()[0])
         self.assertIn(key_with(self.tree, self.swap('patch_nso.py', b'old patch_nso'), self.mod, self.gdir), jk)
         self.assertNotIn(key_with(self.tree, self.swap('patch_nso.py', b'unrelated bytes'), self.mod, self.gdir), jk)
+
+    def test_exact_replacement_keeps_the_first_key(self):
+        name = 'patch_nso.py'
+        expected = pack_android.rewrite_keys(self.mod, pack_android.game.Game(self.gdir))
+        old = (self.tree/'dm/tools'/name).read_bytes()
+        new = old + b' replacement'
+        (self.tree/'dm/tools'/name).write_bytes(new)
+        (pack_android.EQUIV/(name + '.' + hashlib.sha256(new).hexdigest())).write_bytes(old)
+        g = pack_android.game.Game(self.gdir)
+        self.assertEqual(pack_android.rewrite_keys(self.mod, g), expected)
+        if shutil.which('javac'): self.assertEqual(java_keys(self.t, self.tree, self.mod), expected)
+        (self.tree/'dm/tools'/name).write_bytes(new + b' later change')
+        updated = pack_android.rewrite_keys(self.mod, g)
+        self.assertTrue(set(expected).isdisjoint(updated))
+        if shutil.which('javac'): self.assertEqual(java_keys(self.t, self.tree, self.mod), updated)
+
 
 
 PROFILE = 'name\tTest\nbuild\tv1\t1.0.0\tmain=aa\tsdk=bb\nmodules\tmain sdk\ngpu_timestamps\tsegment\n'
@@ -151,7 +169,7 @@ class Formula(Tree):
         old = PROFILE.replace('segment', 'none')
         (self.pack / 'main.patched.bin').write_bytes(b'code'); (self.pack / 'game.tsv').write_text(old)
         (self.pack / 'main.android.key').write_text(self.old_key(old) + '\n')
-        g = types.SimpleNamespace(dir=self.gdir, id=GAME)
+        g = pack_android.game.Game(self.gdir)
         pack_android.upgrade_keys({'main': self.mod}, self.pack, g)
         self.assertEqual((self.pack / 'main.android.key').read_text().strip(), pack_android.rewrite_key(self.mod, g))
         (self.pack / 'main.android.key').write_text(self.old_key(old) + '\n')
@@ -161,19 +179,47 @@ class Formula(Tree):
 
     def test_upgrade_leaves_other_keys(self):
         (self.pack / 'main.android.key').write_text('other target=android\n')
-        pack_android.upgrade_keys({'main': self.mod}, self.pack, types.SimpleNamespace(dir=self.gdir, id=GAME))
+        pack_android.upgrade_keys({'main': self.mod}, self.pack, pack_android.game.Game(self.gdir))
         self.assertEqual((self.pack / 'main.android.key').read_text(), 'other target=android\n')
+
+
+@unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
+class Generated(Tree):
+    """An imported build's generated profile (DM_GAMES_DIR/<title>): pack_android.py keys its pack with that folder's game.tsv and patches.py (none), while the APK
+    carries every curated profile's patches.py, without game.tsv, for titles it does not run (2026-11-27: Metroid Dread imported from an NSP, its fresh pack's
+    code called "made by other tools" at every Prepare). The launcher's keys for that pack (RewriteKey.withProfile) are pack_android.py's"""
+    def setUp(self):
+        super().setUp()
+        (self.gdir / 'game.tsv').unlink()   # the APK has no game.tsv for a title it does not run, only its patches.py
+        self.prof = self.t / 'generated' / GAME; self.prof.mkdir(parents=True)
+        (self.prof / 'game.tsv').write_text('# Provisional game profile\n' + PROFILE + 'provisional\t1\n')
+
+    def test_no_patches_in_the_profile(self):
+        py = pack_android.rewrite_keys(self.mod, types.SimpleNamespace(dir=self.prof))
+        self.assertEqual(java_keys(self.t, self.tree, self.mod, profile=self.prof), py)
+
+    def test_patches_in_the_profile(self):
+        (self.prof / 'patches.py').write_text('# the generated profile\'s own patches\n')
+        py = pack_android.rewrite_keys(self.mod, types.SimpleNamespace(dir=self.prof))
+        self.assertEqual(java_keys(self.t, self.tree, self.mod, profile=self.prof), py)
 
 
 class Folder(unittest.TestCase):
     def test_files(self):
         d = REPO / 'dm/tools/rewriter_equiv'
         for p in d.iterdir():
-            m = re.fullmatch(r'(.+)\.([0-9a-f]{7,40})', p.name)
-            self.assertIsNotNone(m, f'{p.name}: not <REWRITER file>.<commit>')
+            name, suffix = p.name.rsplit('.', 1)
+            if len(suffix) == 64:
+                self.assertIn(name, pack_android.REWRITER)
+                self.assertEqual(suffix, hashlib.sha256((REPO / 'dm/tools' / name).read_bytes()).hexdigest())
+                continue
+            m = re.fullmatch(r'(.+)\.([0-9a-f]{64})\.([0-9a-f]{7,40})', p.name)
+            self.assertIsNotNone(m, f'{p.name}: not <REWRITER file>.<reference SHA-256>.<commit>')
             self.assertIn(m.group(1), pack_android.REWRITER, p.name)
+            reference = pack_android.canonical(d.parent / m.group(1), d)
+            self.assertEqual(m.group(2), hashlib.sha256(reference).hexdigest())
             self.assertNotEqual(p.read_bytes(), (REPO / 'dm/tools' / m.group(1)).read_bytes(), f'{p.name} is the current file')
-            r = subprocess.run(['git', '-C', str(REPO), 'show', f'{m.group(2)}:dm/tools/{m.group(1)}'], capture_output=True)
+            r = subprocess.run(['git', '-C', str(REPO), 'show', f'{m.group(3)}:dm/tools/{m.group(1)}'], capture_output=True)
             if r.returncode == 0: self.assertEqual(r.stdout, p.read_bytes(), f'{p.name} is not that commit\'s {m.group(1)}')
 
 

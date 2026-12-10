@@ -537,7 +537,7 @@ static void changed_load(void) {
     fclose(f);
     if (strcasecmp(bid, g_main_mod->build_id)) { LOG("[RED] cheats: %s is for build %s, not main's %s: code writes are refused", p, bid, g_main_mod->build_id); g_nchanged = 0; return; }
     g_changed_state = 1;
-    LOG("cheats: %d runs of text words the rewriter changed or moved (code writes into them are refused)", g_nchanged);
+    LOGQ(misc, "cheats: %d runs of text words the rewriter changed or moved (code writes into them are refused)", g_nchanged);
 }
 
 // The first changed run that [off, off + len) overlaps, or -1 (the runs are sorted and never overlap each other)
@@ -718,7 +718,7 @@ static int region_ready(cheat_t *c, int m) {
         uint64_t hb; size_t hopen; dm_guest_heap_range(&hb, &hopen);
         if (hb && hopen) return 1;
         if (g_dry) dry_line("waits: region 1 (heap) has no span opened yet");
-        else if (!c->heap_wait) { c->heap_wait = 1; LOG("cheats: \"%s\" waits for the game's heap (region 1 has no span opened yet)", c->name); }
+        else if (!c->heap_wait) { c->heap_wait = 1; LOGQ(misc, "cheats: \"%s\" waits for the game's heap (region 1 has no span opened yet)", c->name); }
         return 0;
     }
     if (m == 2) {
@@ -1719,7 +1719,9 @@ static void report_build(void) {
 
 // This build's display version from the profile's build rows (by the whole main build ID), as GetDisplayVersion answers it
 static void profile_version(void) {
-#ifdef DM_GAME_DISPLAY_VERSIONS
+#ifdef DM_GENERIC_HOST
+    snprintf(g_version, sizeof g_version, "%s", dm_generic.display);
+#elif defined(DM_GAME_DISPLAY_VERSIONS)
     static const struct { const char *build, *ver; } k[] = {DM_GAME_DISPLAY_VERSIONS};
     const char *bid = dm_main_build();
     for (unsigned j = 0; j < sizeof k / sizeof *k; j++) if (!strcasecmp(bid, k[j].build)) snprintf(g_version, sizeof g_version, "%s", k[j].ver);
@@ -1774,7 +1776,7 @@ static void load_all(void) {
         }
     }
     if (pick < 0 && !(g_any && nbuild == 1)) {
-        LOG("cheats: %s: no file for build %s", g_dir, g_build);
+        LOGQ(misc, "cheats: %s: no file for build %s", g_dir, g_build);
         if (g_nothers && atomic_load(&g_dbg)) {   // the menu's "another version" rows, this file's context
             char list[OTHER_MAX * 18]; list[0] = 0;
             for (int i = 0; i < g_nothers; i++) { strlcat(list, " ", sizeof list); strlcat(list, g_others[i], sizeof list); }
@@ -1792,9 +1794,9 @@ static void load_all(void) {
     // pick happens before the guest starts; a later "Reload cheats" retries only when no alias mapped the first time
     if (g_main_mod && !g_alias) {
         alias_setup();
-        if (g_alias) LOG("cheats: writable alias of main mapped");
+        if (g_alias) LOGQ(misc, "cheats: writable alias of main mapped");
         else if (PLAT_IOS) LOG("cheats: the iPhone's code pages are signed: cheats write data only");
-        else if (PLAT_ANDROID) LOG("cheats: no writable alias of main on Android yet (plat_mem_alias, android/PORTING.md): cheats write data only");
+        else if (PLAT_ANDROID) LOGQ(misc, "cheats: no writable alias of main on Android yet (plat_mem_alias, android/PORTING.md): cheats write data only");
         else LOG("[RED] cheats: no writable alias of main (mach_vm_remap failed): cheats write data only");
     }
     if (g_alias) changed_load();   // which text words a code write must leave alone (only where code can be written at all)
@@ -1812,7 +1814,7 @@ static void load_all(void) {
         else if (!g_cheat[i].master && g_cheat[i].on) on++;
     }
     if (other) LOG("[RED] cheats: no file for build %s, loading %s of another build on DM_CHEATS_ANY_BUILD: its addresses may be wrong", g_build, g_cand[pick]);
-    LOG("cheats: %s: build %s: %d cheats (%d master, %d on, %d broken, %d runnable)%s", g_path, g_build, g_ncheat - labels, masters, on, bad, g_ncheat - labels - bad,
+    LOGQ(misc, "cheats: %s: build %s: %d cheats (%d master, %d on, %d broken, %d runnable)%s", g_path, g_build, g_ncheat - labels, masters, on, bad, g_ncheat - labels - bad,
         g_have_meta ? ", with its meta file" : "");
     report_build();
     atomic_store(&g_active, g_ncheat > labels);
@@ -1861,7 +1863,7 @@ void dm_cheats_init(void) {
         }
         free(dup);
     }
-    if (!g_dir[0]) { LOG("cheats: off (neither DM_CHEATS nor DM_ROOT is set)"); }
+    if (!g_dir[0]) { LOGQ(misc, "cheats: off (neither DM_CHEATS nor DM_ROOT is set)"); }
     else {   // for the main module the pass needs its base: the loader's g_mod tables them by name
         for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main") && !g_mod[i].nro) { g_main_mod = &g_mod[i]; break; }
         folder_flags();
@@ -1989,41 +1991,6 @@ void dm_cheats_reload(void) {
     pthread_mutex_lock(&g_lock);
     load_all();
     pthread_mutex_unlock(&g_lock);
-}
-
-// EVOLVED: 274 §2 — the Peanuts launcher's cheat panel (igawa6/peanuts-native peanuts_cheats.inc, written over this file's cheats): the status, a line per entry in the
-// file's order, "<key>\t<state>\t<flags>\t<reason>\n" (state on, off, master, label, unsupported, refused; no flags or reason here), "" with no file loaded; the length of
-// the whole text, out holding what fits. The reload reads the file again, keeping each loaded cheat's switch by key; -1 when no file is loaded for this build
-__attribute__((visibility("default"))) size_t nxhost_cheat_status(char *out, size_t cap) {
-    if (!out || !cap) return 0;
-    pthread_mutex_lock(&g_lock);
-    size_t o = 0;
-    for (int i = 0; i < g_ncheat && g_path[0]; i++) {
-        const cheat_t *c = &g_cheat[i];
-        char key[CHEAT_NAME_MAX + 16], line[CHEAT_NAME_MAX + 64]; cheat_key(c, key, sizeof key);
-        const char *state = c->label ? "label" : c->broken ? "unsupported" : c->dead ? "refused" : c->master ? "master" : c->on ? "on" : "off";
-        int n = snprintf(line, sizeof line, "%s\t%s\t\t\n", key, state);
-        for (int k = 0; k < n; k++, o++) if (o + 1 < cap) out[o] = line[k];
-    }
-    out[o < cap ? o : cap - 1] = 0;
-    pthread_mutex_unlock(&g_lock);
-    return o;
-}
-__attribute__((visibility("default"))) int nxhost_cheats_reload(void) {
-    pthread_mutex_lock(&g_lock);
-    enum { KEEP = 256 }; char *keys[KEEP]; int ons[KEEP], nk = 0;
-    for (int i = 0; i < g_ncheat && nk < KEEP; i++) if (toggles(&g_cheat[i])) { char k[CHEAT_NAME_MAX + 16]; cheat_key(&g_cheat[i], k, sizeof k); keys[nk] = strdup(k); ons[nk++] = g_cheat[i].on != 0; }
-    load_all();
-    for (int i = 0; i < g_ncheat; i++) {
-        if (!toggles(&g_cheat[i])) continue;
-        char k[CHEAT_NAME_MAX + 16]; cheat_key(&g_cheat[i], k, sizeof k);
-        for (int j = 0; j < nk; j++) if (keys[j] && !strcasecmp(keys[j], k)) { if (!g_cheat[i].on != !ons[j]) toggle_locked(&g_cheat[i]); break; }
-    }
-    for (int j = 0; j < nk; j++) free(keys[j]);
-    int r = g_path[0] ? g_ncheat : -1;
-    pthread_mutex_unlock(&g_lock);
-    LOG("cheats: reloaded %s: %d entries, the loaded cheats' switches kept by name", g_path[0] ? g_path : "(no file for this build)", g_ncheat);
-    return r;
 }
 
 // The dry run: what cheat i would write right now, one line per write ("main+0x… (2 bytes): 37 -> 999"), nothing written

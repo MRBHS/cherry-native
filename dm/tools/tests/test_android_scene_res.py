@@ -18,6 +18,7 @@ TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/SceneResJvmTest
 GRADLE = REPO / 'android/app/build.gradle'
 STUB = '''package dev.nxnative.android;
 public final class BuildConfig {
+    public static final String NX_FPS_PLANS = "";
     public static final String NX_PROFILES = "";
     public static final String NX_DMSH_VK_CHAIN = "c0ffee000001", NX_DMSH_VK_ABI = "abc123abc123", NX_DMSH_VK_ABI_COMPAT = "";
     public static final String NX_DMSH_VK_ABI_SAME = "";
@@ -48,12 +49,10 @@ class Wiring(unittest.TestCase):
 
     def test_oot_presets(self):
         s = scene_of('0400486024DEC000')
-        fx = ['fixed_025', 'fixed_050', 'fixed_067', 'fixed_075', 'fixed_100']   # EVOLVED: 272 / 273 — the Resolution factors' overlays (GameDisplay), handheld and Dock
-        self.assertEqual([p.split('|')[0] for p in s.split(';')], ['720p', '720p-min', '540p', '480p', '360p', *fx, *[x + '_dock' for x in fx]])
+        self.assertEqual([p.split('|')[0] for p in s.split(';')], ['720p', '720p-min', '540p', '480p', '360p'])
         self.assertTrue(all('|' in p and p.split('|')[1] for p in s.split(';')), s)
-        self.assertEqual([tuple(p.split('|')[2:]) for p in s.split(';')][:5], [('0.6133', 'fixed'), ('0.6133', 'floor'), ('0.46875', 'fixed'), ('0.4166667', 'fixed'), ('0.3125', 'fixed')],
+        self.assertEqual([tuple(p.split('|')[2:]) for p in s.split(';')], [('0.6133', 'fixed'), ('0.6133', 'floor'), ('0.46875', 'fixed'), ('0.4166667', 'fixed'), ('0.3125', 'fixed')],
                          'each row\'s scale and mode, for the migration to presets (ResPresets.current)')
-        self.assertEqual([tuple(p.split('|')[2:]) for p in s.split(';')][5:10], [('0.25', 'fixed'), ('0.5', 'fixed'), ('0.666667', 'fixed'), ('0.75', 'fixed'), ('1.0', 'fixed')])
 
     def test_starfox_args(self):
         s = scene_of('0400E88025B1A000')
@@ -89,7 +88,7 @@ class SceneResJvm(unittest.TestCase):
             d = Path(d)
             (d / 'stub').mkdir(); (d / 'run').mkdir()
             (d / 'stub/BuildConfig.java').write_text(STUB)
-            srcs = [SRC / f'{n}.java' for n in ('SceneRes', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Nup', 'Nsp', 'Zstd', 'Profile', 'ShaderLibs')]
+            srcs = [SRC / f'{n}.java' for n in ('SceneRes', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Nup', 'Nsp', 'NspCrypto', 'Nacp', 'Zstd', 'Profile', 'ShaderLibs')]
             r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'classes'), str(WORDS), *map(str, srcs), str(TEST), str(d / 'stub/BuildConfig.java')],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

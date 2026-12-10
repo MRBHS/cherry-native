@@ -46,6 +46,6 @@ static void mtf_glyph_gate(uint64_t *r, int param) {
     uint32_t rd; memcpy(&rd, (const void *)(uintptr_t)(r[26] + 4), 4);
     r[8] = rd;   // the store writes the read index back: the ring keeps its rects for the next drawn frame
     uint64_t k = atomic_fetch_add(&g_kept, 1) + 1;
-    if (k == 1 || !(k & (k - 1))) LOG("[mtf glyph] glyph uploads held for a drawn frame: %llu of %llu (the frame's draw flag was 0)", (unsigned long long)k, (unsigned long long)atomic_load(&g_seen));
+    if (k == 1 || !(k & (k - 1))) LOGQ(misc, "[mtf glyph] glyph uploads held for a drawn frame: %llu of %llu (the frame's draw flag was 0)", (unsigned long long)k, (unsigned long long)atomic_load(&g_seen));
 }
 __attribute__((constructor)) static void mtf_glyph_attach(void) { gate_obs_set(OBS_MTF_GLYPH, mtf_glyph_gate); }

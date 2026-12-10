@@ -83,7 +83,7 @@ public final class UpdatePage extends Activity {
         super.onCreate(saved);
         notesOnly = getIntent().getBooleanExtra(NOTES, false);
         if (source == null) { finish(); return; }   // Android made the app again on this page: Home asks the sources first
-        getWindow().setDecorFitsSystemWindows(false);
+        dev.nxnative.android.Compat.edgeToEdge(getWindow());
         frame = new FrameLayout(this);
         frame.setBackgroundColor(PUi.col(this, R.color.bn_bg));
         setContentView(frame);
@@ -205,7 +205,7 @@ public final class UpdatePage extends Activity {
         }
         frame.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.setOnApplyWindowInsetsListener((v, in) -> {
-            Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            Insets i = dev.nxnative.android.Compat.barsCutout(in);
             int g = PUi.dp(this, 20);
             if (wide) {
                 root.setPadding(i.left + g, i.top + PUi.dp(this, 8), i.right + g, 0);

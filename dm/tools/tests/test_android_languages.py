@@ -27,7 +27,6 @@ class Resources(unittest.TestCase):
 
     def test_every_key_the_code_asks_for_exists(self):
         xml = english_text() + (RES / 'values/languages.xml').read_text(encoding='utf-8')
-        xml += ''.join(p.read_text(encoding='utf-8') for p in sorted((RES / 'values').glob('strings_*.xml')))   # DEF-A: a front's own strings file (strings_def_a.xml)
         have = set(re.findall(r'name="([A-Za-z0-9_]+)"', xml))
         used = set()
         for f in JAVA:

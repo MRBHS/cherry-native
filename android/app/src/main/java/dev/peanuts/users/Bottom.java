@@ -45,7 +45,7 @@ public final class Bottom implements DisplayManager.DisplayListener {
         // down, below it (a phone) above the navigation bar
         boolean beside = a.getResources().getConfiguration().screenWidthDp >= 600;
         inline.setOnApplyWindowInsetsListener((v, ins) -> {
-            android.graphics.Insets s = ins.getInsets(android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+            android.graphics.Insets s = dev.nxnative.android.Compat.barsCutout(ins);
             v.setPadding(beside ? 0 : s.left, beside ? s.top : 0, s.right, s.bottom);
             return ins;
         });
@@ -98,7 +98,7 @@ public final class Bottom implements DisplayManager.DisplayListener {
             }
             if (panel != null) {
                 // both screens one background, as the launcher's own bottom screen makes it: the peanuts leaving the top screen come in at the bottom one
-                if (flowWas == null && a.getDisplay() != null) flowWas = BackgroundFlow.push(a.getDisplay(), d);
+                if (flowWas == null && dev.nxnative.android.Compat.display(a) != null) flowWas = BackgroundFlow.push(dev.nxnative.android.Compat.display(a), d);
                 panel.put(content.build(panel.getContext()));
                 return;
             }
@@ -122,7 +122,7 @@ public final class Bottom implements DisplayManager.DisplayListener {
      */
     private static Display second(Activity a, DisplayManager dm) {
         if (dm == null || !dev.peanuts.PeanutsPrefs.bottomScreen(a)) return null;
-        int own = a.getDisplay() != null ? a.getDisplay().getDisplayId() : Display.DEFAULT_DISPLAY;
+        int own = dev.nxnative.android.Compat.display(a) != null ? dev.nxnative.android.Compat.display(a).getDisplayId() : Display.DEFAULT_DISPLAY;
         Map<Integer, Display> all = new LinkedHashMap<>();
         for (Display d : dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) all.put(d.getDisplayId(), d);
         for (Display d : dm.getDisplays()) all.put(d.getDisplayId(), d);
@@ -145,7 +145,7 @@ public final class Bottom implements DisplayManager.DisplayListener {
             super.onCreate(saved);
             dev.peanuts.ui.Themes.apply(getContext());   // the chosen theme: a presentation's context starts from the display's
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
-            getWindow().setDecorFitsSystemWindows(false);
+            dev.nxnative.android.Compat.edgeToEdge(getWindow());
             Context c = getContext();
             FrameLayout root = new FrameLayout(c);
             root.setBackgroundColor(PUi.col(c, R.color.bn_bg));

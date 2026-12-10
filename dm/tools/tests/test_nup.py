@@ -1,6 +1,7 @@
 """dm/tools/nup.py, the NUP reader (android/NUP.md), against files written by the clean-room writer dm/tools/nup_pack.py: raw, zstd, empty and shared (dedup) files,
 the package selectors and paths after them, romfs.py's views of a package (read, seek, mmap), damaged files refused (SPEC §6.1), and the tools that take a game folder
 (pack_dump.py, pack_android.py, romfs_image.py) giving the same result from the folder and from the .nup of it. No game files needed."""
+import contextlib
 import hashlib
 import io
 import os
@@ -77,6 +78,43 @@ def write_nup(src, out, *args):
     r = subprocess.run([sys.executable, str(REPO / 'dm/tools/nup_pack.py'), str(src), str(out), *args], capture_output=True, text=True)
     if r.returncode: raise AssertionError(r.stdout + r.stderr)
     return out
+
+
+class SplitDamage(unittest.TestCase):
+    def test_sha256_after_a_split_stops(self):
+        import split_android
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        arc = root / 'base/romfs/arc'
+        arc.mkdir(parents=True)
+        (arc / 'data.trpfs').write_bytes(b'0123456789')
+        dump = write_nup(root, root / 'Game.nup', '--raw')
+        paths = [f'{dump}:base/romfs']
+        self.assertIsNone(split_android.damaged_file(paths))
+        n = nup.open_nup(dump)
+        with dump.open('r+b') as f:
+            f.seek(n.record(n.node('base/romfs/arc/data.trpfs'))[1] + 4)
+            f.write(bytes(2))
+        self.assertEqual(split_android.damaged_file(paths), 'Game.nup:base/romfs/arc/data.trpfs')
+        why = '[RED] cannot read the pack'
+        argv = ['split', str(arc), 'main', 'pkg', 'map', 'facts', 'pairs', 'pso', paths[0]]
+        with mock.patch.object(sys, 'argv', argv), mock.patch.object(split_android, 'reading', True), \
+                self.assertRaisesRegex(SystemExit, r'\[RED\] The \.nup is damaged: Game\.nup:base/romfs/arc/data\.trpfs'):
+            split_android.stopped(why)
+        with mock.patch.object(split_android, 'reading', False), mock.patch.object(split_android, 'damaged_file') as verify, self.assertRaises(SystemExit) as stopped:
+            split_android.stopped(why)
+        self.assertEqual(stopped.exception.code, why)
+        verify.assert_not_called()
+
+    def test_a_failed_checksum_check_preserves_the_stop_reason(self):
+        import split_android
+        with mock.patch.object(sys, 'argv', ['split', 'romfs', 'main']), mock.patch.object(split_android, 'reading', True), \
+                mock.patch.object(split_android, 'damaged_file', side_effect=OSError('read failed\n[RED] unrelated diagnostic')), \
+                contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as out, \
+                self.assertRaises(SystemExit) as stopped:
+            split_android.stopped('decoder stopped')
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertEqual(err.getvalue(), '[RED] decoder stopped\n')
+        self.assertNotIn('\n[RED]', out.getvalue())
 
 
 class Fixture(unittest.TestCase):
@@ -302,7 +340,7 @@ class Tools(Fixture):
         try: import capstone, lz4.block   # noqa: F401  (pack_android.py checks them before any work)
         except ImportError: self.skipTest('no capstone / lz4 (android/environment.yml)')
         import pack_android
-        def fake_rewrite(py, srcs, out, jobs, g, in_process=False):   # the rewriter's input as it reads it (nso.py), as its output
+        def fake_rewrite(py, srcs, out, jobs, g, in_process=False, reuse=None):   # the rewriter's input as it reads it (nso.py), as its output
             for m, src in srcs.items():
                 (out / f'{m}.patched.bin').write_bytes(bytes(nso.read(str(pack_android.rewriter_src(src, out, m))).image)); (out / f'{m}.android.key').write_text(pack_android.rewrite_key(src, g) + '\n')
         packs = {}
@@ -368,7 +406,7 @@ class Descriptor(Fixture):
         try: import capstone, lz4.block   # noqa: F401
         except ImportError: self.skipTest('no capstone / lz4 (android/environment.yml)')
         import pack_android
-        def fake_rewrite(py, srcs, out, jobs, g, in_process=False):
+        def fake_rewrite(py, srcs, out, jobs, g, in_process=False, reuse=None):
             for m, src in srcs.items():
                 (out / f'{m}.patched.bin').write_bytes(bytes(nso.read(str(pack_android.rewriter_src(src, out, m))).image)); (out / f'{m}.android.key').write_text(pack_android.rewrite_key(src, g) + '\n')
         packs = {}
@@ -391,6 +429,7 @@ class Launcher(unittest.TestCase):
     DM_ROMFS / DM_AOC_DIR rows, and which folders and .nup files Prepare starts from (Pack.isDump: an update, or the base game alone). The zstd fixtures need a Python with zstd"""
     STUB = '''package dev.nxnative.android;
 public final class BuildConfig {
+    public static final String NX_FPS_PLANS = "";
     public static final String NX_PROFILES = "040074A01BF12000\\tDonkey Kong Bananza\\t22852\\tabcdef012345\\t458752 main=aa";
     public static final String NX_DMSH_VK_CHAIN = "6607c8d19abc";
     public static final String NX_DMSH_VK_ABI = "01b52a48538b";
@@ -404,7 +443,7 @@ public final class BuildConfig {
         t = Path(tempfile.mkdtemp(prefix='nupjvm_'))
         try:
             (t / 'BuildConfig.java').write_text(self.STUB)
-            subprocess.run(['javac', '-d', str(t / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Nsp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs', 'PickedPath', 'CopyPlan', 'Words')]
+            subprocess.run(['javac', '-d', str(t / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Nsp', 'NspCrypto', 'Nacp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs', 'PickedPath', 'CopyPlan', 'Words')]
                            + [str(REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/NupJvmTest.java'), str(t / 'BuildConfig.java')], check=True, capture_output=True, text=True)
             (t / 'run').mkdir()
             r = subprocess.run(['java', '-cp', str(t / 'classes'), 'dev.nxnative.android.NupJvmTest', str(REPO), str(t / 'run')] + ([sys.executable] if have_zstd() else []),

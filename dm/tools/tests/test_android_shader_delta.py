@@ -285,56 +285,6 @@ class KeyList(unittest.TestCase):
         self.assertEqual(delta.phone_keys(mapk, seen, pairs, build_keys), {self.A, self.D}, 'A with its pixel shader D (E is no shader of the map)')
         with self.assertRaises(ValueError): delta.phone_keys(mapk, 'key\tstage\n', pairs, build_keys)
 
-    def test_version_exclusions_survive_pair_expansion(self):
-        # one-version splits of multi-version profiles (Super Mario Bros. Wonder 1.2.1, Mario Kart 8 Deluxe 4.0.0 and 4.0.1): expanding the pairs over the whole profile adds back
-        # pixel shaders the split lacks; package_keys keeps them out
-        load_pairs, build_keys = borrowed('load_pairs', 'build_keys')
-        cases = (('010015100B514000', 'v327680'), ('0100152000022000', 'v1441792'), ('0100152000022000', 'v1507328'))
-        for title, version in cases:
-            with self.subTest(title=title, version=version):
-                profile = REPO / 'dm/games' / title
-                rows = (profile / 'shader_map.tsv').read_text().splitlines()
-                locations = {c[3]: c[4] for c in (r.split('\t') for r in rows) if c[0].endswith('.bin')}
-                if version == 'v1441792':
-                    absent = {k for k, src in locations.items() if src.startswith('/v1507328/')}
-                else:
-                    optional = (profile / 'shader_optional.tsv').read_text().splitlines()
-                    absent = {r.split('\t')[0] for r in optional if r and not r.startswith('#') and version not in r}
-                game = type('Game', (), {'table': lambda self, t: profile / t})()
-                pairs = load_pairs(game, str(profile / 'shader_map.tsv'))
-                wanted = locations.keys() - absent
-                self.assertTrue(wanted and absent)
-                self.assertTrue(set(build_keys(wanted, locations, pairs)) & absent)
-                self.assertEqual(set(delta.package_keys(wanted, locations, pairs, absent, build_keys)), wanted)
-                self.assertEqual(set(delta.package_keys(set(), locations, pairs, absent, build_keys)), wanted)
-
-    def test_no_absences_build_the_keys_as_before(self):
-        # a full dump (no DMSH_VK_ABSENT_FILE): package_keys is build_keys itself, the same keys in the same order, so the library is the one the tools made before
-        # (vk_android_same.tsv keeps its version)
-        load_pairs, build_keys = borrowed('load_pairs', 'build_keys')
-        for title in ('040074A01BF12000', '0400C3F00006E000', '0100152000022000', '010015100B514000'):
-            with self.subTest(title=title):
-                profile = REPO / 'dm/games' / title
-                rows = (profile / 'shader_map.tsv').read_text().splitlines()
-                locations = {c[3]: c[4] for c in (r.split('\t') for r in rows) if c[0].endswith('.bin')}
-                game = type('Game', (), {'table': lambda self, t: profile / t})()
-                pairs = load_pairs(game, str(profile / 'shader_map.tsv'))
-                for want in (set(locations), set()):
-                    for absent in (set(), None):
-                        self.assertEqual(delta.package_keys(want, locations, pairs, absent, build_keys), build_keys(want, locations, pairs))
-
-    def test_selected_vertex_keeps_required_pixel(self):
-        # a lacking pixel shader does not take its vertex shader's other pixel shader with it
-        build_keys, = borrowed('build_keys')
-        locations = dict.fromkeys(('vertex', 'required', 'optional', 'unrelated'))
-        pairs = {'vertex': {'optional', 'required'}}
-        self.assertEqual(delta.package_keys({'vertex'}, locations, pairs, {'optional'}, build_keys),
-                         ['required', 'vertex'])
-        self.assertEqual(delta.package_keys({'vertex'}, locations, pairs, set(), build_keys),
-                         ['optional', 'required', 'vertex'])
-        with self.assertRaises(ValueError):
-            delta.package_keys({'optional'}, locations, pairs, {'optional'}, build_keys)
-
     def test_selected_profiles(self):
         """Every profile with a selected set: its phone keys are the selection with the pixel shaders its pairs name (Pokopia: 8,161)"""
         for seen in sorted((REPO / 'dm/games').glob('*/' + delta.SELECTED)):
@@ -356,7 +306,7 @@ class Abi(unittest.TestCase):
             self.assertEqual(base, delta.abi_digest(), 'the digest of a copy is the digest')
             a.write_text(a.read_text().replace('// The Vulkan shader library ABI', '/* a note */\n//   The   Vulkan shader library ABI, reflowed'))
             self.assertEqual(delta.abi_digest((str(a), str(b))), base)
-            a.write_text(a.read_text().replace('#define DMSH_VK_ABI_REV 1', '#define DMSH_VK_ABI_REV 2'))
+            a.write_text(re.sub(r'(#define DMSH_VK_ABI_REV )(\d+)', lambda m: m[1] + str(int(m[2]) + 1), a.read_text()))
             self.assertNotEqual(delta.abi_digest((str(a), str(b))), base, 'DMSH_VK_ABI_REV moves it')
             shutil.copy(delta.ABI_VK, a); b.write_text(b.read_text() + '\n#define DMSH_SOMETHING_NEW 4\n')
             self.assertNotEqual(delta.abi_digest((str(a), str(b))), base, 'dmsh_abi.h is part of it')
@@ -410,9 +360,7 @@ class Launcher(unittest.TestCase):
         p = self.tmp / 'h/v-222222222222/dmsh_vk.lib'
         write_lib(p, '222222222222', abi='0123456789ab', shaders=[('00000000000000aa', [spirv(10, 1)], b'')])
         L = delta.Library(str(p))
-        want = '\t'.join([L.chain, L.version, L.game, L.inputs, L.abi])
-        L.close()   # Windows refuses to rewrite a file while it is mapped
-        self.assertEqual(self.java('header', p), want)
+        self.assertEqual(self.java('header', p), '\t'.join([L.chain, L.version, L.game, L.inputs, L.abi]))
         write_lib(p, '222222222222', shaders=[])
         self.assertEqual(self.java('header', p).split('\t')[4], '')
         p.write_bytes(b'not a library' * 20)
@@ -449,7 +397,7 @@ class Launcher(unittest.TestCase):
         self.assertEqual(self.java('samplecand', pack, GAME, cur, abi, inp, 'DM_SHADER_SAMPLE=25\nDM_VK_LAYER=1'), 'v-222222222222')
         self.assertEqual(self.java('samplecand', pack, GAME, cur, abi, inp, 'DM_VK_LAYER=0'), 'none', 'no layer: nothing would verify what is played')
         self.assertEqual(self.java('samplecand', pack, GAME, cur, abi, 'bbbbbbbbbbbb'), 'none', 'other inputs')
-        self.assertEqual(self.java('samplecand', pack, '0100000000001000', cur, abi, inp), 'none', 'a Maxwell title')
+        self.assertEqual(self.java('samplecand', pack, '0100000000001000', cur, abi, inp), 'none', 'another game\'s library')
         self.assertEqual((self.java('samplesize'), self.java('samplesize', 'DM_SHADER_SAMPLE=25'), self.java('samplesize', 'X=1;DM_SHADER_SAMPLE=0')), ('300', '25', '0'))
         self.assertEqual((self.java('samplefirst'), self.java('samplefirst', 'DM_SHADER_SAMPLE_FIRST=50'), self.java('samplesize', 'DM_SHADER_SAMPLE_FIRST=50'),
                           self.java('samplefirst', 'DM_SHADER_SAMPLE=25')), ('200', '50', '300', '200'))
@@ -466,7 +414,7 @@ class Launcher(unittest.TestCase):
 
     def test_optional_update(self):
         """An older library makes the update optional only when the host plays it as it was made (this APK's own ABI, not an older ABI's), from the profile's own inputs, and
-        the shader layer covers what it lacks (a Switch 2 title, DM_VK_LAYER not 0 in the player's lines)"""
+        the shader layer covers what it lacks (a Switch title, DM_VK_LAYER not 0 in the player's lines)"""
         pack = self.tmp / 'pack_optional'; abi = delta.abi_digest(); cur = '76b097613f15'; inp = '5dd843bed8d1'
         sh = [('00000000000000aa', [spirv(10, 1)], b'')]
         self.assertEqual(self.java('optional', pack, GAME, cur, abi, inp), 'none', 'no library at all: required')
@@ -480,7 +428,7 @@ class Launcher(unittest.TestCase):
         self.assertEqual(self.java('optional', pack, GAME, cur, abi, inp, 'DM_FOO=1\nDM_VK_LAYER=1'), 'v-222222222222')
         self.assertEqual(self.java('optional', pack, GAME, cur, abi, inp, 'DM_FOO=1\nDM_VK_LAYER=0'), 'none', 'the player switched the layer off: required')
         self.assertEqual(self.java('optional', pack, GAME, cur, abi, inp, 'DM_VK_LAYER=00'), 'v-222222222222', 'only the value 0 switches it off')
-        self.assertEqual(self.java('optional', pack, '0100000000001000', cur, abi, inp), 'none', 'another game\'s library, and a Maxwell title: required')
+        self.assertEqual(self.java('optional', pack, '0100000000001000', cur, abi, inp), 'none', 'another game\'s library')
         os.utime(pack / 'shaders/v-111111111111/dmsh_vk.lib', (time.time() + 200, time.time() + 200))
         self.assertEqual(self.java('optional', pack, GAME, cur, abi, inp), 'none', 'the host takes the newest library of its ABI: this one has other tables')
         self.assertEqual(self.java('optional', pack, GAME, cur, 'unknown', inp), 'none')
@@ -488,7 +436,7 @@ class Launcher(unittest.TestCase):
 
     def test_on_demand(self):
         """A pack with no library this app can play on starts anyway when the shader layer covers the game (the launcher's "Ready"): no library at
-        all, or only one of an ABI the host cannot play; an older library the host plays, one from before the ABI field, this version's own library, a Maxwell title and a layer
+        all, or only one of an ABI the host cannot play; an older library the host plays, one from before the ABI field, this version's own library and a layer
         switched off keep their usual states"""
         pack = self.tmp / 'pack_ondemand'; abi = delta.abi_digest(); cur = '76b097613f15'
         sh = [('00000000000000aa', [spirv(10, 1)], b'')]
@@ -497,7 +445,7 @@ class Launcher(unittest.TestCase):
         self.assertEqual(self.java('ondemand', pack, GAME, cur, abi), 'true', 'only a library of an ABI the host cannot play')
         self.assertEqual(self.java('ondemand', pack, GAME, cur, abi, '0123456789ab'), 'false', 'that ABI is one the host follows: it plays on it')
         self.assertEqual(self.java('ondemand', pack, GAME, cur, abi, '-', 'DM_VK_LAYER=0'), 'false', 'layer switched off: Shaders needed')
-        self.assertEqual(self.java('ondemand', pack, '0100000000001000', cur, abi), 'false', 'a Maxwell title: no layer')
+        self.assertEqual(self.java('ondemand', pack, '0100000000001000', cur, abi), 'true', 'the layer covers a Maxwell title')
         write_lib(pack / 'shaders/v-444444444444/dmsh_vk.lib', '444444444444', abi='', shaders=sh)   # before the ABI field: the host plays it as a last resort
         self.assertEqual(self.java('ondemand', pack, GAME, cur, abi), 'false', 'a legacy library plays')
         shutil.rmtree(pack / 'shaders/v-444444444444')
@@ -509,7 +457,10 @@ class Launcher(unittest.TestCase):
 
     def test_layer_covers(self):
         self.assertEqual(self.java('layer', GAME), 'true')
-        self.assertEqual(self.java('layer', '0100000000010000'), 'false', 'a Switch 1 title has a Maxwell control section: the host copies none, no layer')
+        self.assertEqual(self.java('layer', '0100000000010000'), 'true', 'the host captures Maxwell controls')
+        self.assertEqual(self.java('layer', '0100000000010000', 'DM_VK_LAYER=0'), 'false')
+        self.assertEqual(self.java('layer', '0200000000010000'), 'false')
+        self.assertEqual(self.java('layer', '01'), 'false')
         self.assertEqual(self.java('layer', GAME, 'DM_VK_LAYER = 0'), 'false')
         self.assertEqual(self.java('layer', GAME, 'DM_VK_LAYER=0;DM_X=1'), 'false')
         self.assertEqual(self.java('layer', GAME, 'XDM_VK_LAYER=0'), 'true')
@@ -576,6 +527,97 @@ class Launcher(unittest.TestCase):
         self.assertEqual((m['kind'], m['old'], m['from_chain'], m['version'], m['sample'], m['date']), ('known-transition', '65883461079b', '65883461079b', cur, 0, '2026-11-16'))
         r = json.loads((pack / f'shaders/.sample-{cur}.json').read_text()); self.assertTrue(r['accepted']); self.assertEqual(r['old'], '65883461079b')
         self.assertEqual(self.java('sampleresult', pack, cur), 'accepted 65883461079b')
+
+    # Job.java's apk(), apkChanged(), keptLibrarySettles() and settleKeptChain() run as written, over ShaderLibs and a minimal stand-in for org.json and BuildConfig
+    JOB_FIXTURE = r'''
+package dev.nxnative.android;
+import java.io.File;
+import java.util.HashMap;
+class JSONException extends Exception { private static final long serialVersionUID = 1; }
+class JSONObject {
+    final HashMap<String, Object> m = new HashMap<>();
+    JSONObject put(String k, Object v) throws JSONException { m.put(k, v); return this; }
+    JSONObject optJSONObject(String k) { Object v = m.get(k); return v instanceof JSONObject ? (JSONObject) v : null; }
+    String optString(String k) { Object v = m.get(k); return v == null ? "" : v.toString(); }
+    boolean optBoolean(String k) { return Boolean.TRUE.equals(m.get(k)); }
+}
+class BuildConfig { static String NX_PACK_ENGINE = "real", NX_DMSH_CHAIN = "c87c663335cf", NX_DMSH_VK_CHAIN = "a0229957fa6d", NX_XLATE_SOURCE = "x1"; static int VERSION_CODE = 45; }
+public class JobKeptFixture {
+    static final String[] STEPS = {"identify", "rewrite", "split", "shaders", "pack"};
+    static final int SHADERS = 3;
+    JSONObject o = new JSONObject(); File pack; String[] st = {"done", "done", "done", "done", "done"}; long created; boolean published;
+    boolean codeOnly() { return o.optBoolean("code_only"); }
+    int next() { for (int i = 0; i < st.length; i++) if (!st[i].equals("done")) return i; return -1; }
+    void stepState(String s, String v) { st[java.util.Arrays.asList(STEPS).indexOf(s)] = v; }
+    long created() { return created; }
+    boolean publishedPack() { return published; }
+    File pack() { return pack; }
+    String titleId() { return "040074A01BF12000"; }
+METHODS
+    public static void main(String[] a) throws Exception {
+        JobKeptFixture j = new JobKeptFixture(); j.pack = new File(a[0]);
+        j.o.put("apk", apk().put("dmsh_vk_chain", a[1]).put("dmsh_chain", a[2]));
+        for (int i = Integer.parseInt(a[3]); i >= 0 && i < STEPS.length; i++) j.st[i] = "pending";
+        if (a.length > 4) {   // a job reset for the chain: created at a[4], its pack complete as Play judges it when a[5] is 1
+            j.created = Long.parseLong(a[4]); j.published = a[5].equals("1");
+            boolean ends = j.keptLibraryEndsReset();
+            if (ends) j.endWithKeptLibrary();
+            System.out.println(ends + " " + j.next());
+            return;
+        }
+        boolean before = j.apkChanged(); String old = j.settleKeptChain();
+        System.out.println(before + " " + old + " " + j.apkChanged() + " " + (j.o.optString("kept_from").isEmpty() ? "-" : j.o.optString("kept_from")));
+    }
+}
+'''
+
+    def test_kept_library_settles_the_job(self):
+        """A finished Prepare job made under an older Vulkan chain, in a pack whose library a known transition kept for this chain, is settled by that library (it records this
+        APK and no longer counts as changed, so PackService does not translate its shaders again); without the kept marker, with the result declined, with DMSH_CHAIN moved
+        too, or with steps still to run, it still counts as changed. A job an earlier APK already reset for the chain ends from its complete pack (Job.keptLibraryEndsReset),
+        never with no complete pack, a full build started after the keep, another DMSH_CHAIN or no kept marker"""
+        job = (REPO / 'android/app/src/ondevice/java/dev/nxnative/android/Job.java').read_text()
+        methods = job[job.index("    /** What this APK's outputs depend on"):job.index("    /** Starts the chain's steps over")]
+        service = (REPO / 'android/app/src/ondevice/java/dev/nxnative/android/PackService.java').read_text()
+        start = service[service.index('    @Override public int onStartCommand'):service.index('    private int restartMode()')]
+        self.assertLess(start.index('settleKept(j)'), start.index('boolean go ='), 'settled before go, the GPU recheck and work() look at apkChanged')
+        self.assertIn('j.settleKeptChain()', service)
+        cls = self.tmp / 'jobkept'
+        src = cls / 'JobKeptFixture.java'; cls.mkdir(exist_ok=True)
+        src.write_text(self.JOB_FIXTURE.replace('METHODS', methods))
+        r = subprocess.run(['javac', '-Xlint:all', '-Werror', '-cp', str(self.tmp / 'classes'), '-d', str(cls), str(src)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        def run(pack, vk='5059bb97119b', chain='c87c663335cf', nxt=-1, *reset):
+            r = subprocess.run(['java', '-cp', f'{self.tmp / "classes"}{os.pathsep}{cls}', 'dev.nxnative.android.JobKeptFixture', str(pack), vk, chain, str(nxt), *map(str, reset)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout.strip()
+        cur, abi, chain = 'a0229957fa6d', '4fbeb79f5ab7', 'c87c663335cf'
+        sh = [('00000000000000aa', [spirv(10, 1)], b'')]
+        pack = self.tmp / 'kept-job'
+        write_lib(pack / 'shaders/v-5059bb97119b/dmsh_vk.lib', '5059bb97119b', abi=abi, shaders=sh)
+        self.assertEqual(run(pack), 'true null true -', 'no library of this version: translate')
+        self.assertEqual(self.java('known', pack, pack / 'shaders/v-5059bb97119b/dmsh_vk.lib', cur, abi, chain, '5059bb97119b'), '5059bb97119b')
+        self.assertEqual(run(pack), 'true 5059bb97119b false 5059bb97119b', 'the kept library settles the shader step')
+        self.assertEqual(run(pack, vk=cur), 'false null false -', 'a job of this chain is not touched')
+        self.assertEqual(run(pack, chain='111111111111'), 'true null true -', 'DMSH_CHAIN moved too: not settled')
+        self.assertEqual(run(pack, nxt=3), 'true null true -', 'a job still in its steps: not settled')
+        # a job an earlier APK already reset for the chain (apk this APK's, split on pending), created before the keep: ended from its complete pack, nothing translated
+        kept_at = int((pack / f'shaders/v-{cur}/sampled-keep.json').stat().st_mtime * 1000)
+        self.assertEqual(run(pack, cur, chain, 2, kept_at - 60000, 1), 'true -1', 'reset job, complete pack, kept library: the remaining steps are done')
+        self.assertEqual(run(pack, cur, chain, 3, kept_at - 60000, 1), 'true -1', 'stopped in its shader step: the same')
+        self.assertEqual(run(pack, cur, chain, 2, kept_at - 60000, 0), 'false 2', 'no complete pack (a first Prepare): translate')
+        self.assertEqual(run(pack, cur, chain, 2, kept_at + 60000, 1), 'false 2', 'a full build started after the keep: translate')
+        self.assertEqual(run(pack, cur, chain, 1, kept_at - 60000, 1), 'false 1', 'its rewrite still to run: not this case')
+        self.assertEqual(run(pack, cur, '111111111111', 2, kept_at - 60000, 1), 'false 2', 'the job is of another DMSH_CHAIN: translate')
+        self.assertIn('j.keptLibraryEndsReset()', service)
+        result = pack / f'shaders/.sample-{cur}.json'
+        result.write_text(result.read_text().replace('"accepted": true', '"accepted": false'))
+        self.assertEqual(run(pack), 'true null true -', 'this version\'s sample declined: translate')
+        result.write_text(result.read_text().replace('"accepted": false', '"accepted": true'))
+        (pack / f'shaders/v-{cur}/sampled-keep.json').unlink()
+        self.assertEqual(run(pack), 'true null true -', 'no kept marker: translate')
+        self.assertEqual(run(pack, cur, chain, 2, kept_at - 60000, 1), 'false 2', 'no kept marker: a reset job translates')
 
     def test_known_transition_crash_recovery(self):
         """A move a crash left in shaders/.known-<V>/ (after the first rename, the header half rewritten or not) is finished at the next start; when the pack has a library of

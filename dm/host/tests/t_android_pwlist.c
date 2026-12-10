@@ -2,6 +2,7 @@
 // profile's seed list (dm/games/<id>/vk_prewarm.bin, compiled into the Android host) readable by this host's key layout: a vka_gkey change that leaves a seed behind
 // fails here (make it again with dm/tools/vk_prewarm.py from runs of the new host) instead of every first start on the phone going cold
 #include "../../gfx/vk_android/vka_pwlist.h"
+#include "../../gfx/vk_android/vka_pwpriority.h"
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,26 @@ static size_t build(uint8_t *buf, const pwrec *r, const vka_gkey *k, int n) {
     memcpy(buf, &h, sizeof h); size_t o = sizeof h;
     for (int i = 0; i < n; i++) { memcpy(buf + o, &r[i], sizeof r[i]); memset(buf + o + sizeof r[i], 0, vka_pw_size(&r[i]) - sizeof r[i]); memcpy(buf + o + sizeof r[i], &k[i], r[i].klen); o += vka_pw_size(&r[i]); }
     return o;
+}
+
+static void test_compute_images(void) {
+    vka_pw_images first = {1ull << 35, 1ull << 34}, second = {1ull << 35, 1ull << 47};
+    pwrec r = {.kind = VKA_PW_CS_IMAGE, .klen = sizeof first, .key = {0x101}};
+    uint8_t data[sizeof(pwhdr2) + sizeof r + sizeof first];
+    pwhdr2 header = {0}; memcpy(header.magic, VKA_PW_MAGIC2, sizeof header.magic);
+    header.gkey_size = sizeof(vka_gkey); header.layout = vka_pw_layout(); header.n = 1;
+    memcpy(data, &header, sizeof header);
+    memcpy(data + sizeof header, &r, sizeof r);
+    memcpy(data + sizeof header + sizeof r, &first, sizeof first);
+    const uint8_t *kb; pwrec decoded; size_t off; uint32_t n; int valid;
+    CHECK(vka_pw_header(data, sizeof data, &off, &n) == VKA_PW_OK && n == 1, "typed compute header");
+    CHECK(vka_pw_next(data, sizeof data, &off, &decoded, &kb, &valid) && valid && vka_pw_is_compute(decoded.kind)
+          && !memcmp(kb, &first, sizeof first), "typed compute round trip");
+    CHECK(vka_pw_hash(&r, &first) != vka_pw_hash(&r, &second), "different format masks identify different pipelines");
+    first.sint_mask = first.uint_mask;
+    CHECK(!vka_pw_rec_ok(&r, (const uint8_t *)&first), "overlapping signed and unsigned texture bindings rejected");
+    r.klen--;
+    CHECK(!vka_pw_rec_ok(&r, (const uint8_t *)&second), "short image mask is rejected");
 }
 
 static void test_records(void) {
@@ -109,8 +130,55 @@ static void test_seeds(void) {
     (void)seeds;
 }
 
+static void test_priority(void) {
+    pw_entry observed = {0};
+    CHECK(!vka_pw_measure(&observed, 100000000, 0) && observed.cost.sessions == 0, "prewarm alone never records gameplay demand");
+    CHECK(vka_pw_measure(&observed, 0, 1) && observed.cost.peak_ms == 100 && observed.cost.sessions == 1, "remember prewarm cost when actually used");
+    CHECK(!vka_pw_measure(&observed, 1000000, 1) && observed.cost.sessions == 1, "a second request in the same session leaves the peak and count alone");
+    pw_entry reloaded = {.cost = observed.cost};
+    CHECK(vka_pw_measure(&reloaded, 175000000, 1) && reloaded.cost.peak_ms == 175 && reloaded.cost.sessions == 2, "new session adds a use and a slower compile");
+    vka_pw_pick picks[8] = {0};
+    for (unsigned i = 0; i < 8; i++) picks[i] = (vka_pw_pick){0, i + 40, i, i == 2 ? 0 : i == 3 ? 1 : 2};
+    size_t order[8];
+    uint32_t mesh;
+    CHECK(vka_pw_order(picks, 8, 4, order, &mesh), "legacy scheduling");
+    CHECK(mesh == 1 && order[0] == 42 && order[1] == 43 && order[2] == 40 && order[3] == 41, "unmeasured recipes keep their old kind/order");
+    for (unsigned i = 0; i < 8; i++) {
+        unsigned index = picks[i].index;
+        if (index >= 4) picks[i].score = vka_pw_score(100, index == 6 ? 2 : 1);
+        if (index == 7) picks[i].score = vka_pw_score(500, 1);
+    }
+    CHECK(vka_pw_order(picks, 8, 4, order, &mesh), "measured scheduling");
+    CHECK(mesh == 1 && order[0] == 42 && order[1] == 47 && order[2] == 46 && order[3] == 44, "cost, repeat use, stable ties and a legacy slot inside the cap");
+    CHECK(vka_pw_score(999, 0) == 0, "speculative-only builds have no demand");
+    CHECK(vka_pw_score(UINT32_MAX, UINT32_MAX) > UINT32_MAX, "large scores do not wrap");
+}
+
+static void test_saver_priority(void) {
+    uint64_t sessions = vka_pw_min_sessions(177, 12);
+    CHECK(sessions == 21, "the relative session threshold rounds down");
+    pw_cost cheap = {.peak_ms = 2, .sessions = 20};
+    pw_cost frequent = {.peak_ms = 2, .sessions = 21};
+    CHECK(!vka_pw_saver_keep(1, &cheap, sessions, 50, 0, 0), "a cheap recipe below the threshold waits for use");
+    CHECK(vka_pw_saver_keep(1, &frequent, sessions, 50, 0, 0), "a recipe at the session threshold is prewarmed");
+    CHECK(vka_pw_min_sessions(0, 12) == 1 && vka_pw_min_sessions(177, 0) == 1, "the threshold is at least one");
+    pw_cost first = {.peak_ms = 2, .sessions = 1};
+    CHECK(vka_pw_saver_keep(1, &first, vka_pw_min_sessions(7, 12), 50, 0, 0), "a new device prewarms a recipe played once");
+    pw_cost slow = {.peak_ms = 50, .sessions = 1};
+    CHECK(vka_pw_saver_keep(2, &slow, sessions, 50, 0, 0), "Strong also prewarms a recipe at the cost threshold");
+    CHECK(vka_pw_saver_keep(1, NULL, sessions, 50, 1, 0), "a heavy shader needs no cost entry");
+    CHECK(vka_pw_saver_keep(1, NULL, sessions, 50, 0, 1), "a required recipe needs no cost entry");
+    CHECK(vka_pw_saver_keep(1, NULL, sessions, 50, 0, 0), "a recipe never made on this device is made ahead once (its first use would be a full compile)");
+    pw_cost built0 = {.hash = 1, .peak_ms = 3, .sessions = 0};
+    CHECK(!vka_pw_saver_keep(1, &built0, sessions, 50, 0, 0), "a cheap recipe made here before but never requested waits for use");
+    pw_cost slow0 = {.hash = 2, .peak_ms = 900, .sessions = 0};
+    CHECK(!vka_pw_saver_keep(1, &slow0, sessions, 50, 0, 0), "a slow recipe never requested waits too: its next build is a cache hit");
+    CHECK(vka_pw_saver_keep(0, NULL, sessions, 50, 0, 0) && vka_pw_saver_keep(0, &cheap, sessions, 50, 0, 0), "saver off admits every recipe");
+    CHECK(vka_pw_min_sessions(UINT32_MAX, 100) == UINT32_MAX, "the percentage multiplication does not wrap");
+}
+
 int main(void) {
-    test_records(); test_file(); test_seeds();
+    test_priority(); test_saver_priority(); test_records(); test_compute_images(); test_file(); test_seeds();
     if (g_fail) { printf("t_android_pwlist: %d failures\n", g_fail); return 1; }
     printf("t_android_pwlist: ok\n");
     return 0;

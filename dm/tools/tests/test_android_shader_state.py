@@ -68,17 +68,22 @@ class Wiring(unittest.TestCase):
         never starts a whole Prepare or a large delta, nor a job the player paused"""
         od = read(J / 'ondevice/java/dev/nxnative/android/Ondevice.java'); ma = read(MAIN / 'MainActivity.java'); pack = read(MAIN / 'Pack.java')
         checked = od[od.index('void checked(Found f'):od.index('void askPrepare(')]
+        self.assertIn('(again || r.buildKey != null) && !Boolean.TRUE.equals(f.code)', checked,
+                      'adopting an imported build requires a current rewrite even on the first Prepare')
         self.assertIn('ShaderState.need(onLayer, older, code, shaders)', checked)
         self.assertNotIn('Pack.libraryOf(pd) == null) {', checked, 'the old rule: code only only for a covered pack with no library')
         self.assertIn('if (start) { adopt(r, pd, true, false); return; }', checked)
         self.assertIn('PrepareText.recommendText(minutes, builds)', checked)
         self.assertIn('if (card && need == ShaderState.Need.CODE_AND_SHADERS) return;', checked)
         self.assertIn('if (card && s.equals("paused") && "user".equals(j.reason())) return;', checked)
-        self.assertIn('if (!Pack.deltaAutomatic(packDir, titleId) || !autoTried.add(dump.getPath())) return;', od)
+        self.assertIn('if (!Pack.deltaAutomatic(packDir, titleId, Prefs.layerEnv(a, titleId)) || !autoTried.add(dump.getPath())) return;', od)
         self.assertIn('ShaderState.canSkipShaders(', od); self.assertIn('j.redoesCode()', od)
         self.assertIn('Ondevice.prepareShaders(this, new File(g.gameDir), true)', ma)
-        self.assertIn('!Pack.deltaAutomatic(new File(g.packDir), g.titleId)', ma)
-        self.assertIn('&& !deltaAutomatic(dir, titleId)', pack)
+        self.assertIn('!Pack.deltaAutomatic(new File(g.packDir), g.titleId, Prefs.layerEnv(this, g.titleId))', ma)
+        self.assertIn('&& !deltaAutomatic(dir, titleId, gameEnv)', pack)
+        # one rule for "starts by itself": the page's card, the tile's words and the automatic start all ask Pack.deltaAutomatic, which knows an optional update never does
+        self.assertIn('shaderUpdateOptional(dir, titleId, gameEnv));', pack[pack.index('static boolean deltaAutomatic('):pack.index('static boolean shadersKnownStale(')])
+        self.assertIn('Pack.shaderUpdateAvailable(new File(g.packDir), g.titleId, Prefs.layerEnv(a, g.titleId))', read(MAIN / 'GameSettings.java'))
         self.assertIn('j.o.put("redo_code", code);', read(J / 'ondevice/java/dev/nxnative/android/Job.java'))
 
     def test_prepare_is_a_ring_on_the_tile(self):   # the job shows as the tile's ring in every state, its details in the sheet; no wide card in the game list
@@ -112,7 +117,8 @@ class Jvm(unittest.TestCase):
 
     def test_layer_off(self):
         self.assertEqual(self.java('off', GAME, 1, '-', 1), 'off NONE')
-        self.assertEqual(self.java('off', '0100000000010000', 1, '-', 1), 'off NOT_SWITCH2', 'a Maxwell title: nothing the player can change')
+        self.assertEqual(self.java('off', '0100000000010000', 1, '-', 1), 'off NONE', 'Maxwell shaders can be built while playing')
+        self.assertEqual(self.java('off', '0200000000010000', 1, '-', 1), 'off PLATFORM')
         self.assertEqual(self.java('off', GAME, 0, 'DM_VK_LAYER=0', 0), 'off SWITCH', 'the switch first: the page shows it')
         self.assertEqual(self.java('off', GAME, 1, 'DM_X=1\\nDM_VK_LAYER=0', 1), 'off ENV')
         self.assertEqual(self.java('off', GAME, 1, 'DM_VK_LAYER=1', 0), 'off UNWRITABLE')
@@ -126,9 +132,9 @@ class Jvm(unittest.TestCase):
         self.assertIn('DM_VK_LAYER=0', t); self.assertIn('Extra environment', t); self.assertIn('Import a library', t); self.assertNotIn('Prepare shaders', t)
         t = self.java('needed', 'UNWRITABLE', 0, 1, -1, 100)
         self.assertIn('can be written', t); self.assertIn('Storage › Folders', t)
-        t = self.java('needed', 'NOT_SWITCH2', 0, 1, 512, 22852)
+        t = self.java('needed', 'PLATFORM', 0, 1, 512, 22852)
         self.assertIn('translates the 512 new ones (the other 22,340 are reused', t); self.assertNotIn('Shaders while playing', t)
-        t = self.java('needed', 'NOT_SWITCH2', 0, 1, 0, 22852)
+        t = self.java('needed', 'PLATFORM', 0, 1, 0, 22852)
         self.assertIn('none needs translating again', t); self.assertNotIn('up to date', t, 'never "up to date" on a card that says Shaders needed')
         t = self.java('needed', 'SWITCH', 1, 1, -1, 10)
         self.assertIn('other shader tables', t); self.assertNotIn('Shaders while playing', t, 'the layer cannot fill a library of this version: the switch is no way forward')
@@ -160,7 +166,7 @@ class Jvm(unittest.TestCase):
 
     def test_auto_delta(self):
         """A delta update starts by itself when nothing plays meanwhile (required anyway), or when it is small (a quarter of the set at most); otherwise it is an offer"""
-        a = lambda d, t, p: self.java('autodelta', d, t, p)
+        a = lambda d, t, p, optional=0: self.java('autodelta', d, t, p, optional)
         self.assertEqual(a(-1, 22852, 0), 'autodelta false', 'no manifest row: never by itself')
         self.assertEqual(a(-1, 22852, 1), 'autodelta false')
         self.assertEqual(a(22396, 22852, 0), 'autodelta true', 'nothing plays: as before')
@@ -168,6 +174,11 @@ class Jvm(unittest.TestCase):
         self.assertEqual(a(2322, 22852, 1), 'autodelta true', 'the 2026-11-03 translator change: small')
         self.assertEqual(a(5713, 22852, 1), 'autodelta true'); self.assertEqual(a(5714, 22852, 1), 'autodelta false')
         self.assertEqual(a(0, 22852, 1), 'autodelta true')
+        # Ocarina of Time on the Thor, 2026-11-24: 615 of 11,238 to translate while the older library plays and the shader layer covers the game. Small, but the update is
+        # optional then and nothing starts by itself, so it must count as an offer: the page showed no card and the tile said "update" with nowhere to press
+        self.assertEqual(a(615, 11238, 1, 1), 'autodelta false', 'optional: an offer on the page, whatever its size')
+        self.assertEqual(a(615, 11238, 1, 0), 'autodelta true', 'the layer does not cover the game: a small one starts by itself')
+        self.assertEqual(a(615, 11238, 0, 0), 'autodelta true')
 
     def test_skip_shaders(self):
         """Finish without shaders: when the game plays without the set and the job makes something the pack lacks"""
@@ -202,6 +213,21 @@ class Jvm(unittest.TestCase):
                 pack.chmod(0o755)
         (pack / 'shaders').write_text('a file, not a folder')
         self.assertEqual(self.java('writable', pack, temp), 'writable true', 'the temporary folder still takes it')
+
+    def test_sample_declined(self):
+        """The played older library is known stale only when this version's sample result declined that very library"""
+        pack = self.tmp / 'dec'; old = pack / 'shaders/v-19662e4c4a25/dmsh_vk.lib'; cur = '5059bb97119b'
+        old.parent.mkdir(parents=True); old.write_bytes(b'x')
+        self.assertEqual(self.java('declined', pack, old, cur), 'declined false', 'no sample ran')
+        res = pack / f'shaders/.sample-{cur}.json'
+        res.write_text('{"accepted": false, "mismatches": 42, "old": "19662e4c4a25", "version": "5059bb97119b"}')
+        self.assertEqual(self.java('declined', pack, old, cur), 'declined true')
+        self.assertEqual(self.java('declined', pack, '-', cur), 'declined false', 'no older library plays')
+        self.assertEqual(self.java('declined', pack, old, 'aaaaaaaaaaaa'), 'declined false', 'a result of another version')
+        res.write_text('{"accepted": false, "old": "65883461079b"}')
+        self.assertEqual(self.java('declined', pack, old, cur), 'declined false', 'the sample declined another library')
+        res.write_text('{"accepted": true, "old": "19662e4c4a25"}')
+        self.assertEqual(self.java('declined', pack, old, cur), 'declined false', 'accepted')
 
     def test_import_problem(self):
         d = self.tmp / 'imp'; abi = delta.abi_digest(); cur = '76b097613f15'; inp = '5dd843bed8d1'

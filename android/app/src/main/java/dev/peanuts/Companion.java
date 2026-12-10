@@ -54,7 +54,7 @@ public final class Companion {
 
     private static void tell(android.content.Context c, String state) {
         if (c == null) return;
-        Display d = c instanceof Activity ? ((Activity) c).getDisplay() : null;
+        Display d = c instanceof Activity ? dev.nxnative.android.Compat.display((Activity) c) : null;
         try {
             c.sendBroadcast(new android.content.Intent(STATE).setPackage(c.getPackageName()).putExtra("state", state)
                     .putExtra("game_display", d == null ? Display.INVALID_DISPLAY : d.getDisplayId()));
@@ -153,7 +153,7 @@ public final class Companion {
 
     /** The game's display: Android moves the game's task without telling the activity (Recents starts it on the display Recents runs on) */
     private static int displayOf(Activity game) {
-        Display d = game.getDisplay();
+        Display d = dev.nxnative.android.Compat.display(game);
         return d != null ? d.getDisplayId() : Display.DEFAULT_DISPLAY;
     }
 
@@ -322,7 +322,7 @@ public final class Companion {
      *  is a no-op in its onNewIntent. Its display, and the controller, are the game's again. */
     static void refocusGame() {
         Activity game = decidingGame;
-        Display d = game != null ? game.getDisplay() : null;
+        Display d = game != null ? dev.nxnative.android.Compat.display(game) : null;
         if (!perDisplay || game == null || d == null || stopped || away || game.isFinishing()) return;   // without per-display focus the built-in display stays on top (screenTouched)
         try {
             game.startActivity(new android.content.Intent(game, game.getClass()).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK

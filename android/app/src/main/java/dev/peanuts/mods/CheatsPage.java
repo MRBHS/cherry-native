@@ -385,7 +385,7 @@ public final class CheatsPage {
         top.setOnTouchListener((v, e) -> true);   // a tap on its empty part (only reached when no button took it) never reaches a row under it
         java.util.function.IntSupplier gap = () -> {   // the page's own space above its top (Ui.page: the status bar's inset, then this)
             android.view.WindowInsets wi = sv.getRootWindowInsets();
-            int bar = wi == null ? 0 : wi.getInsets(android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout()).top;
+            int bar = wi == null ? 0 : dev.nxnative.android.Compat.barsCutout(wi).top;
             return Math.max(0, sv.getPaddingTop() - bar);
         };
         Runnable place = () -> {   // top is content's first child: at scroll y it sits y - gap down the content once it stays

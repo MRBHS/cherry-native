@@ -171,7 +171,15 @@ def txq_extra_components(m): return m.call(P_TXQ_EXTRA_COMPONENTS)
 def promote_locals(m): m.call(P_PROMOTE_LOCALS)
 def loop_pool_search(m): return m.call(P_LOOP_POOL_SEARCH)
 def buffer_textures_split(m): return m.call(P_BUFFER_TEXTURES_SPLIT)
-def nonuniform_arrays(m): return m.call(P_NONUNIFORM_ARRAYS)
+def nonuniform_arrays(m, storage_only=False):
+    if not storage_only: return m.call(P_NONUNIFORM_ARRAYS)
+    return _py(m, lambda py: spv.nonuniform_arrays(py, storage_only=True))   # (the library's pass takes every array)
+def _py(m, fn):   # a pass only vk_android_spv.py has, on a fresh copy; the module becomes its result when it changed something
+    py = spv.Module(m.data()); r = fn(py)
+    if r: m._reload(py.data())
+    return r
+def mark_nonuniform(m, stable_storage=()): return _py(m, lambda py: spv.mark_nonuniform(py, stable_storage))
+def unit_scale_calls(m): return _py(m, spv.unit_scale_calls)
 def cache_raw_loads(m, tables): return m.call(P_CACHE_RAW_LOADS, len(tables))
 def init_outputs(m, extra_locations=()): m.call(P_INIT_OUTPUTS, *sorted(set(extra_locations))); return m.res()
 def gl_depth(m, spec_id): return bool(m.call(P_GL_DEPTH, spec_id))

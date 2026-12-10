@@ -22,15 +22,14 @@ class Grouping(unittest.TestCase):
     def test_defaults_group(self):
         b = settings_body()
         self.assertIn('LinearLayout perf = defaultsGroup(content);', b)
-        # rows added to the group: only the defaults a game's page can override (the in-game panel's settings among them: frame generation, Display, Picture size, the
-        # on-screen controls' look, Motion sensitivity, Pause on return); the input rows that were per game before stay in Controls
+        # rows added to the group: only the defaults a game's page can override and that are not input
         in_group = set(re.findall(r'perf\.addView\(new Ui\.Setting\(this, "[^"]+", "([^"]+)"', b))
         in_group |= set(re.findall(r'perf\.addView\((\w+)Row\.view', b))
-        self.assertEqual(in_group, {'Use fast cores', 'res', 'cap', 'ups', 'sharp', 'drs', 'lsfg', 'disp', 'size', 'look', 'motion', 'Pause on return'})
+        self.assertEqual(in_group, {'Use fast cores', 'res', 'cap', 'ups', 'sharp', 'drs'})
 
     def test_top_level_rows(self):
         b = settings_body()
-        for row in ('"Check for updates"', '"Player wiki"', '"Folders"', '"Storage"', '"Keep the screen on while preparing"', '"GPU driver"', '"Advanced"',
+        for row in ('"Check for updates"', '"Asterwake on GitHub"', '"Folders"', '"Storage"', '"Keep the screen on while preparing"', '"GPU driver"', '"Advanced"',
                     '"Readiness check"', '"Graphics self-test"', '"Share log"', '"Tester settings"', '"ADB control (debug)"', '"Time of day"', '"Frame generation"'):
             self.assertIn(row, b)
         for row in ('ctl.addView(new Ui.Setting(this, "📳", "Rumble"', 'ctl.addView(xbox.view)', 'ctl.addView(padMap.view)', 'ctl.addView(touch.view)', 'ctl.addView(padPanel.view)', 'play.addView(rot.view)'):
@@ -68,7 +67,7 @@ class PerGameInput(unittest.TestCase):
 
     def test_game_page_rows(self):
         g = (SRC / 'GameSettings.java').read_text(encoding='utf-8')
-        for title in ('Rumble', 'On-screen controls', 'Screen rotation', 'Controller panel'):
+        for title in ('Rumble', 'On-screen controls', 'Screen rotation', 'Controller: in-game panel'):
             self.assertRegex(g, r'controls\.add\(new Ui\.Setting\(a, "[^"]+", "%s"' % re.escape(title))
         self.assertIn('Default (Settings: %1$s)', g)
         self.assertIn('As in Settings: %1$s', g)

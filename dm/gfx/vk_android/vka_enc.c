@@ -51,11 +51,6 @@ static int g_up;                           // 1 thread running, -1 failed
 static uint64_t g_n_calls, g_n_direct, g_n_waits, g_wait_ns; static _Atomic uint64_t g_busy_ns;   // statistics (vka_enc_stats)
 static _Atomic uint64_t g_wait_all;   // cumulative: the replay thread's waits for the encoder (vka_enc_waits, the [longframe] line)
 uint64_t vka_enc_waits(void) { return atomic_load(&g_wait_all); }
-// EVOLVED: 285 item 13 — the encoder seen from a segment join (vka_exec.c): bytes of calls not yet made, calls taken so far, its busy time (cumulative), and whether it sleeps
-static _Atomic uint64_t g_busy_all, g_calls_run;
-void vka_enc_probe(uint64_t *pending, uint64_t *calls_run, uint64_t *busy_ns, int *sleeping, int *record) {
-    *pending = atomic_load(&g_head) - atomic_load(&g_tail); *calls_run = atomic_load(&g_calls_run); *busy_ns = atomic_load(&g_busy_all); *sleeping = atomic_load(&g_csleep); *record = atomic_load(&g_running);
-}
 
 typedef struct { uint32_t id, size; } hdr;   // size: the whole record, 8-byte multiple
 #define A8(n) (((size_t)(n) + 7) & ~(size_t)7)
@@ -159,8 +154,8 @@ static inline int mine(VkCommandBuffer cb) { return cb && cb == atomic_load_expl
 static inline uint8_t *cpy(uint8_t **at, const void *src, size_t n) { uint8_t *d = *at; if (n) memcpy(d, src, n); *at += A8(n); return d; }
 #define BEGIN(T, id, extra) T *r = rec_alloc(id, A8(sizeof(T)) + (extra)); uint8_t *at = (uint8_t *)r + A8(sizeof(T)); (void)at; r->cb = cb;
 #define END() rec_done(r->h.size)
-#define DIRECT(f, ...) do { if (!mine(cb)) { R.f(__VA_ARGS__); return; } } while (0)
-#define FALLBACK(f, ...) do { g_n_direct++; g_n_total++; vka_enc_sync(); R.f(__VA_ARGS__); return; } while (0)
+#define DIRECT(f, ...) do { if (!mine(cb)) { if (!vka_hung()) R.f(__VA_ARGS__); return; } } while (0)
+#define FALLBACK(f, ...) do { g_n_direct++; g_n_total++; vka_enc_sync(); if (!vka_hung()) R.f(__VA_ARGS__); return; } while (0)
 
 static void VKAPI_CALL e_vkCmdPipelineBarrier(VkCommandBuffer cb, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t nm, const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) {
     DIRECT(vkCmdPipelineBarrier, cb, s, d, f, nm, m, nb, b, ni, i);
@@ -497,8 +492,8 @@ static void *enc_main(void *arg) {
         uint64_t b0 = mono_ns(); uint32_t every = atomic_load_explicit(&g_tail_every, memory_order_relaxed);
         while (t != h) {
             const hdr *r = (const hdr *)(g_ring + t % RING);
-            if (r->id != E_WRAP) {
-                uint32_t id = r->id < E_N ? r->id : 0; KADD(g_kn, id, 1); atomic_fetch_add_explicit(&g_calls_run, 1, memory_order_relaxed);   // (285 item 13)
+            if (r->id != E_WRAP && !vka_hung()) {   // discard GPU calls and part callbacks after loss, still advance the producer's tail
+                uint32_t id = r->id < E_N ? r->id : 0; KADD(g_kn, id, 1);
                 atomic_store_explicit(&g_cur, r, memory_order_relaxed); atomic_store_explicit(&g_running, (int)r->id, memory_order_relaxed);
                 if (++samp >= 16) { samp = 0; uint64_t c0 = enc_cnt(); run(r); KADD(g_kt, id, enc_cnt() - c0); KADD(g_ktn, id, 1); } else run(r);
                 atomic_store_explicit(&g_running, -1, memory_order_relaxed);
@@ -512,7 +507,7 @@ static void *enc_main(void *arg) {
                 if (t == h) h = atomic_load_explicit(&g_head, memory_order_acquire);   // more came meanwhile
             }
         }
-        atomic_fetch_add_explicit(&g_busy_ns, mono_ns() - b0, memory_order_relaxed); atomic_fetch_add_explicit(&g_busy_all, mono_ns() - b0, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_busy_ns, mono_ns() - b0, memory_order_relaxed);
     }
     return NULL;
 }
@@ -529,7 +524,7 @@ static int up(void) {
     pthread_t th;
     if (!g_ring || pthread_create(&th, NULL, enc_main, NULL)) { VRED("cannot start the command encoder thread: the replay thread records directly"); g_up = -1; return 0; }
     pthread_detach(th); g_up = 1;
-    VLOG("command encoder: the replay thread's Vulkan commands are recorded on a thread of their own (DM_VK_ENC=0: on the replay thread)");
+    VLOGQ(vk, "command encoder: the replay thread's Vulkan commands are recorded on a thread of their own (DM_VK_ENC=0: on the replay thread)");
     return 1;
 }
 void vka_enc_sync(void) {
@@ -556,6 +551,7 @@ uint64_t vka_enc_total(void) { return g_n_total; }
 int vka_enc_on(void) { return atomic_load_explicit(&g_ecb, memory_order_relaxed) != VK_NULL_HANDLE; }
 // fn(arg copy) on the encoder thread, in order with the deferred calls (1); 0 = the encoder is off: the caller makes the call itself
 int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n) {
+    if (vka_hung()) return 1;   // this GPU callback is discarded, including when direct recording is selected
     VkCommandBuffer cb = atomic_load_explicit(&g_ecb, memory_order_relaxed); if (!cb) return 0;
     BEGIN(r_call, E_CALL, A8(n)); r->fn = fn; cpy(&at, arg, n); END();
     return 1;

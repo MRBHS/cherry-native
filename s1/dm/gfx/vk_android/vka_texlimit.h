@@ -176,4 +176,26 @@ static inline double vktl_psi_field(const char *b, const char *key) {
 }
 #define VKTL_PSI_SOME "some avg10="
 #define VKTL_PSI_FULL "full avg10="
+// ---- 333: rules for memory the cache can see is short (ideas from Asterwake 1.0.12's texture cache; written here from scratch) ----
+// Shortfall: MemAvailable (file-backed pools already taken out, vka_tex.c) under the reserve means the cache must give back, not only stop growing: each update lowers the
+// limit by half of what is missing (half, because pages freed by a prune show in MemAvailable only later), never under keep (the images the scene used recently) or the floor.
+// DM_VK_IMG_DEFICIT: 1 always, 0 never, -1 (default) only while file-backed pools are at least the reserve (their page cache is what hides the shortage)
+static inline uint64_t vktl_shortfall_limit(uint64_t lim, uint64_t img_bytes, uint64_t avail, uint64_t reserve, uint64_t keep) {
+    if (!reserve || avail >= reserve) return lim;
+    uint64_t want = vktl_sub(img_bytes, (reserve - avail) / 2), lo = keep < VKTL_FLOOR ? VKTL_FLOOR : keep;
+    if (lo > img_bytes) lo = img_bytes;
+    if (want < lo) want = lo;
+    return want < lim ? want : lim;
+}
+// A GPU-written image may only be evicted when the game draws it again before reading it (its content is nowhere else: a target drawn once and sampled for minutes, like
+// Ocarina of Time's floor maps, comes back empty). Drawn in two frames close together (gap) and not read after its last draw by more than gap frames.
+// DM_VK_IMG_GPU_REDRAWN=0: any GPU-written image old enough may go, as before 333
+static inline int vktl_redrawn(uint64_t last_use, uint64_t drawn, uint64_t drawn_before, uint64_t gap) {
+    if (!drawn || !drawn_before || drawn < drawn_before) return 0;
+    return drawn - drawn_before <= gap && last_use <= drawn + gap;
+}
+// GPU-written images become candidates past the shrink mark (pressed) or while MemAvailable is under DM_VK_IMG_GPU_AVAIL_MB (0 = off): lmkd can end a game with PSI low
+static inline int vktl_gpu_allowed(int shrink_pressed, uint64_t mem_avail, uint64_t gpu_avail_mb) {
+    return shrink_pressed || (gpu_avail_mb && mem_avail && mem_avail < (gpu_avail_mb << 20));
+}
 #endif

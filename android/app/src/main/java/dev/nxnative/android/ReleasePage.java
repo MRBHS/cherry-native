@@ -77,7 +77,7 @@ final class ReleasePage {
         bar.addView(gap, new LinearLayout.LayoutParams(Ui.dp(a, 12), 1));
         bar.addView(Ui.button(a, Tx.s(R.string.settings_update), Ui.Kind.PRIMARY, v -> { close.run(); onUpdate.run(); }), Ui.weight());
         bar.setOnApplyWindowInsetsListener((v, in) -> {
-            android.graphics.Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            android.graphics.Insets i = dev.nxnative.android.Compat.barsCutout(in);
             int w = a.getResources().getDisplayMetrics().widthPixels;
             int gutter = Ui.dp(a, a.getResources().getConfiguration().screenWidthDp < 360 ? 16 : 20);
             int side = Math.max(gutter, (w - i.left - i.right - Ui.dp(a, 640)) / 2);

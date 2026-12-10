@@ -44,7 +44,7 @@ static void mtf_size_gate(uint64_t *r, int param) {
     int smaller = w < gw && h < gh;
     uint64_t key = (uint64_t)gw << 48 | (uint64_t)gh << 32 | (uint64_t)(uint16_t)w << 16 | (uint16_t)h;
     if (atomic_exchange(&g_logged, key) != key)
-        { if (smaller) LOG("mtf size: scene %ux%u -> %dx%d (graphics size)", gw, gh, w, h); else LOG("mtf size: scene %ux%u kept (graphics size %dx%d is not smaller)", gw, gh, w, h); }
+        { if (smaller) LOGQ(misc, "mtf size: scene %ux%u -> %dx%d (graphics size)", gw, gh, w, h); else LOGQ(misc, "mtf size: scene %ux%u kept (graphics size %dx%d is not smaller)", gw, gh, w, h); }
     if (!smaller) return;
     uint16_t nw = (uint16_t)w, nh = (uint16_t)h;
     memcpy((void *)(uintptr_t)(rec + R_WIDTH), &nw, 2); memcpy((void *)(uintptr_t)(rec + R_HEIGHT), &nh, 2);

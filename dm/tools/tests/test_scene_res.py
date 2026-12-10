@@ -61,21 +61,15 @@ class BymlWriter:
 def fbits(x): return struct.unpack('<I', struct.pack('<f', x))[0]
 
 
-def palette_byml(scales, resolution=False):
-    """resolution (EVOLVED: 273): also a ResolutionParam with a handheld entry (1920x1080, ints) and a console entry (2560x1440, base as ints, final as floats)"""
-    w = BymlWriter(['DynamicResolutionParam', 'LevelPaletteDict', 'DynamicResolutionLevelParamList', 'Priority', 'ResolutionReduceScale', 'LoadThreshold', 'Other',
-                    'ResolutionParam', 'BaseWidth', 'BaseHeight', 'FinalWidth', 'FinalHeight'])
-    if resolution:
-        hh = w.dict([('BaseWidth', 0xD1, 1920), ('BaseHeight', 0xD1, 1080), ('FinalWidth', 0xD1, 1920), ('FinalHeight', 0xD1, 1080)])
-        con = w.dict([('BaseWidth', 0xD1, 2560), ('BaseHeight', 0xD1, 1440), ('FinalWidth', 0xD2, fbits(2560.0)), ('FinalHeight', 0xD2, fbits(1440.0))])
-        rp = w.array([(0xC1, hh), (0xC1, con)])
+def palette_byml(scales):
+    w = BymlWriter(['DynamicResolutionParam', 'LevelPaletteDict', 'DynamicResolutionLevelParamList', 'Priority', 'ResolutionReduceScale', 'LoadThreshold', 'Other'])
     levels = [w.dict([('Priority', 0xD1, i), ('ResolutionReduceScale', 0xD2, fbits(s))]) for i, s in enumerate(scales)]
     full = w.array([(0xC1, o) for o in levels]); part = w.array([(0xC1, o) for o in levels[:2]])   # the second palette shares the first two level nodes
     p1 = w.dict([('DynamicResolutionLevelParamList', 0xC0, full), ('LoadThreshold', 0xD2, fbits(95.0))])
     p2 = w.dict([('DynamicResolutionLevelParamList', 0xC0, part), ('LoadThreshold', 0xD2, fbits(108.0))])
     pal = w.hashdict([(0x2ebeca77, 0xC1, p1), (0x90e0a495, 0xC1, p2)])
     drp = w.dict([('LevelPaletteDict', 0x20, pal)])
-    return w.done(w.dict([('DynamicResolutionParam', 0xC1, drp), ('Other', 0xD2, fbits(0.5))] + ([('ResolutionParam', 0xC0, rp)] if resolution else [])))
+    return w.done(w.dict([('DynamicResolutionParam', 0xC1, drp), ('Other', 0xD2, fbits(0.5))]))
 
 
 def sarc(members):   # [(name, bytes)]
@@ -100,12 +94,12 @@ def train():
     return zstd.train_dict(samples, 4096)
 
 
-def romfs(root, scales=SCALES, with_dict=True, resolution=False):
+def romfs(root, scales=SCALES, with_dict=True):
     """A RomFS folder: Pack/ZsDic.pack.zs and the palette's pack. → the dictionary (None: the pack is plain zstd)"""
     zd = train() if with_dict else None
     (root / 'Pack').mkdir(parents=True)
     filler = bytes(random.Random(3).randrange(256) for _ in range(3000))
-    s = sarc([('Sound/A.bgyml', filler), (MEMBER, palette_byml(scales, resolution)), ('Z/Last.bgyml', filler[::-1])])
+    s = sarc([('Sound/A.bgyml', filler), (MEMBER, palette_byml(scales)), ('Z/Last.bgyml', filler[::-1])])
     if zd is not None:
         (root / scene_res.ZSDIC).write_bytes(zstd.compress(sarc([('zs.zsdic', b'\x37\xa4\x30\xec' + b'\0' * 60), ('pack.zsdic', zd.dict_content)])))
         P = zstd.CompressionParameter
@@ -349,42 +343,12 @@ class Profiles(unittest.TestCase):
     def test_oot(self):
         g = game.load('0400486024DEC000')
         ps = {p[0]: p for p in scene_res.res_presets(g)}
-        self.assertEqual(list(ps), ['quality', 'medium', 'performance', 'fixed360', 'fixed480', 'fixed540', 'fixed1080', 'direct720'])
+        self.assertEqual(list(ps), ['quality', 'medium', 'performance'])
         self.assertEqual((ps['quality'][1], ps['quality'][4]), ('1920x1080', None), 'the default is today\'s start: 1080p and the game\'s own palette')
         self.assertEqual((ps['medium'][1], ps['medium'][2], ps['medium'][5]), ('1920x1080', 'fixed', 'Balanced')); self.assertAlmostEqual(ps['medium'][4], 720 / 1080)
         self.assertEqual((ps['performance'][1], ps['performance'][2], ps['performance'][4]), ('1280x720', 'fixed', 0.75))
-        fx = ['fixed_025', 'fixed_050', 'fixed_067', 'fixed_075', 'fixed_100']   # EVOLVED: 272 / 273 — the Resolution factors' overlays, handheld and Dock
-        self.assertEqual([p[0] for p in scene_res.presets(g)], ['720p', '720p-min', '540p', '480p', '360p', *fx, *[x + '_dock' for x in fx], 'medium', 'performance', 'fixed360', 'fixed480', 'fixed540', 'fixed1080', 'direct720'])
-        self.assertEqual(scene_res.dock_base(g), (2560, 1440, 2880, 1620))
-        for h in (360, 480, 540, 1080):
-            row = ps[f'fixed{h}']
-            self.assertEqual(row[1:3], ('1920x1080', 'fixed'))
-            self.assertAlmostEqual(row[4], h / 1080)
-        self.assertEqual(ps['direct720'][4], 1.0)
+        self.assertEqual([p[0] for p in scene_res.presets(g)], ['720p', '720p-min', '540p', '480p', '360p', 'medium', 'performance'])
 
 
 if __name__ == '__main__':
     unittest.main()
-
-@unittest.skipUnless(zstd, 'no zstd module (Python 3.14 compression.zstd or backports.zstd)')
-class DockOverlay(unittest.TestCase):   # EVOLVED: 273 — the Dock overlays raise the console mode's ResolutionParam size (dock_base) beside the scale words
-    def test_dock_base(self):
-        with tempfile.TemporaryDirectory() as t:
-            d = Path(t); root = d / 'romfs'; zd, orig = romfs(root, resolution=True)
-            g = profile(d, [PAL, ('dock_base', '2560x1440', '2880x1620'), ('scene_scale', 'fixed_050', '0.5', 'fixed', '0.5x'), ('scene_scale', 'fixed_050_dock', '0.5', 'fixed', '0.5x', 'dock')])
-            out = d / 'out'
-            with redirect_stdout(io.StringIO()): made = scene_res.make(str(root), out, g)
-            self.assertEqual([m[0] for m in made], ['fixed_050', 'fixed_050_dock'])
-            def nums(name):
-                new = zstd.decompress((out / name / PACK).read_bytes(), zstd_dict=zd)
-                p = scene_res.Palette(str(out / name), PAL[1:], dict_root=str(root))
-                return sorted(v for _, _, v in p.byml.numbers_under('ResolutionParam')), new
-            hand, hb = nums('fixed_050'); dock, db = nums('fixed_050_dock')
-            self.assertEqual(hand, sorted([1920, 1080, 1920, 1080, 2560, 1440, 2560.0, 1440.0]), 'the handheld overlay keeps the sizes')
-            self.assertEqual(dock, sorted([1920, 1080, 1920, 1080, 2880, 1620, 2880.0, 1620.0]), 'the Dock overlay raises the console size, ints and floats')
-            self.assertEqual(len(db), len(orig))
-            self.assertEqual(2880 * 2 // 3, 1920)   # the console scale-2 factor of 2/3 then gives the 1920x1080 crop
-            g2 = profile(d / 'x', [PAL, ('scene_scale', 'fixed_050_dock', '0.5', 'fixed', '0.5x')]) if (d / 'x').mkdir() is None else None
-            with self.assertRaises(scene_res.Error): scene_res.make(str(root), d / 'out2', g2)   # no dock_base row
-            g3 = profile(d / 'y', [PAL, ('dock_base', '3000x2000', '2880x1620'), ('scene_scale', 'fixed_050_dock', '0.5', 'fixed', '0.5x')]) if (d / 'y').mkdir() is None else None
-            with self.assertRaises(scene_res.Error): scene_res.make(str(root), d / 'out3', g3)   # the size is not in ResolutionParam

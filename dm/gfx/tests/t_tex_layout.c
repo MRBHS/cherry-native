@@ -38,6 +38,48 @@ static const shape_t driver[] = {
     {"sparse BGRA8 1350x270",                       1, 0x9c, 0x20, 1350, 270, 1, 1, 0, 0,    0x210000, 0x210000, 0, 0x10000, 4, 0},
 };
 
+static int check_aliases(void) {
+    static const char pool[2] = {0};
+    nvn_texdesc bc = {.target = 1, .format = 0x48, .width = 4488, .height = 4488, .depth = 1, .levels = 1};
+    nvn_texdesc rt = bc; rt.format = 0x2f; rt.width = rt.height = 1122;
+    nvn_texlayout r, b;
+    int fails = 0;
+#define ALIAS(expected, name) do { \
+    nvn_tex_layout(&rt, &r); nvn_tex_layout(&bc, &b); \
+    if (nvn_tex_block_alias(pool, &rt, &r, pool, &bc, &b) != (expected)) { printf("FAIL alias %s\n", name); fails++; } \
+} while (0)
+    ALIAS(1, "BC3 sRGB over RGBA32UI");
+    if (b.size != 0x13c2000 || nvn_tex_block_alias(pool + 1, &rt, &r, pool, &bc, &b) ||
+        nvn_tex_block_alias(NULL, &rt, &r, NULL, &bc, &b)) { puts("FAIL alias storage"); fails++; }
+    r.size += 512;
+    if (nvn_tex_block_alias(pool, &rt, &r, pool, &bc, &b)) { puts("FAIL alias size"); fails++; }
+    rt.samples = 1; bc.format = 0x44; ALIAS(1, "BC3 linear, NVN samples 1 and 0");
+    rt.width--; ALIAS(0, "wrong width within the same padded GOB"); rt.width++;
+    rt.format = 0x2c; ALIAS(0, "eight-byte texel under a sixteen-byte block");
+    bc.format = 0x49; ALIAS(1, "BC4 over RGBA16UI");
+    bc.width--; bc.height -= 3; ALIAS(1, "rounded edge blocks");
+    rt.format = 0x36; ALIAS(0, "depth/stencil texels"); rt.format = 0x2c;
+    rt.samples = 2; ALIAS(0, "multisample"); rt.samples = 0;
+    bc.flags = 0x10; ALIAS(0, "linear");
+    bc.flags = 0x20; ALIAS(0, "sparse"); bc.flags = 0;
+    rt.width = rt.height = 16; bc.width = bc.height = 64;
+    rt.target = bc.target = 4; rt.depth = bc.depth = 2;
+    rt.levels = bc.levels = 3; ALIAS(1, "all levels and layers agree");
+    rt.levels = 2; ALIAS(0, "level count"); rt.levels = 3;
+    rt.depth = 1; ALIAS(0, "layer count"); rt.depth = 2;
+    rt.width = 17; bc.width = 68; ALIAS(0, "mip 0 matches but mip 1 needs nine blocks");
+    rt.width = 16; bc.width = 64;
+    bc.pkg_layout = 1; ALIAS(0, "different tile heights");
+    bc.pkg_layout = rt.pkg_layout = 1; ALIAS(1, "same packaged tiling");
+    rt.pkg_layout += 0x100; ALIAS(0, "different packaged row alignment");
+    rt.pkg_layout = bc.pkg_layout = 0; rt.levels = bc.levels = 1;
+    rt.format = 0x2f; bc.format = 0x7a; bc.width = 79; bc.height = 63;
+    ALIAS(1, "ASTC 5x4, rounded independently on each axis");
+#undef ALIAS
+    if (!fails) puts("t_tex_layout: block-texel alias checks passed");
+    return fails;
+}
+
 int main(void) {
     int fail = 0, n = (int)(sizeof driver / sizeof *driver);
     for (int i = 0; i < n; i++) {
@@ -55,5 +97,5 @@ int main(void) {
     uint32_t tw, th, td; int tiled = nvn_tex_sparse_tiles(&icon, &tw, &th, &td);
     if (tw != 256 || th != 256 || tiled) { fail++; printf("FAIL sparse DXT5 192x160: tile %ux%u texels, %d tiled levels; want 256x256, 0\n", tw, th, tiled); }
     printf("t_tex_layout: %d of %d shapes match\n", n + 1 - fail, n + 1);
-    return fail != 0;
+    return (check_aliases() + fail) != 0;
 }

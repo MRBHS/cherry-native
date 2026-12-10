@@ -1,4 +1,4 @@
-"""The in-game panel's pure parts (android/app/src/jvmtest's PanelJvmTest): PanelLook's size presets, PictureFit's picture size slider, DlssTune's Upscaler row and slider steps, and PictureFit.rect, the
+"""The in-game panel's pure parts (android/app/src/jvmtest's PanelJvmTest): PanelLook's size presets, PictureFit's picture size slider, DlssTune's Upscaler row and slider steps, AppVolume's steps, and PictureFit.rect, the
 launcher's twin of the present's vka_fit_rect (dm/gfx/vk_android/vka_present_fit.h): the touch mapping must land where the picture is drawn, so both are run over a
 grid of screens, Fit / Stretch, sizes and places and must agree within a pixel. The JVM part is skipped without a JDK, the C part without a C compiler."""
 import shutil
@@ -10,7 +10,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 WORDS = REPO / 'android/app/src/main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
 JAVA = REPO / 'android/app/src/main/java/dev/nxnative/android'
-SRC = [JAVA / 'PanelLook.java', JAVA / 'PictureFit.java', JAVA / 'DlssTune.java']
+SRC = [JAVA / 'PanelLook.java', JAVA / 'PictureFit.java', JAVA / 'DlssTune.java', JAVA / 'AppVolume.java']
 TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/PanelJvmTest.java'
 FIT = REPO / 'dm/gfx/vk_android/vka_present_fit.h'
 CC = shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')
@@ -31,6 +31,16 @@ int main(void) {
 
 def rows(text):
     return [list(map(int, line.split())) for line in text.strip().splitlines()]
+
+
+class UpscalerStretch(unittest.TestCase):
+    def test_every_game_sends_the_present_scaling(self):
+        """GameUpscaler.lines (Android-only, not on the JVM) must send the choice's DM_VK_PRESENT_SCALE for games without the DLSS stand-in too: without it the host
+        stretched the window to the screen bilinear under SGSR 1 (DM_VK_FSR and DM_VK_PRESENT_NEAREST have no SGSR 1)"""
+        src = (JAVA / 'GameUpscaler.java').read_text(encoding='utf-8')
+        body = src[src.index('static List<String> lines(Context c, String titleId)'):]
+        body = body[:body.index('\n    }\n')]
+        self.assertIn('DlssTune.presentScaleLine(m)', body.split('if (Prefs.dlssGame(titleId))', 1)[1])
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

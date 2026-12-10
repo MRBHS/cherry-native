@@ -9,7 +9,7 @@
 #include <stdatomic.h>
 
 // One line per function, the first time it is called
-#define RED(name) do { static _Atomic int once_; if (!atomic_exchange(&once_, 1)) LOG("[RED] gfx: %s not yet on Android (NVN → Vulkan replay)", name); } while (0)
+#define RED(name) do { static _Atomic int once_; if (!atomic_exchange(&once_, 1)) LOGQ(nvn, "[RED] gfx: %s not yet on Android (NVN → Vulkan replay)", name); } while (0)
 
 void dm_gfx_passdump_next(long n) { (void)n; RED(__func__); }
 void dm_gfx_texdump_next(const char *path) { (void)path; RED(__func__); }
@@ -28,6 +28,5 @@ void mtl_ub_present(double iv_ms) { (void)iv_ms; RED(__func__); }
 uint64_t mtl_udc_saved_bytes(void) { RED(__func__); return 0; }
 uint64_t mtl_upload_gpu_ns_take(void) { RED(__func__); return 0; }
 void mtl_use_stats(uint64_t *call, uint64_t *skip) { (void)call; (void)skip; if (call) *call = 0; if (skip) *skip = 0; RED(__func__); }
-void mtl_vbuf_stats(uint64_t *resolve, uint64_t *reuse, uint64_t *set, uint64_t *skip, uint64_t *copies, uint64_t *copy_bytes) { (void)resolve; (void)reuse; (void)set; (void)skip; (void)copies; (void)copy_bytes; if (resolve) *resolve = 0; if (reuse) *reuse = 0; if (set) *set = 0; if (skip) *skip = 0; if (copies) *copies = 0; if (copy_bytes) *copy_bytes = 0;
-    static _Atomic int once_; if (!atomic_exchange(&once_, 1)) LOG("gfx: mtl_vbuf_stats is the Metal path's vertex buffer counts: zeros on Android (the Vulkan replay counts its own)"); }   // EVOLVED: 282 item 13 (not a red line)
+void mtl_vbuf_stats(uint64_t *resolve, uint64_t *reuse, uint64_t *set, uint64_t *skip, uint64_t *copies, uint64_t *copy_bytes) { (void)resolve; (void)reuse; (void)set; (void)skip; (void)copies; (void)copy_bytes; if (resolve) *resolve = 0; if (reuse) *reuse = 0; if (set) *set = 0; if (skip) *skip = 0; if (copies) *copies = 0; if (copy_bytes) *copy_bytes = 0; RED(__func__); }
 #endif

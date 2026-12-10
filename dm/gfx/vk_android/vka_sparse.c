@@ -137,6 +137,9 @@ vks_img *vks_new(VkImage img, uint32_t type, uint32_t w, uint32_t h, uint32_t le
         if (sr[i].formatProperties.aspectMask & VK_IMAGE_ASPECT_METADATA_BIT) { VRED_ONCE("sparse image: the driver asks for a metadata aspect (%llu bytes): dense images instead", (unsigned long long)sr[i].imageMipTailSize); return NULL; }
         if (sr[i].formatProperties.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) k = (int)i;
     }
+    // Qualcomm's 512.676 (Adreno 740) gives a block-compressed format's tile in compressed blocks (ASTC 8x8 64x64, BC1 128x64), and its binds of such tiles fail (vkQueueBindSparse -3
+    // and a hung queue, in texels or in blocks; a tile past the first in texels crashes the driver) while uncompressed tiles bind (2026-12-08). Read as texels the tile differs from
+    // NVN's, so those images stay dense: do not take block units here without a driver whose compressed binds work
     if (k < 0 || sr[k].formatProperties.imageGranularity.width != tw || sr[k].formatProperties.imageGranularity.height != th || (sr[k].formatProperties.flags & VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT)) {
         VRED_ONCE("sparse image: the driver's tile (%ux%u, flags %#x) is not NVN's %ux%u: dense images instead", k < 0 ? 0 : sr[k].formatProperties.imageGranularity.width,
                   k < 0 ? 0 : sr[k].formatProperties.imageGranularity.height, k < 0 ? 0 : sr[k].formatProperties.flags, tw, th);
@@ -201,14 +204,6 @@ int vks_tile_bound(vks_img *s, uint32_t lv, uint32_t ly, uint32_t tx, uint32_t t
     pthread_mutex_lock(&g_ks); int r = *tile_at(s, lv, ly, tx, ty) != 0; pthread_mutex_unlock(&g_ks); return r;
 }
 uint32_t vks_tiled(const vks_img *s) { return s->tiled; }
-// DEF-B M1: the driver's first mip tail level of a sparse image (its color aspect; levels when it reports none), before any bind (vka_sparse_rule.h)
-uint32_t vks_mtfl(VkImage img, uint32_t levels) {
-    uint32_t n = 0; vk.vkGetImageSparseMemoryRequirements(V.dev, img, &n, NULL);
-    VkSparseImageMemoryRequirements sr[4]; if (n > 4) n = 4;
-    vk.vkGetImageSparseMemoryRequirements(V.dev, img, &n, sr);
-    for (uint32_t i = 0; i < n; i++) if (sr[i].formatProperties.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) return sr[i].imageMipTailFirstLod < levels ? sr[i].imageMipTailFirstLod : levels;
-    return levels;
-}
 uint64_t vks_img_bytes(vks_img *s) { pthread_mutex_lock(&g_ks); uint64_t b = (uint64_t)s->bound * TILE; pthread_mutex_unlock(&g_ks); return b; }
 
 // The image goes (img_destroy, the GPU done with it, before vkDestroyImage): its pending binds are dropped, the batches that bound into it waited for, its slots given back
@@ -270,7 +265,6 @@ void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineSta
                                                  .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = &pre};
             VkSubmitInfo psi = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &pti, .waitSemaphoreCount = g_sig ? 1 : 0, .pWaitSemaphores = &g_stl, .pWaitDstStageMask = &pst,
                                 .signalSemaphoreCount = 1, .pSignalSemaphores = &g_stl};
-            void vka_submit_flush_locked(void); vka_submit_flush_locked();   // (277: held parts first)
             VkResult r = vk.vkQueueSubmit(V.q, 1, &psi, VK_NULL_HANDLE);
             if (!r) {
                 g_sig = pre;

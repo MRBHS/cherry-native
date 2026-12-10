@@ -72,12 +72,8 @@ static void far_fix(uint64_t proj) {
     if (!(nr >= 0.0f && nr < fr && fr < 1e8f)) return;   // no planes the game made
     if (ws_seen_has(g_far_seen, proj, fr)) return;   // the far plane is one we wrote: not capped twice
     unsigned k = atomic_load_explicit(&g_far_logged, memory_order_relaxed);
-    // EVOLVED: 275 item 7 — the first planes seen, and again (8 more lines) each time the draw distance changes: 274's only lines were the title screen's far 1000 with the
-    // distance still Auto ("draw distance 0"), which read as the cap missing that projection. Every projection that passes the gates above, far 1000 too, is capped
-    static double d_logged = -1;
-    if (d != d_logged) { d_logged = d; atomic_store_explicit(&g_far_logged, 0, memory_order_relaxed); k = 0; }
-    if (k < 8 && atomic_compare_exchange_strong_explicit(&g_far_logged, &k, k + 1, memory_order_relaxed, memory_order_relaxed))
-        LOG("oot far: projection near %.3f far %.1f (draw distance %.0f%s)", nr, fr, d, !d ? ": Auto, the game's own" : fr > nr + d ? ", capped" : ", within it");
+    if (k < 8 && atomic_compare_exchange_strong_explicit(&g_far_logged, &k, k + 1, memory_order_relaxed, memory_order_relaxed))   // the first planes seen, with or without the cap
+        LOGQ(misc, "oot far: projection near %.3f far %.1f (draw distance %.0f)", nr, fr, d);
     if (!d || fr <= nr + d) return;
     float nf = (float)(nr + d);
     wrf(proj + P_FAR, nf);
@@ -141,7 +137,7 @@ static void lod_fix(uint64_t mgr) {
     if (g_lod_logged < 16 && (!g_lod_logged || k != g_lod_k)) {   // the first sighting and every change of the scale
         g_lod_logged++;
         g_lod_k = k;
-        LOG("oot lod: LOD scale %.2f: start coefficient %.3f -> %.3f, max level distance scale %.3f -> %.3f%s", k, s0, rdf(mgr + M_LOD_START), m0, param ? rdf(p + LP_MAXLEVEL) : 0.0,
+        LOGQ(misc, "oot lod: LOD scale %.2f: start coefficient %.3f -> %.3f, max level distance scale %.3f -> %.3f%s", k, s0, rdf(mgr + M_LOD_START), m0, param ? rdf(p + LP_MAXLEVEL) : 0.0,
             param ? "" : " (no ModelLodParam of its own here: start coefficient only)");
     }
     pthread_mutex_unlock(&g_lod_lock);
@@ -161,7 +157,7 @@ static void fix(uint64_t proj) {
             double half = ws_vertplus_half(tn, a);   // under 172 degrees: a tangent past that is no lens
             float ntan = (float)tan(half);
             if (atomic_fetch_add_explicit(&g_fixes, 1, memory_order_relaxed) == 0)
-                LOG("oot wide: first projection fovy %.2f (sin %.4f cos %.4f tan %.4f) -> %.2f deg vertical (aspect %.4f -> %.4f)", rdf(proj + P_FOVY) * 57.29578,
+                LOGQ(misc, "oot wide: first projection fovy %.2f (sin %.4f cos %.4f tan %.4f) -> %.2f deg vertical (aspect %.4f -> %.4f)", rdf(proj + P_FOVY) * 57.29578,
                     rdf(proj + P_SIN), rdf(proj + P_COS), tn, 2 * half * 57.29578, rdf(proj + P_ASPECT), a);
             wrf(proj + P_FOVY, (float)(2 * half));
             wrf(proj + P_SIN, (float)sin(half));
@@ -205,7 +201,7 @@ static void hud(uint64_t *r) {
             unsigned k = atomic_fetch_add_explicit(&g_nlogged, 1, memory_order_relaxed);
             if (k < 16) {
                 atomic_store_explicit(&g_logged[k], vt, memory_order_relaxed);
-                LOG("oot wide: UI canvas, screen vtable main+%#llx (%s): %s", (unsigned long long)(vt - base),
+                LOGQ(misc, "oot wide: UI canvas, screen vtable main+%#llx (%s): %s", (unsigned long long)(vt - base),
                     bit < 0 ? "not a listed screen" : bit == 0 ? "item wheel background" : bit == 1 ? "pause menu background" : bit == 2 ? "event / loading fade" : "area change fade",
                     whole ? "kept whole" : a > K169 ? "x row squeezed into the middle 16:9" : "y row squeezed into the middle 16:9");
             }
@@ -230,7 +226,7 @@ static void movie(uint64_t *r) {
     if (!(v[hi] > v[lo])) return;
     float in = (float)((v[hi] - v[lo]) * margin), nlo = v[lo] + in, nhi = v[hi] - in;
     if (!atomic_exchange_explicit(&g_movie_logged, 1, memory_order_relaxed))
-        LOG("oot wide: movie viewport (%.1f %.1f)-(%.1f %.1f): %s %.1f..%.1f -> %.1f..%.1f", v[0], v[1], v[2], v[3], wide ? "x" : "y", v[lo], v[hi], nlo, nhi);
+        LOGQ(misc, "oot wide: movie viewport (%.1f %.1f)-(%.1f %.1f): %s %.1f..%.1f -> %.1f..%.1f", v[0], v[1], v[2], v[3], wide ? "x" : "y", v[lo], v[hi], nlo, nhi);
     wrf(vp + 8 + 4 * (wide ? 0 : 1), nlo);
     wrf(vp + 8 + 4 * (wide ? 2 : 3), nhi);
 }

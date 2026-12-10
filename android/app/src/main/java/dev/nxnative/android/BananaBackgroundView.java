@@ -68,7 +68,7 @@ public final class BananaBackgroundView extends View implements Choreographer.Fr
         update();
     }
 
-    private boolean running() { return mode == 0 && wanted && attached && ValueAnimator.areAnimatorsEnabled(); }
+    private boolean running() { return mode == 0 && wanted && attached && ValueAnimator.areAnimatorsEnabled() && dev.peanuts.ui.Backdrop.moves(this); }   // PEANUTS: the theme's background moves or stands still, and reduced motion stops it (dev.peanuts.ui.Backdrop)
 
     private void update() {
         boolean running = running();
@@ -128,6 +128,7 @@ public final class BananaBackgroundView extends View implements Choreographer.Fr
      * @return true when a banana was popped
      */
     public boolean popAt(float x, float y) {
+        if (mode == 0 && !dev.peanuts.ui.Backdrop.taps(this, x, y)) return false;   // PEANUTS: only Classic's tiles crack (dev.peanuts.ui.Backdrop)
         long k = BananaGrid.hit(x, y, getWidth(), getHeight(), phase * BananaGrid.SPEED_X_DP * density, phase * BananaGrid.SPEED_Y_DP * density, density);
         if (mode != 0 || k == BananaGrid.NONE) return false;
         long now = SystemClock.uptimeMillis();
@@ -192,6 +193,7 @@ public final class BananaBackgroundView extends View implements Choreographer.Fr
             return;
         }
         if (mode != 0) return;
+        if (dev.peanuts.ui.Backdrop.draw(this, canvas)) return;   // PEANUTS: the chosen theme's background (dev.peanuts.ui.Backdrop); Classic draws on here
         Bitmap b = banana();
         float step = BananaGrid.STEP_DP * density, row = BananaGrid.ROW_DP * density, half = b.getWidth() / 2f;
         // Rows alternate a half step sideways and a mirrored tilt, so the pattern repeats every step across and every two rows down.

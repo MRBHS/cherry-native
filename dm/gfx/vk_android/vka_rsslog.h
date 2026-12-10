@@ -9,7 +9,9 @@
 //               unmapped or freed but the kernel still holds
 //   guest       inside the guest block otherwise: the game's heap, stacks, alias region (anonymous)
 //   file        any other named file: the libraries, the APK, fonts, caches
-//   anon        everything else: the host's malloc, thread stacks, the driver's compiler blocks, [anon:...]
+//   malloc      [anon:scudo...], [anon:libc_malloc], [anon:GWP-ASan...]: the host's malloc (dumpsys meminfo's Native Heap)
+//   anon_noname anonymous with no name: mmaps nobody named, the driver's compiler blocks (dumpsys meminfo's Unknown with the guest block)
+//   anon        everything else: thread stacks, other [anon:...]
 #ifndef VKA_RSSLOG_H
 #define VKA_RSSLOG_H
 #include <stddef.h>
@@ -17,10 +19,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include "vka_mapbudget.h"
 
-enum { VKRS_DRIVER, VKRS_POOLS, VKRS_GUEST_NONE, VKRS_GUEST, VKRS_FILE, VKRS_ANON, VKRS_N };
-static const char *const vkrs_name[VKRS_N] = {"driver", "pools in files", "guest unmapped", "guest", "files", "other anon"};
+enum { VKRS_DRIVER, VKRS_POOLS, VKRS_GUEST_NONE, VKRS_GUEST, VKRS_FILE, VKRS_ANON, VKRS_MALLOC, VKRS_NONAME, VKRS_N };
+static const char *const vkrs_name[VKRS_N] = {"driver", "pools in files", "guest unmapped", "guest", "files", "other anon", "malloc", "unnamed anon"};
 
 typedef struct {
     uint64_t rss[VKRS_N], pss[VKRS_N], swap[VKRS_N];   // kB, as smaps gives them
@@ -39,6 +43,8 @@ static inline int vkrs_class(uint64_t lo, const char perms[5], const char *nm, s
     if (nl > 10 && nm[0] == '/' && !memcmp(nm + nl - 10, " (deleted)", 10)) return VKRS_POOLS;
     if (lo >= glo && lo < ghi) return perms[0] == '-' && perms[1] == '-' && perms[2] == '-' ? VKRS_GUEST_NONE : VKRS_GUEST;
     if (nl && nm[0] == '/') return VKRS_FILE;
+    if (!nl) return VKRS_NONAME;
+    if (vkrs_has(nm, nl, "[anon:scudo") || vkrs_has(nm, nl, "[anon:libc_malloc") || vkrs_has(nm, nl, "[anon:GWP-ASan")) return VKRS_MALLOC;
     return VKRS_ANON;
 }
 static inline void vkrs_init(vkrs_t *s) { memset(s, 0, sizeof *s); s->cur = -1; }
@@ -67,7 +73,7 @@ static inline void vkrs_text(vkrs_t *s, uint64_t glo, uint64_t ghi, const char *
     for (size_t i = 0; i < n; i++) if (t[i] == '\n') { vkrs_line(s, glo, ghi, t + st, i - st); st = i + 1; }
     if (st < n) vkrs_line(s, glo, ghi, t + st, n - st);
 }
-// The value of "Key:" (kB) at the start of a line of /proc/meminfo or /proc/self/smaps_rollup; 0 = not there
+// The value of "Key:" (kB) at the start of a line of /proc/meminfo, /proc/self/status or /proc/self/smaps_rollup; 0 = not there
 static inline uint64_t vkrs_kb(const char *t, const char *key) {
     size_t kl = strlen(key);
     for (const char *p = t; *p; ) {
@@ -76,6 +82,19 @@ static inline uint64_t vkrs_kb(const char *t, const char *key) {
         if (*p) p++;
     }
     return 0;
+}
+// Anonymous resident and swapped bytes from one status read. File-backed pages can be reclaimed.
+static inline int vkrs_status(uint64_t *anon, uint64_t *swap) {
+    char buf[2048];
+    int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    *anon = vkrs_kb(buf, "RssAnon") << 10;
+    *swap = vkrs_kb(buf, "VmSwap") << 10;
+    return 1;
 }
 // The line (after its "[mem] rss:" prefix): each category's RSS / PSS / swap in MiB, the totals, the guest memory the host gave back but the kernel still holds, MemAvailable
 // and zram swap in use. rollup: the kernel's own totals (smaps_rollup) as a check of the sum; meminfo: /proc/meminfo's text

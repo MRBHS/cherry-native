@@ -4,6 +4,11 @@
 #include "pack_modules.h"
 #include "game_args.h"
 #include "../gfx/nvn/dmsh_chain.h"
+#if PLAT_ANDROID
+#include "../gfx/vk_android/vk_android.h"
+#else
+#include "hle.h"
+#endif
 #include <stdatomic.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -12,7 +17,10 @@ typedef void (*fn0)(void); typedef void (*fn2)(uint64_t, uint64_t); typedef void
 static void *req(const char *n){ void *p=guest_sym(n); if(!p) die("missing symbol %s", n); return p; }
 
 // Game arguments: argv[0] is fixed to "game", and whatever follows "--" is appended as is (else the profile's game_args), then DM_GAME_ARGS_ADD's words (on a real device nn::init takes them from the process argument area and hands them to the SDK through SetHostArgc/Argv)
-static char *g_argv[64] = {"game"}; static int g_argc = 1;
+// Every argument is writable, as the process argument area is on hardware: a game may split its arguments in place (STAR WARS: The Force Unleashed writes a NUL at each
+// argument's '=' or end, argv[0] included). The others are the host's own argv or strdup copies
+static char g_arg0[] = "game";
+static char *g_argv[64] = {g_arg0}; static int g_argc = 1;
 
 static void guest_main(void) {
     guest_thread_init();
@@ -24,12 +32,12 @@ static void guest_main(void) {
     ((fn0)req("_init_libc0"))();
     LOG(">>> nnosInitialize"); ((fn2)req("nnosInitialize"))(hmain, 0);
     ((fn0)req("_init_libc1"))();
-    LOG(">>> nninitInitializeSdkModule"); ((fn0)req("nninitInitializeSdkModule"))();
+    LOGQ(boot, ">>> nninitInitializeSdkModule"); ((fn0)req("nninitInitializeSdkModule"))();
     // The game arguments are in place before nninitStartup, as on hardware (nn::os takes them from the process argument area in nnosInitialize): Unreal Engine's nninitStartup
     // (Octopath Traveler 0, main+0x12afc) reads -SwitchVirtualAddressSpaceSize= and its other memory options there
     ((fnp)req("_ZN2nn2os11SetHostArgcEi"))((void *)(uint64_t)g_argc);
     ((fnp)req("_ZN2nn2os11SetHostArgvEPPc"))(g_argv);
-    LOG(">>> nninitStartup"); ((fn0)req("nninitStartup"))();
+    LOGQ(boot, ">>> nninitStartup"); ((fn0)req("nninitStartup"))();
     ((fn0)req("_init_libc2"))();
     run_module_inits();   // rtld callback B: each module's DT_INIT (global constructors)
     { void dm_guest_spawn_selftest(void); dm_guest_spawn_selftest(); }   // DM_GUEST_SPAWN_TEST self-test of host-created guest threads (hle_guestthread.c)
@@ -71,11 +79,11 @@ static void fastboot_apply(void) {
     }
     free(s);
 }
-void dm_detail_start(void);   // EVOLVED: 279 item 8 (AnkaNative b2c0f4c) — hle_fs.c: Game settings › Ground plants and stones (DM_DETAIL), nothing at all when it is unset
+void dm_detail_start(void);   // Cherry (AnkaNative b2c0f4c, MIT) - hle_fs.c: Game settings > Ground plants and stones (DM_DETAIL)
 static void host_preload(int argc, char **argv) {
     g_t0_ns = proc_start_mono_ns();
     fastboot_apply();
-    dm_detail_start();   // (279) its overlay before the game mounts its RomFS
+    dm_detail_start();   // its overlay before the game mounts its RomFS
     flags_init();
     if (argc < 2) die("usage: dmhost <dir> [mod...] [-- game arguments...]");
     // Time zone: a game gets local time from nn::time (ToCalendarTime / ToPosixTime, hle_time.c), which converts with the host's zone, so its screens show this machine's time.
@@ -88,6 +96,11 @@ static void host_preload(int argc, char **argv) {
         rlim_t was = rl.rlim_cur; rl.rlim_cur = rl.rlim_max < 4096 ? rl.rlim_max : 4096;
         if (setrlimit(RLIMIT_NOFILE, &rl)) LOG("open file limit %llu could not be raised", (unsigned long long)was);
     }
+#if PLAT_ANDROID
+    crash_watch_stalls(nxhost_game_present, svc_thread_stall_dump);
+#else
+    crash_watch_stalls(dm_guest_frame, svc_thread_stall_dump);
+#endif
     crash_install();
     {   // Which build this is: the commit the packer stamped into the app (DMCommit; a run outside an app has none), the shader chain the host loads, the profile
         char cs[64] = "not recorded"; plat_build_commit(cs, sizeof cs);
@@ -103,20 +116,30 @@ static void host_preload(int argc, char **argv) {
     }
     { void dm_term_install(void); dm_term_install(); }   // SIGTERM graceful exit (hle_lifecycle.c)
     { void crash_set_dump_hook(void (*)(void)); void svc_thread_dump(void); crash_set_dump_hook(svc_thread_dump); }   // Dump guest thread state on a crash
-    const char *names[argc + DM_GAME_NMOD]; int n = 0;
+#ifdef DM_GENERIC_HOST
+    if (!dm_generic.nmodules || argc != 2) die("the shared host needs the selected pack's validated runtime profile");
+    const char *names[DM_GENERIC_MAX_MODULES];
+#else
+    const char *names[argc + DM_GAME_NMOD];
+#endif
+    int n = 0;
     int i = 2;
     for (; i < argc && strcmp(argv[i], "--"); i++) names[n++] = argv[i];
     if (i < argc && !strcmp(argv[i], "--")) for (i++; i < argc && g_argc < 63; i++) g_argv[g_argc++] = argv[i];
     else if (*DM_GAME_ARGS) {   // no "--" on the command line (the iOS app, the NSP script's Mac runs): the game profile's game_args, split at spaces
         char *s = strdup(DM_GAME_ARGS);
         for (char *t = strtok(s, " "); t && g_argc < 63; t = strtok(NULL, " ")) g_argv[g_argc++] = t;
-        LOG("game arguments from the game profile: %s", DM_GAME_ARGS);
+        LOGQ(boot, "game arguments from the game profile: %s", DM_GAME_ARGS);
     }
     const char *add = getenv("DM_GAME_ARGS_ADD");   // run-time arguments after those (the Android launcher's engine settings, profile key scene_arg; game_args.h)
-    if (add && *add) { g_argc = game_args_add(g_argv, g_argc, 63, strdup(add)); LOG("game arguments added: %s", add); }
+    if (add && *add) { g_argc = game_args_add(g_argv, g_argc, 63, strdup(add)); LOGQ(boot, "game arguments added: %s", add); }
+#ifdef DM_GENERIC_HOST
+    for (; n < dm_generic.nmodules; n++) names[n] = dm_generic.modules[n];
+#else
     static char pm[512];   // an Android pack names the modules it was made with (pack.tsv "modules"): a game whose registered builds have different module sets loads those of its dump's build
     if (!n) n = pack_modules(argv[1], pm, sizeof pm, names, DM_GAME_NMOD);
     if (!n) { static const char *def[] = DM_GAME_MODULES; for (int k = 0; k < DM_GAME_NMOD; k++) names[n++] = def[k]; }   // default module list from the game profile's modules (Mario: main sdk)
+#endif
     load_modules(argv[1], names, n);
     dm_cheats_init();   // the Atmosphère cheat files for this build (hle_cheats.c): picked by first 16 hex digits of main's build ID, which the loader knows now
     dm_sdk_major();   // logs the SDK version, which SDK-dependent behaviour follows (loader.c)

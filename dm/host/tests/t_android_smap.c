@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
-typedef struct img { int id; uint32_t smap_n; } img;   // smap_n: the image's entries (vka_smap.h)
+typedef struct img { int id, refs; const void *pool; uint32_t smap_n; } img;   // smap_n: the image's entries (vka_smap.h)
 #define VKA_SMAP_IM img
 #include "../../gfx/vk_android/vka_smap.h"
 
@@ -13,6 +13,40 @@ static int fails;
 static uint64_t rng = 88172645463325252ull;
 static uint64_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; }
 
+static int destroyed;
+static img *owned_image(const void *pool, int refs) {
+    img *im = calloc(1, sizeof *im);
+    im->pool = pool;
+    im->refs = refs;
+    return im;
+}
+static void drop_image(img *im) {
+    CHECK(im->refs > 0, "released an unowned image");
+    if (--im->refs == 0) { destroyed++; free(im); }
+}
+static void pool_ownership(void) {
+    int a = 0, b = 0;
+    vksm m = {0};
+    // Two texture aliases, one held presentation source and one queued region write.
+    img *shared = owned_image(&a, 4);
+    img *only_mapped = owned_image(&a, 1);
+    img *other = owned_image(&b, 1);
+    vksm_put(&m, 1, shared); vksm_put(&m, 2, shared);
+    vksm_put(&m, 3, only_mapped); vksm_put(&m, 4, other);
+    CHECK(!vksm_cache_only(&m, shared, shared->refs), "cache eviction accepted two active consumers");
+    vksm_release_pool(&m, &a, drop_image);
+    CHECK(!vksm_get(&m, 1) && !vksm_get(&m, 2) && !vksm_get(&m, 3), "finalized pool kept a serial");
+    CHECK(m.live == 1 && vksm_get(&m, 4)->im == other, "another pool lost its image");
+    CHECK(destroyed == 1 && shared->refs == 2, "two retained uses must survive pool teardown");
+    drop_image(shared);
+    CHECK(destroyed == 1 && shared->refs == 1, "the queued write must survive the present's release");
+    drop_image(shared);
+    CHECK(destroyed == 2, "last owner must free the retired image");
+    CHECK(vksm_cache_only(&m, other, other->refs), "cache-only image could not be evicted");
+    vksm_release_image(&m, other, drop_image);
+    CHECK(destroyed == 3 && !m.live, "cache eviction must drop its final reference");
+    free(m.e);
+}
 static size_t count_key(const vksm *m, uint64_t s) { size_t n = 0; for (size_t i = 0; i < m->cap; i++) n += m->e[i].serial == s; return n; }
 static void check_counts(const vksm *m) {
     size_t l = 0, t = 0; for (size_t i = 0; i < m->cap; i++) { if (m->e[i].serial == VKSM_TOMB) t++; else if (m->e[i].serial) l++; }
@@ -21,7 +55,8 @@ static void check_counts(const vksm *m) {
 }
 
 int main(void) {
-    img ims[8]; for (int i = 0; i < 8; i++) ims[i] = (img){i, 0};
+    pool_ownership();
+    img ims[8]; for (int i = 0; i < 8; i++) ims[i] = (img){ .id = i };
     // 1. a chain with a tombstone before a live key: re-put must overwrite, delete must remove it for good
     {   vksm m = {0}; uint64_t k[3]; int n = 0; CHECK(vksm_put(&m, 1, &ims[0]), "put");   // (cap 1024 now)
         size_t home = vksm_hslot(1, m.cap);
@@ -69,5 +104,22 @@ int main(void) {
     // 4. the set (cpuw): add twice, remove once
     {   vksm m = {0}; vksm_put(&m, 5, NULL); vksm_put(&m, 5, NULL); CHECK(m.live == 1, "set live %zu", m.live);
         CHECK(vksm_del(&m, 5) && !vksm_del(&m, 5) && !vksm_get(&m, 5), "set remove"); free(m.e); }
+    {
+        vksm m = {0};
+        vksm_epochs epochs = {0};
+        img im = {0};
+        uint64_t colliding_serial = 1 + VKSM_EPOCH_COUNT;
+        CHECK(vksm_put(&m, 1, &im) && vksm_put(&m, 2, &im) && vksm_put(&m, colliding_serial, &im), "map aliases");
+        vksm_stamp removed = vksm_stamp_of(epochs, 1);
+        vksm_stamp other = vksm_stamp_of(epochs, 2);
+        vksm_stamp collision = vksm_stamp_of(epochs, colliding_serial);
+        vksm_del_scoped(&m, epochs, colliding_serial + VKSM_EPOCH_COUNT);
+        CHECK(vksm_stamp_valid(epochs, removed), "a missing serial leaves its bucket alone");
+        vksm_del_scoped(&m, epochs, 1);
+        CHECK(!vksm_get(&m, 1) && !vksm_stamp_valid(epochs, removed), "removed mapping and stamp expire");
+        CHECK(vksm_get(&m, colliding_serial) && !vksm_stamp_valid(epochs, collision), "colliding stamp expires conservatively");
+        CHECK(vksm_get(&m, 2) && vksm_stamp_valid(epochs, other), "unrelated alias remains valid");
+        free(m.e);
+    }
     printf(fails ? "t_android_smap: %d FAILED\n" : "t_android_smap: OK\n", fails); return fails != 0;
 }

@@ -24,6 +24,7 @@ TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/ResPresetsJvmTe
 GRADLE = REPO / 'android/app/build.gradle'
 STUB = '''package dev.nxnative.android;
 public final class BuildConfig {
+    public static final String NX_FPS_PLANS = "";
     public static final String NX_PROFILES = "";
     public static final String NX_DMSH_VK_CHAIN = "c0ffee000001", NX_DMSH_VK_ABI = "abc123abc123", NX_DMSH_VK_ABI_COMPAT = "";
     public static final String NX_DMSH_VK_ABI_SAME = "";
@@ -61,9 +62,7 @@ class Wiring(unittest.TestCase):
 
     def test_oot_column(self):
         self.assertEqual(presets_of('0400486024DEC000'), 'quality|Quality|1920x1080|default|0|1920|1080|measured;medium|Balanced|1920x1080|fixed|720|1920|1080|measured;'
-                         'performance|Performance|1280x720|fixed|540|1280|720|measured'
-                         + ''.join(f';fixed{h}|{h}p scene to 1080p|1920x1080|fixed|{h}|1920|1080|measured' for h in (360,480,540,1080))
-                         + ';direct720|720p scene to 720p|1280x720|fixed|720|1280|720|measured')
+                         'performance|Performance|1280x720|fixed|540|1280|720|measured')
 
     def test_from_column(self):
         """Profile column 26 (build.gradle presetFromOf): the earlier ids map to the presets that replaced them"""
@@ -85,7 +84,7 @@ class Wiring(unittest.TestCase):
 
     def test_start_and_settings(self):
         act = (SRC / 'GameActivity.java').read_text(encoding='utf-8')
-        self.assertIn('prof.resolutionEnv(Prefs.startWindow(this, id))', act)
+        self.assertIn('prof.resolutionEnv(prof.inMode(Prefs.startWindow(this, id), opMode))', act)   # Console mode moves the start window onto a row of its mode (Profile.inMode)
         self.assertIn('SceneRes.overlay(pack.scenes, packDir, rp.id)', act)
         self.assertLess(act.index('SceneRes.envLine(ov)'), act.index('env.addAll(user);'), "the player's own DM_ROMFS_OVERLAY line comes later and wins")
         gs = (SRC / 'GameSettings.java').read_text(encoding='utf-8')
@@ -94,7 +93,7 @@ class Wiring(unittest.TestCase):
         prefs = (SRC / 'Prefs.java').read_text(encoding='utf-8')
         self.assertIn('"res_preset"', prefs.split('GAME_SETTINGS')[1].split(';')[0], 'Reset to defaults forgets it')
         side = (SRC / 'SidePanel.java').read_text(encoding='utf-8')
-        self.assertIn('p.resolutionLive(Prefs.startWindow(act, game()))', side, 'the in-game panel changes the preset\'s window live')
+        self.assertIn('p.resolutionLive(p.inMode(Prefs.startWindow(act, game()), Prefs.opMode(act, game())))', side, 'the in-game panel changes the preset\'s window live')
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -104,7 +103,7 @@ class ResPresetsJvm(unittest.TestCase):
             d = Path(d)
             (d / 'stub').mkdir(); (d / 'run').mkdir()
             (d / 'stub/BuildConfig.java').write_text(STUB)
-            srcs = [SRC / f'{n}.java' for n in ('ResPresets', 'SceneRes', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Nup', 'Nsp', 'Zstd', 'Profile', 'ShaderLibs')]
+            srcs = [SRC / f'{n}.java' for n in ('ResPresets', 'SceneRes', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Nup', 'Nsp', 'NspCrypto', 'Nacp', 'Zstd', 'Profile', 'ShaderLibs')]
             r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'classes'), str(WORDS), *map(str, srcs), str(TEST), str(d / 'stub/BuildConfig.java')],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

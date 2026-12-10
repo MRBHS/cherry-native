@@ -90,6 +90,20 @@ class UnityPassPairsTests(unittest.TestCase):
         self.assertEqual(pairs, set())
         self.assertEqual(split.var_pairs(found), {(key(vertex), key(fragment))})
 
+    def test_split_publishes_only_program_variations_for_preparation(self):
+        vertex, fragment, other = shader('vs'), shader('ps', (1,)), shader('ps', (2,))
+        pair = key(vertex), key(fragment)
+        cover = key(vertex), key(other)
+        found = [('/a#var0', *vertex), ('/a#var0', *fragment), ('/a#var1', *other)]
+        results = [('a', split.last_entries(found), split.var_pairs(found) | {(*cover, 'prog')}, {}),
+                   ('a', {}, {pair}, {}), ('b', {}, {(*pair, 'bahs')}, {})]
+        tables = split.split_tables(results, [], [], [], 1, None, {}, None)
+        with tempfile.TemporaryDirectory() as d:
+            package = Path(d)
+            split.write_outputs(tables, package, None, None, None, None)
+            self.assertEqual((package / 'source-programs.tsv').read_text(), '\t'.join((*pair, '2')) + '\n')
+        self.assertIn('\t'.join(cover), tables['pso'])
+
     def test_scanner_routes_legacy_cover_to_supplemental_table(self):
         vertex, fragment = shader('vs'), shader('ps', (1,))
         pair = key(vertex), key(fragment)

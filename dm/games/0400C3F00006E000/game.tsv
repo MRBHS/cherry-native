@@ -17,9 +17,6 @@ pad_layout	full
 # The 1.8.0 dump is version 0 as the earlier base-game dump was, so it takes the v0 row: the earlier build (main 9e244438c3d8ef1c703a6a85ef99c4f0, subsdk0 d39a7a3d44530bb6..., the ecli module
 # that 1.8.0 loads as subsdk1, sdk 90ebba182862b9ec..., SDK 19.3.3) had no build-keyed cuts or host fixes and is not registered any more (README, Builds)
 build	v0	1.8.0	main=d00e4f399e411d0613aa8d26b1c02fef	subsdk0=746302f49f095cfca3d2188423c2bd77	subsdk1=8dec9c0b1bed821364e77b10a07b9a28	sdk=7a68b13d88183767fb9c7babffe89f3d
-# DEF-B M2: 1.0.0 registered again beside 1.8.0 (both version 0; game.py builds() keys the second row v0#2, the launcher's Profile.buildRows takes both). Its row and its own 111
-# shaders come from this profile's history (88fad3b2f0, split from that build; build IDs checked against a 1.0.0 dump). The 1.8.0 build-keyed rows (fps_steps, patches.py OBS
-# gates) do not apply to it: none of their five words is at its address in 1.0.0 (README, Builds)
 build	v0	1.0.0	main=9e244438c3d8ef1c703a6a85ef99c4f0	subsdk0=d39a7a3d44530bb61b35690e5b0383d5	sdk=90ebba182862b9ecdc21fcb87b999012
 package	v0
 shader_versions	v0

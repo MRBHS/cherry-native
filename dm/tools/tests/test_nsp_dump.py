@@ -137,6 +137,16 @@ class Scan(Base):
             self.assertEqual(shader_split.dump_addons(str(self.dump)), [])
         self.assertEqual(shader_split.dump_addons(''), [])
 
+    def test_phone_split_of_program_1_reads_the_addons(self):   # the phone's program-1 job: DM_SPLIT_DUMP is the whole dump (scan gives program 0), DM_GAME the job's program
+        d = self.dump.parent / 'edition-phone'
+        app0 = TID & pack_dump.TITLE_NUMBER | 0x0100_0000_0000_0000   # a Switch 1 game whose Switch 2 Edition is program 1 (another platform byte)
+        version(d / 'base', tid=app0); version(d / f'updates/{VER}/program/1', tid=TID + 1)
+        (d / 'dlc/040074a01bf13001/0/romfs').mkdir(parents=True)
+        with mock.patch.dict('os.environ', DM_GAME=f'{TID:016X}'): import shader_split
+        with mock.patch('builtins.print'):
+            for job, want in ((app0, []), (TID + 1, [str(d / 'dlc/040074a01bf13001/0/romfs')]), (0x0100000000010001, [])):   # the game's job, program 1's, another application's
+                with mock.patch.dict('os.environ', DM_GAME=f'{job:016X}'): self.assertEqual(shader_split.dump_addons(str(d)), want, f'{job:016X}')
+
     def test_split_finds_pack_dump_on_its_own(self):   # BananaNative #400/#403: the phone's split has only its own folder's relatives on sys.path; 'No module named pack_dump'
         with mock.patch.dict('os.environ', DM_GAME=f'{TID:016X}'): import shader_split
         keep = [p for p in sys.path if Path(p or '.').resolve() != REPO / 'scripts']

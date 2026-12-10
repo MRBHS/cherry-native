@@ -50,8 +50,7 @@ final class Haptics {
         light = strained(c);
         if (vibrator == null) {
             try {
-                VibratorManager m = (VibratorManager) c.getApplicationContext().getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-                vibrator = m == null ? null : m.getDefaultVibrator();
+                vibrator = dev.nxnative.android.Compat.vibrator(c.getApplicationContext());
             } catch (RuntimeException e) { vibrator = null; }
         }
         Sounds.refresh(c);   // the words' sounds: their setting, Android's Touch sounds, the ringer
@@ -117,7 +116,7 @@ final class Haptics {
         Vibrator vib = vibrator;
         if (vib == null || !vib.hasVibrator()) return;
         try {
-            if (primitives == null) primitives = vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK, VibrationEffect.Composition.PRIMITIVE_CLICK,
+            if (primitives == null) primitives = android.os.Build.VERSION.SDK_INT >= 30 && vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK, VibrationEffect.Composition.PRIMITIVE_CLICK,
                     VibrationEffect.Composition.PRIMITIVE_LOW_TICK, VibrationEffect.Composition.PRIMITIVE_QUICK_RISE);
             VibrationEffect e;
             if (primitives && w == Word.TICK) e = VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.4f).compose();

@@ -28,12 +28,12 @@ CALLS = ('Ui.text', 'Ui.section', 'Ui.heading', 'Ui.body', 'Ui.small', 'Ui.butto
          'setContentDescription', 'setText', 'setHint', 'setItems', 'setSingleChoiceItems', 'setMultiChoiceItems',
          'Ui.explain', 'Ui.sheet', 'Ui.confirmDanger', 'Ui.header', 'Ui.iconButton', 'Ui.more', 'Ui.navItem', 'Ui.chip', 'error', 'pickFolder',
          'head', 'note', 'title', 'sharpTitle', 'Ui.warnChip', 'Ui.statusChip', 'Ui.sectionHeader', 'Ui.tile', 'Ui.details', 'radio', 'choose', 'ownChoice')
-# A dotted call (row.value(...), hold.says(...)) counts on any receiver but the log's (Native.note, Log.i ...); the others must not follow a word.
+# A dotted call (row.value(...), hold.says(...)) counts on any receiver but the log's (Native.note, Log.i, Logs.i: the launcher's logcat lines ...); the others must not follow a word.
 # head(...) / note(...) are the in-game panel's row helpers; Words.s is the pure classes' text (its English is the fallback of the key, checked against strings.xml)
-NOT_UI = ('Native', 'Log', 'Json', 'Pattern', 'String', 'Integer', 'Boolean', 'Objects', 'Arrays', 'Collections', 'Files', 'Math')
+NOT_UI = ('Native', 'Log', 'Logs', 'Json', 'Pattern', 'String', 'Integer', 'Boolean', 'Objects', 'Arrays', 'Collections', 'Files', 'Math')
 _DOT = sorted((c for c in CALLS if c.startswith('.')), key=len, reverse=True)
 _PLAIN = sorted((c for c in CALLS if not c.startswith('.')), key=len, reverse=True)
-CALL_RE = re.compile(r'(?<![\w$])(?<!Native\.)(?<!Log\.)(?<!Json\.)(' + '|'.join(re.escape(c) for c in _PLAIN) + r')\s*\('
+CALL_RE = re.compile(r'(?<![\w$])(?<!Native\.)(?<!Log\.)(?<!Logs\.)(?<!Json\.)(' + '|'.join(re.escape(c) for c in _PLAIN) + r')\s*\('
                      r'|(?<![\w$])(?!(?:' + '|'.join(NOT_UI) + r')\b)[\w$\]\)]+(' + '|'.join(re.escape(c) for c in _DOT) + r')\s*\(')
 ARRAY_RE = re.compile(r'String\[\]\s*(?:\w+\s*=\s*)?(?:new\s+String\[\]\s*)?\{')
 LIT_RE = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
@@ -100,7 +100,7 @@ SENTENCE_CLASSES = ('MainActivity', 'GameSettings', 'SidePanel', 'Overlay', 'Tou
                     'PackUi', 'Folders', 'CheatsUi', 'Lsfg', 'LinkPlay', 'PadMapUi', 'UsersUi', 'CtrlScreen', 'GpuDriver', 'Ondevice', 'Prefs', 'ReadinessActivity', 'GameActivity',
                     'Updater', 'ReleasePage', 'DriverFetch', 'FrontendLaunch', 'PrepareText', 'Readiness', 'LayerStatus', 'ShaderState', 'BuildCheck', 'Job', 'StorageScan',
                     'ExitNotice', 'ExitWatch', 'Profile', 'Recommend', 'PackService', 'GameCopy', 'FixOffer', 'SelftestActivity', 'TimeOfDay', 'Shortcuts', 'UserPicker', 'TextInput')
-QUIET = re.compile(r'(Native\.\w+\(|Log\.[a-z]\(|Exception\(|Error\(|\.put\w*\(|getString\(|\.equals\(|equalsIgnoreCase\(|startsWith\(|endsWith\(|contains\(|\.has\(|opt\w*\(|gameKey\(|Pattern|\.split\(|\.replace\w*\(|case |indexOf\(|matches\(|System\.|getExtra|putExtra|setAction|Uri\.|File\(|ClipData|\.note\("\[|Json|BuildConfig)')
+QUIET = re.compile(r'(Native\.\w+\(|Logs?\.[a-z]\(|Exception\(|Error\(|\.put\w*\(|getString\(|\.equals\(|equalsIgnoreCase\(|startsWith\(|endsWith\(|contains\(|\.has\(|opt\w*\(|gameKey\(|Pattern|\.split\(|\.replace\w*\(|case |indexOf\(|matches\(|System\.|getExtra|putExtra|setAction|Uri\.|File\(|ClipData|\.note\("\[|Json|BuildConfig)')
 
 
 def inside_words(before):

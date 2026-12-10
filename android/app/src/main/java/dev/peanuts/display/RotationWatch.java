@@ -41,12 +41,12 @@ public final class RotationWatch implements DisplayManager.DisplayListener {
 
     /** The rotation now (a configuration change, the game's start). */
     public void now() {
-        Display d = activity.getDisplay();
+        Display d = dev.nxnative.android.Compat.display(activity);
         if (d != null) rotation.set(d.getRotation());
     }
 
     @Override public void onDisplayChanged(int displayId) {
-        Display d = activity.getDisplay();
+        Display d = dev.nxnative.android.Compat.display(activity);
         if (d != null && d.getDisplayId() == displayId) rotation.set(d.getRotation());
     }
     @Override public void onDisplayAdded(int displayId) { }

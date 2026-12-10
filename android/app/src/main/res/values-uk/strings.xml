@@ -1444,7 +1444,7 @@
     <string name="settings_touch_look">Вигляд екранного керування</string>
     <string name="settings_panel_look">Вигляд ігрової панелі</string>
     <string name="settings_player_one_away">Вибраний контролер (не під’єднано)</string>
-    <string name="about_based_on">Based on Banana Native, Peanuts Native, Swap2-Native, Anka Native and other projects</string>
+    <string name="about_based_on">Engine: Asterwake 1.0.13 (GPL-3.0). Based on Banana Native, Peanuts Native, Swap2-Native, Anka Native and other projects</string>
     <string name="about_what">Plays your own Switch games natively on this device.</string>
     <string name="about_made_by">Made by</string>
     <string name="about_credits">Credits</string>

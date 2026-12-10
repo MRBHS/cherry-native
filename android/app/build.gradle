@@ -35,9 +35,22 @@ def signStore = System.getenv('NX_SIGN_STORE'), signAlias = System.getenv('NX_SI
 if (nxLive && !(signStore && signAlias && signPass && new File(signStore).isFile()))
     throw new GradleException('nxLive needs the release key: NX_SIGN_STORE (an existing keystore), NX_SIGN_ALIAS and NX_SIGN_PASS')
 // -PnxMinSdk=31 lowers the APK's minSdk from 33 to 31 (Android 12/12L) for an experimental test build (internal android12 note); the default stays 33. Only 31..33 are accepted.
-def nxMinSdk = (providers.gradleProperty('nxMinSdk').getOrElse('33') as int)
-if (nxMinSdk < 31 || nxMinSdk > 33) throw new GradleException("nxMinSdk must be 31, 32 or 33, not $nxMinSdk")
-def nxLabel = providers.gradleProperty('nxLabel').getOrElse(nxApp ? "Banana Native $nxApp" : '')
+// Cherry flavors, one source (as Eden's builds): -PnxFlavor=standard (Adreno and every GPU the standard engines serve) | mali (the Switch 1 replay from
+// dm/gfx/vk_android_mali, NX_VK_MALI in both native projects). -PnxSpoof=ludashi | antutu installs the same app under a benchmark's package name, which some
+// vendors' performance modes (Xiaomi HyperOS and others) recognise; it is a separate app with its own data
+// | legacy (old and weak phones: Android 10+, Vulkan 1.1/1.2 in the Switch 1 replay under NX_VK_LEGACY, no Switch 2 host, no LSFG). Standard stays Android 13+ / Vulkan 1.3.
+def nxFlavor = providers.gradleProperty('nxFlavor').getOrElse('standard')
+if (!(nxFlavor in ['standard', 'mali', 'legacy'])) throw new GradleException("nxFlavor must be standard, mali or legacy, not $nxFlavor")
+def nxEdition = 'Cherry Native ' + nxFlavor.capitalize()   // the name the player sees: Cherry Native Standard | Mali | Legacy
+def nxOldAndroid = nxFlavor in ['mali', 'legacy']   // Android 10 (API 29) and up
+def nxS2 = nxFlavor != 'legacy'   // Legacy carries no Switch 2 host: those phones cannot hold a Switch 2 game in memory
+def nxSpoof = providers.gradleProperty('nxSpoof').getOrElse('')
+def nxSpoofIds = [ludashi: 'com.ludashi.benchmark', antutu: 'com.antutu.ABenchMark']
+if (nxSpoof && !nxSpoofIds.containsKey(nxSpoof)) throw new GradleException("nxSpoof must be ludashi or antutu, not $nxSpoof")
+def nxMinSdk = (providers.gradleProperty('nxMinSdk').getOrElse(nxOldAndroid ? '29' : '33') as int)
+if (nxMinSdk < (nxOldAndroid ? 29 : 31) || nxMinSdk > 33) throw new GradleException("nxMinSdk must be ${nxOldAndroid ? 29 : 31}..33 for the $nxFlavor flavor, not $nxMinSdk")
+def nxLabelArg = providers.gradleProperty('nxLabel').getOrElse(nxApp ? "Banana Native $nxApp" : '')
+def nxLabel = nxLabelArg == 'Cherry Native' ? nxEdition : nxLabelArg   // the release builds pass "Cherry Native": the flavor's full name
 // The build tag the launcher shows over the game and in its main screen, and writes as the first line of each game log: branch@commit[+dirty] (no build time: the commit and the signer identify a build)
 def gitOut = { List<String> a -> try { providers.exec { commandLine(['git'] + a); ignoreExitValue = true }.standardOutput.asText.get().trim() } catch (Exception e) { '' } }
 // EVOLVED: 272 — -PnxCommit / -PnxBranch / -PnxDirty for a build host whose Gradle cannot run git (the commit is read there by the build script); an empty commit fails the
@@ -46,7 +59,7 @@ def commit = providers.gradleProperty('nxCommit').getOrElse(gitOut(['rev-parse',
 def branch = providers.gradleProperty('nxBranch').getOrElse(gitOut(['rev-parse', '--abbrev-ref', 'HEAD']))
 def dirty = providers.gradleProperty('nxDirty').isPresent() ? (providers.gradleProperty('nxDirty').get() == 'true' ? '+dirty' : '') : (gitOut(['status', '--porcelain', '--untracked-files=no']) ? '+dirty' : '')
 // Lossless Scaling frame generation (GPL-3.0-or-later, dm/gfx/vk_android/lsfg): in by default, which makes the APK GPL-3.0-or-later; -PnxLsfg=false builds without it (the packer's libdmsh_xlate.so is GPL-3.0-or-later too: android/NOTICE.md)
-def nxLsfg = providers.gradleProperty('nxLsfg').getOrElse('true') != 'false'
+def nxLsfg = nxFlavor != 'legacy' && providers.gradleProperty('nxLsfg').getOrElse('true') != 'false'   // Legacy: no frame generation (weak GPUs, Vulkan 1.3 only)
 // Preparing the game on the phone (android/ONDEVICE.md): "+ Add game" on a dump without a usable pack offers Prepare, which runs PackService (a foreground service
 // in :pack) with the embedded packer: CPython 3.14 with the repository's tools, the translator (libdmsh_xlate.so) and SPIRV-Tools (libSPIRV-Tools-shared.so). Part of
 // every APK (test and play). -PnxPackStage=<android/ondevice/build.sh work dir>/stage (or NX_PACK_STAGE) names the native side's stage; -PnxPackEngine=fake builds a
@@ -151,14 +164,16 @@ def optionsOf = { String game ->
         def mode = 'restart'
         def implies = ''
         def needs = ''
+        def value = ''
         if (c.size() > 4) {
             c.drop(4).collectMany { it.trim().split(/\s+/) as List }.each { tok ->
                 if (tok == 'restart' || tok == 'live' || tok == 'settings') mode = tok
                 else if (tok.startsWith('implies=')) implies = tok.substring('implies='.length()).trim()
                 else if (tok.startsWith('needs=')) needs = tok.substring('needs='.length()).trim()
+                else if (tok.startsWith('value=')) value = tok.substring('value='.length()).trim()   // Asterwake option rows with a value
             }
         }
-        [env, label, desc, mode, implies, needs].collect { it.replaceAll(/[\t\n\\"]/, ' ').replaceAll(/[;|]/, ',').trim() }.join('|')
+        [env, label, desc, mode, implies, needs, value].collect { it.replaceAll(/[\t\n\\"]/, ' ').replaceAll(/[;|]/, ',').trim() }.join('|')
     }.join(';')
 }
 // The 3D scene choices for Advanced (or 3D scene): the overlays (game.tsv scene_scale rows, only with a scene_scale_palette row: dm/tools/scene_res.py), "<name>|<label>|<scale>|<mode>",
@@ -245,7 +260,7 @@ def aspectsOf = { String game -> tsvRows(game, 'aspect').findAll { it.size() > 1
 def cheatsOf = { String game -> tsvRows(game, 'cheats').isEmpty() ? '' : '1' }
 def timeOfDayOf = { String game -> tsvRows(game, 'time_of_day').any { it.size() > 1 && it[1].trim() == '1' } ? '1' : '' }   // the Game tab's Time of day row only for profiles whose day/night cycle follows the user clock
 def modsOf = { String game -> tsvRows(game, 'mods').any { it.size() > 1 && it[1].trim() == '1' } ? '1' : '' }   // Game settings › Mods (folders of replacement files over the RomFS; Mods.java)
-def nxProfiles = nxGames.collect { g -> [g, nameOf(g).replaceAll(/[\t\n\\"]/, ' '), shaderTotalOf(g), shaderInputsOf(g), buildsOf(g), reqsOf(g), statusOf(g), deltaOf(g), stampOf(g), resolutionOf(g), romfsChecksOf(g), gpuTsOf(g), windowOf(g), decoupleOf(g), drsOf(g), fpsLimitOf(g), dlssOf(g), presentOnlyOf(g), stepsOf(g), tsvRows(g, 'mesh_vegetation_cut').isEmpty() ? '' : '1', optionsOf(g), sceneOf(g), presetsOf(g), skipLayersOf(g), recommendOf(g), variantsOf(g), presetFromOf(g), linkPlayOf(g), aspectsOf(g), timeOfDayOf(g), cheatsOf(g), modsOf(g), displayModesOf(g)].join('\\t') }.join('\\n')
+def nxProfiles = (nxS2 ? nxGames : []).collect { g -> [g, nameOf(g).replaceAll(/[\t\n\\"]/, ' '), shaderTotalOf(g), shaderInputsOf(g), buildsOf(g), reqsOf(g), statusOf(g), deltaOf(g), stampOf(g), resolutionOf(g), romfsChecksOf(g), gpuTsOf(g), windowOf(g), decoupleOf(g), drsOf(g), fpsLimitOf(g), dlssOf(g), presentOnlyOf(g), stepsOf(g), tsvRows(g, 'mesh_vegetation_cut').isEmpty() ? '' : '1', optionsOf(g), sceneOf(g), presetsOf(g), skipLayersOf(g), recommendOf(g), variantsOf(g), presetFromOf(g), linkPlayOf(g), aspectsOf(g), timeOfDayOf(g), cheatsOf(g), modsOf(g), displayModesOf(g)].join('\\t') }.join('\\n')
 def lockOf = { String key -> def f = new File(repo, 'dm/gfx/tools/dmsh_chain.lock'); f.isFile() ? (f.readLines().find { it.startsWith(key + '\t') }?.split('\t')?.getAt(1) ?: 'unknown') : 'unknown' }
 
 android {
@@ -254,7 +269,7 @@ android {
     ndkVersion '28.2.13676358'
 
     defaultConfig {
-        applicationId nxLive ? 'dev.bananative.android' : nxPlay ? 'dev.nxnative.android.play' : nxApp ? "dev.nxnative.android.$nxApp" : 'dev.nxnative.android'
+        applicationId nxSpoof ? nxSpoofIds[nxSpoof] : nxLive ? 'dev.bananative.android' : nxPlay ? 'dev.nxnative.android.play' : nxApp ? "dev.nxnative.android.$nxApp" : 'dev.nxnative.android'
         resValue 'string', 'app_name', nxPlay || nxLive ? 'Banana Native' : nxApp ? nxLabel : 'Banana Native test'
         minSdk nxMinSdk
         targetSdk 35
@@ -295,15 +310,21 @@ android {
         buildConfigField 'String', 'NX_PACK_ENGINE', "\"$nxPackEngine\""
         // The DM_ switches some part of this build reads (docs/env_switches.tsv, which dm/tools/env_switches.py keeps current), space-separated: a user line naming
         // another DM_ variable gets a [RED] line in the game's log (Readiness.unknownSwitches; GitHub #40 had DM_VK_PS0_ASYNC, a zero for the O)
-        buildConfigField 'String', 'NX_ENV_SWITCHES', "\"${new File(repo, 'docs/env_switches.tsv').readLines().drop(1).collect { it.split('\t')[0].trim() }.findAll { it ==~ /DM_[A-Z0-9_]+/ }.join(' ')}\""
+        // Cherry flavors: plus every DM_ key the flavor's Switch 1 engine reads (s1/dm/gfx/vk_android or vk_android_mali), so its lines (DM_VK_MALI_*) are not reported unknown
+        def nxS1Keys = fileTree(new File(repo, nxFlavor == 'mali' ? 's1/dm/gfx/vk_android_mali' : 's1/dm/gfx/vk_android')) { include '*.c', '*.h', '*.inc', '*.cpp' }.files.collectMany { f -> (f.text =~ /"(DM_[A-Z0-9_]+)"/).collect { it[1] } } as Set
+        buildConfigField 'String', 'NX_ENV_SWITCHES', "\"${(new File(repo, 'docs/env_switches.tsv').readLines().drop(1).collect { it.split('\t')[0].trim() }.findAll { it ==~ /DM_[A-Z0-9_]+/ } + nxS1Keys.findAll { it ==~ /DM_[A-Z0-9_]+[A-Z0-9]/ }).unique().join(' ')}\""
+        buildConfigField 'String', 'NX_FLAVOR', "\"$nxFlavor\""
+        buildConfigField 'String', 'NX_EDITION', "\"$nxEdition\""
+        buildConfigField 'boolean', 'NX_S2', "$nxS2"
+        buildConfigField 'String', 'NX_SPOOF', "\"$nxSpoof\""
         buildConfigField 'String', 'NX_XLATE_SOURCE', "\"${lockOf('xlate_source')}\""
         // The rewriter's files in pack_android.py's rewrite key (its REWRITER tuple): the launcher computes the key a pack's code must have (PackCheck)
         buildConfigField 'String', 'NX_REWRITER', "\"$nxRewriter\""
         externalNativeBuild {
             cmake {
-                arguments "-DNX_GAMES=${nxGames.join(',')}", '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"
-                // a host and its shim per game, then the custom GPU drivers' loader and hooks (DM_VK_DRIVER)
-                targets(*(nxGames.collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] } + ['nxadreno', 'hook_impl', 'main_hook', 'dmspvopt']))   // 297 S1: the Switch 1 importer is libnximport_s1.so (s1.gradle)
+                arguments "-DNX_GAMES=${nxGames.join(',')}", '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}", "-DNX_VK_MALI=${nxFlavor == 'mali' ? 'ON' : 'OFF'}"
+                // a host and its shim per game, then the custom GPU drivers' loader and hooks (DM_VK_DRIVER). Legacy: only the loader and hooks (no Switch 2 host)
+                targets(*((nxS2 ? nxGames : []).collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] } + ['nxadreno', 'hook_impl', 'main_hook', 'dmspvopt']))   // 297 S1: the Switch 1 importer is libnximport_s1.so (s1.gradle)
             }
         }
     }
@@ -460,8 +481,19 @@ tasks.register('apk', Copy) {
     dependsOn 'assembleRelease'
     from(layout.buildDirectory.dir('outputs/apk/release')) { include '*.apk' }
     into layout.projectDirectory.dir('out')
-    rename { nxLive ? "banana-native-${nxVersion}${nxMinSdk < 33 ? '-android12' : ''}.apk" : nxPlay ? 'nxnative-android-play.apk' : nxApp ? "nxnative-android-${nxApp}.apk" : 'nxnative-android.apk' }
+    // cherry-native-<version>-<flavor>.apk: the updater takes the release asset of its own flavor (UpdateCheck.FLAVOR_MARK)
+    rename { nxLive ? "banana-native-${nxVersion}${nxMinSdk < 33 && !nxOldAndroid ? '-android12' : ''}.apk" : nxPlay ? 'nxnative-android-play.apk' : nxApp ? "cherry-native-${nxVersion}-${nxFlavor}.apk" : 'nxnative-android.apk' }
 }
+
+// The GPU drivers the APK carries (BundledDrivers.java installs them once): every *.zip of -PnxBundledDrivers=<folder> (default: android/app/bundled_drivers/<flavor>,
+// when it exists) goes to assets/gpu_drivers/. Only Legacy has one (the Turnip autotuner: Mesa, MIT); Standard and Mali carry none. The zips are kept out of git
+def nxBundledDir = new File(providers.gradleProperty('nxBundledDrivers').getOrElse(file("bundled_drivers/$nxFlavor").path))
+def nxBundled = tasks.register('nxBundledDrivers', Sync) {
+    from(nxBundledDir) { include '*.zip' }
+    into layout.buildDirectory.dir('bundled/assets/gpu_drivers')
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('bundled/assets'))
+tasks.named('preBuild') { dependsOn nxBundled }
 
 apply from: 's1.gradle'   // 297 S1: the Switch 1 engine (Peanuts Native 0.1.11-1); before the packer's tasks, which read s1Games
 

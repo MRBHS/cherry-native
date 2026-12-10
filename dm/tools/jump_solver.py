@@ -100,7 +100,10 @@ def _mk(lo, hi, bs, lo32, hi32):
     if hi <= M32: lo32, hi32 = max(lo32, lo), min(hi32, hi); lo, hi = lo32, hi32
     return (lo, hi, bs & _pattern(lo, hi) & _pattern(lo32, hi32), lo32, hi32)
 
-def _cunion(a, b): return _mk(min(a[0], b[0]), max(a[1], b[1]), a[2] | b[2], min(a[3], b[3]), max(a[4], b[4]))
+def _cunion(a, b):
+    # The usual register join: the same unconstrained 32- or 64-bit value.
+    if a is b and (a is _unconstrained[32] or a is _unconstrained[64]): return a
+    return _mk(min(a[0], b[0]), max(a[1], b[1]), a[2] | b[2], min(a[3], b[3]), max(a[4], b[4]))
 
 ZERO = ('c', frozenset((0,)), frozenset((0,)))
 
@@ -109,7 +112,10 @@ def _addresses(v):
     table load: Cuphead 1.3.7 main+0x59dc90 uses x12 as one loop's base and as another's constant 1)"""
     return frozenset(x for x in v[1] if x not in v[2] or x >= 0x1000)
 
-def _default(root): return (0, M64 if len(root) == 1 else _mask(root[-1]), FULL, 0, M32)
+_unconstrained = {w: (0, _mask(w), FULL, 0, M32) for w in (32, 64)}
+def _default(root):
+    width = 64 if len(root) == 1 else root[-1]
+    return _unconstrained[width] if width in _unconstrained else (0, _mask(width), FULL, 0, M32)
 
 def _widen(old, new, root):
     """new, with each part that grew since old (the range, the low 12 bits, the low 32 bits' range) made unknown and the others kept: a guard on the low 32 bits

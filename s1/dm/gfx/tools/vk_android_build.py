@@ -715,6 +715,7 @@ def finish_with(S, key, w, job, c1, data):
             res = json.load(open(os.path.join(w, key + '.res.json'))); m = S.Module(open(sp, 'rb').read())
     vcull = stage == 'gs' and S.private_viewport_mask(m)   # before strip_unused_caps: the capability goes with the output
     if stage == 'vs': S.split_input_arrays(m)   # PEANUTS(upstream-candidate): an input array as one input per attribute, which the replay can retype (vk_android_spv.py split_input_arrays)
+    if stage == 'cs': S.unit_scale_calls(m)   # a dispatch's render scales are 1.0: the scale helpers' calls are their argument (vk_android_spv.py unit_scale_calls)
     dropped = S.strip_unused_caps(m)
     added = S.formatless_storage_caps(m)
     added += S.extended_format_caps(m)   # PEANUTS: the capability of an image format outside the base set (vk_android_spv.py)
@@ -725,11 +726,15 @@ def finish_with(S, key, w, job, c1, data):
     if not hmma: S.promote_locals(m)   # simplify GlobalToStorage helpers (binary search, CAS, branchless inPool) and promote single-store locals
     if not hmma: S.loop_pool_search(m)   # the raw helpers' pool table search one loop of one step (vk_android_spv.py loop_pool_search)
     S.buffer_textures_split(m)   # a buffer texture's combined image and sampler of Dim Buffer → a texel buffer (vk_android_spv.py)
-    S.nonuniform_arrays(m)   # PEANUTS: a descriptor array read at a computed index marked NonUniform (vk_android_spv.py nonuniform_arrays)
+    S.nonuniform_arrays(m, storage_only=True)   # PEANUTS: a storage image array read at a computed index marked NonUniform (vk_android_spv.py nonuniform_arrays; texture and sampler arrays: mark_nonuniform below)
     binds = [classify(stage, r, res, m) for r in m.resources()]
     storage_slots(stage, binds, res)
     try: place(stage, binds, m)
     except ValueError as e: return 'reflection failed', str(e)[:160], None
+    # Texture / sampler array reads with a per-invocation index made NonUniform, uniform indices left alone (vk_android_spv.py mark_nonuniform). Storage buffers count
+    # as stable only when the shader writes none of its storage bindings: a write through one may alias another
+    ro = set() if any(e['desc'] == spv.VK_STORAGE_BUFFER and e['flags'] & VK['BF_RW'] for e in binds) else {e['id'] for e in binds if e['desc'] == spv.VK_STORAGE_BUFFER}
+    S.mark_nonuniform(m, ro)
     if not hmma: S.cache_raw_loads(m, {e['id'] for e in binds if e['kind'] == abi.KIND_GMEM_MAP})   # the raw load helpers' runs read at once from the pool entry kept last (vk_android_spv.py cache_raw_loads)   # PEANUTS: S
     pad = []
     if stage == 'vs':

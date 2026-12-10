@@ -140,12 +140,18 @@ final class UpdateCheck {
         Update(Release r, int[] v, Asset a, String sha256) { release = r; version = v; apk = a; this.sha256 = sha256; }
         String tag() { return release.tag; }
         /** The version as players read it: the tag without its v ("0.3.47", "0.3.47-preview") */
-        String label() { String t = release.tag.trim(); return t.startsWith("v") || t.startsWith("V") ? t.substring(1) : t; }
+        String label() { String t = release.tag.trim(); if (t.regionMatches(true, 0, CHANNEL, 0, CHANNEL.length())) t = t.substring(CHANNEL.length()); return t.startsWith("v") || t.startsWith("V") ? t.substring(1) : t; }
     }
 
-    private static final Pattern TAG = Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(?:-(\\d{1,9}))?");   // 329: Cherry's vX.Y.Z-<build>
+    /**
+     * The update channel of the three-APK releases (Cherry Native Standard, Legacy, Mali): their tags are cherry-vX.Y.Z-<build>. The single-APK app (up to 331)
+     * reads only tags that are exactly vX.Y.Z[-<build>], so it never sees these releases: its channel stays where it is, and this app reads only this channel's
+     * tags (never the old vX.Y.Z ones), each app taking its own flavor's APK (apk: FLAVOR_MARKS)
+     */
+    static final String CHANNEL = "cherry-";
+    private static final Pattern TAG = Pattern.compile("(?i:cherry-)[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(?:-(\\d{1,9}))?");   // the three-APK channel: cherry-vX.Y.Z-<build>
     /** A preview release's tag, vX.Y.Z-preview: apps up to 0.3.45 read only vX.Y.Z tags, so they never offer one */
-    private static final Pattern PREVIEW_TAG = Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})-preview");
+    private static final Pattern PREVIEW_TAG = Pattern.compile("(?i:cherry-)[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})-preview");
     private static final Pattern APP = Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(?:-(\\d{1,9}))?(?:[^0-9].*)?");   // 329: X.Y.Z-<build> (Updater.version)
     private static final Pattern HEX = Pattern.compile("[0-9a-fA-F]{64}");
 
@@ -197,6 +203,11 @@ final class UpdateCheck {
     /** The experimental Android 12 build (BuildConfig.NX_MIN_SDK below 33, set by NxApp): it takes only the release's asset named ...android12....apk, every other app never that one */
     static boolean android12 = false;
     static final String ANDROID12_MARK = "android12";
+    /** Cherry flavors: the marks a release's APK names carry (CherryNative-<version>-mali.apk, ...-ludashi.apk, ...-mali-antutu.apk); an app takes only the asset whose
+     *  marks are exactly its own (BuildConfig.NX_FLAVOR / NX_SPOOF, set by NxApp), so a Mali or benchmark-package build never updates into another flavor */
+    // (cherry-native-<version>-standard.apk carries no mark of these: the standard app takes it; -legacy.apk only the Legacy app)
+    static final String[] FLAVOR_MARKS = {"mali", "legacy", "ludashi", "antutu"};
+    static java.util.Set<String> flavor = new java.util.HashSet<>();
 
     /** A release's APK: the first asset whose name ends in .apk with an https download link on its source's asset hosts and a usable digest; null when it has none.
      *  An asset with "android12" in its name is the experimental Android 12 build's (a minSdk 31 APK): only that build takes it, and it takes no other */
@@ -206,6 +217,8 @@ final class UpdateCheck {
             if (a == null || a.name == null || a.url == null) continue;
             if (!a.name.toLowerCase(Locale.ROOT).endsWith(".apk") || !allowedAsset(a.url, r.source)) continue;
             if (a.name.toLowerCase(Locale.ROOT).contains(ANDROID12_MARK) != android12) continue;
+            boolean same = true; for (String m : FLAVOR_MARKS) if (a.name.toLowerCase(Locale.ROOT).contains("-" + m) != flavor.contains(m)) same = false;
+            if (!same) continue;
             if (BAD_DIGEST.equals(sha256(a.digest))) continue;
             return a;
         }

@@ -70,7 +70,27 @@ int dm_sk_geterr(void) { return t_skerr; }   // hle_coop.c: the co-op module's B
 // on Poll(fds, 0, 33 ms), 11,000 calls a second. An endless wait on nothing never returns on hardware; here it returns 0 after 100 ms: a thread in a host hook pauses for a garbage
 // collector (IL2CPP's, hle_thread.c) only once the hook returns, and the caller can still see a shutdown
 void dm_guest_sleep_ns(int64_t ns);
-static int sk_idle(int64_t ms) { dm_guest_sleep_ns((ms < 0 ? 100 : ms) * 1000000); return 0; }
+#ifndef __ANDROID__
+// Standalone socket tests link this file without the guest scheduler.
+__attribute__((weak)) void dm_thread_native_wait(int entering) { (void)entering; }
+#endif
+static int g_net_native_wait;
+static void net_wait_init(void) {
+    const char *e = getenv("DM_NET_NATIVE_WAIT");
+    g_net_native_wait = !e || !*e || strcmp(e, "0") != 0;   // on unless =0
+}
+static int net_native_wait(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, net_wait_init);
+    return g_net_native_wait;
+}
+static void sk_sleep_ns(int64_t ns) {
+    int native = ns > 0 && net_native_wait();
+    if (native) dm_thread_native_wait(1);
+    dm_guest_sleep_ns(ns);
+    if (native) dm_thread_native_wait(0);
+}
+static int sk_idle(int64_t ms) { sk_sleep_ns((ms < 0 ? 100 : ms) * 1000000); return 0; }
 
 // ---------- eventfd: a local counter, not networking, so it is served offline as well ----------
 // nn::socket::EventFd is Linux's eventfd on the bsd service: a 64-bit counter that write adds to and read takes (all of it, or 1 with the semaphore flag), readable while
@@ -96,7 +116,11 @@ static int efd_wait(int64_t ms) {   // waits for a change of any counter, at mos
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
     int64_t ns = ts.tv_nsec + (ms < 0 || ms > 100 ? 100 : ms) * 1000000;
     ts.tv_sec += ns / 1000000000; ts.tv_nsec = ns % 1000000000;
-    return pthread_cond_timedwait(&g_efd_cv, &g_efd_mu, &ts) != ETIMEDOUT;
+    int native = net_native_wait();
+    if (native) dm_thread_native_wait(1);
+    int r = pthread_cond_timedwait(&g_efd_cv, &g_efd_mu, &ts);
+    if (native) dm_thread_native_wait(0);
+    return r != ETIMEDOUT;
 }
 static int efd_close(int fd) {   // 1 when fd was an eventfd (now closed)
     pthread_mutex_lock(&g_efd_mu); int i = efd_slot(fd); if (i >= 0) g_efd[i].used = 0; pthread_mutex_unlock(&g_efd_mu);
@@ -118,7 +142,7 @@ HLE_FORCE("_ZN2nn6socket7EventFdEmNS0_12EventFdFlagsE", "eventfd: a local counte
     if (i < EFD_MAX) { g_efd[i].used = 1; g_efd[i].count = v; g_efd[i].nonblock = (f & EFD_NONBLOCK) != 0; g_efd[i].sem = (f & EFD_SEMAPHORE) != 0; }
     pthread_mutex_unlock(&g_efd_mu);
     if (i == EFD_MAX) { LOG("[RED] eventfd: more than %d open", EFD_MAX); return efd_err(24, 24); }   // EMFILE
-    { static _Atomic int once; if (!atomic_exchange(&once, 1)) LOG("eventfd: served by the host (first: descriptor %d, flags %#x)", EFD_BASE + i, f); }
+    { static _Atomic int once; if (!atomic_exchange(&once, 1)) LOGQ(net, "eventfd: served by the host (first: descriptor %d, flags %#x)", EFD_BASE + i, f); }
     return EFD_BASE + i;
 }
 HLE_FORCE("_ZN2nn6socket11EventFdReadEiPm", "eventfd: takes the counter (or 1 with the semaphore flag)", int, h_sk_EventFdRead, int fd, uint64_t *v) {
@@ -179,7 +203,7 @@ static int coop_mixed_poll(coop_node *cn, sk_pollfd *p, uint64_t n, int ms) {
             base += count;
         }
         if (ready || left <= 0) return ready;
-        dm_guest_sleep_ns(2000000);
+        sk_sleep_ns(2000000);
         left -= 2;
     }
 }
@@ -189,15 +213,18 @@ int dm_sk_poll(void *fds, uint64_t n, int ms) {   // also hle_offline.c's plain 
     pthread_mutex_lock(&g_efd_mu);
     for (uint64_t i = 0; i < n; i++) if (p[i].fd >= 0) {
         if (efd_slot(p[i].fd) >= 0) { any = 1; continue; }
-        static int once; if (!once++) LOG("socket: Poll of %llu descriptors with one the host never made (fd %d, events %#x; %d ms): nothing ready at the timeout", (unsigned long long)n, p[i].fd, p[i].events, ms);
+        static int once; if (!once++) LOGQ(net, "socket: Poll of %llu descriptors with one the host never made (fd %d, events %#x; %d ms): nothing ready at the timeout", (unsigned long long)n, p[i].fd, p[i].events, ms);
     }
     if (!any) { pthread_mutex_unlock(&g_efd_mu); for (uint64_t i = 0; i < n; i++) p[i].revents = 0; return sk_idle(ms); }
-    int ready;
+    // A timeout over 100 ms is waited out in full, slice after slice, as a console's poll does (and sk_idle): ending at the first quiet slice returned 0 after 100 ms of a 2000 ms
+    // poll and missed a write that came later. -1 is still one quiet 100 ms slice, as sk_idle
+    int ready; struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
     for (int64_t left = ms;;) {
         ready = 0;
         for (uint64_t i = 0; i < n; i++) { int k = p[i].fd >= 0 ? efd_slot(p[i].fd) : -1; p[i].revents = (int16_t)(k >= 0 ? efd_ready(k, p[i].events) : 0); ready += p[i].revents != 0; }
-        if (ready || !left || !efd_wait(left)) break;   // ready, a zero timeout, or a slice passed with no change
-        if (left > 0) left = left > 100 ? left - 100 : 0;
+        if (ready || !left) break;   // ready, or the time is up
+        if (!efd_wait(left) && left < 0) break;   // -1: a slice passed with no change
+        if (left > 0) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); int64_t spent = (t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000; left = spent < ms ? ms - spent : 0; }
     }
     pthread_mutex_unlock(&g_efd_mu);
     return ready;

@@ -42,6 +42,13 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.reasons('19 0 0 - 0', '19 1 0 - 0', '20 0 0 - 0', '10 0 3 - 1'),
                          [['battery', 'false'], ['-', 'false'], ['-', 'false'], ['battery', 'false']])
 
+    def test_a_game_pauses_and_its_kills_do_not_count(self):   # a game of this app runs: the job waits ("play"), and Android ending its process then does not count toward failure
+        out = [l.split('\t') for l in self.run_on('80 1 0 - 0 1', '80 1 0 - 0 0', '10 0 0 - 0 1')[:-1]]
+        self.assertEqual([(r[0], r[3]) for r in out], [('play', 'false'), ('-', 'true'), ('battery', 'false')])
+        src = SERVICE.read_text(encoding='utf-8')
+        self.assertRegex(src, r'if \(!PackPolicy\.killCounts\(playing\)\) \{[^}]*j\.endedAll\(\);')   # the sticky restart forgets the start a game's kill ended
+        self.assertIn('"paused".equals(j.state()) && "play".equals(j.reason())', src)   # a job waiting for a game comes back after a kill too
+
     def test_readings(self):
         out = self.run_on('80 1 3 - 0')
         self.assertEqual(out[0].split('\t')[2], 'thermal status 3 (severe), headroom 0.50, battery 80 %, charging')
@@ -49,7 +56,7 @@ class Policy(unittest.TestCase):
 
     def test_service_uses_policy(self):   # PackService decides with PackPolicy, and logs each pause and each going on to the step's log
         src = SERVICE.read_text(encoding='utf-8')
-        self.assertIn('PackPolicy.reason(batteryPct, charging, thermal, autoReason, heatOverride)', src)
+        self.assertIn('PackPolicy.reason(batteryPct, charging, thermal, autoReason, heatOverride, playing)', src)
         self.assertIn('stepLog(j, "pausing: "', src)
         self.assertIn('stepLog(j, "going on after the "', src)
         self.assertNotIn('THERMAL_STATUS_SEVERE', src)

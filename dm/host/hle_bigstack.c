@@ -88,6 +88,16 @@ __asm__(
     "    add sp, sp, #0xa0\n"
     "    br x16\n");
 
+// For a thread waiting inside a call that switched to this thread's big stack (cur_sp on it): the game's sp at the call (the frame's original sp, which the entry stored
+// below the top, plus the frame) and its return address; 0 when cur_sp is not on this thread's big stack. dm_guest_stopped_in scans the game's stack from there
+int dm_bigstack_guest_sp(uintptr_t cur_sp, uint64_t *sp, uint64_t *lr) {
+    pthread_once(&g_bs_once, bs_init);
+    const uint64_t *top = pthread_getspecific(g_bs_key);
+    if (!top || cur_sp >= (uintptr_t)top || cur_sp < (uintptr_t)top - BS_SIZE) return 0;
+    *sp = top[-2] + 0xa0; *lr = top[-1];
+    return 1;
+}
+
 // The return address inside an implementation that came through the switch is _dm_bigstack_ret; the game's own is in the slot the entry stored below this thread's host stack top. Only the outermost
 // take-over of a thread switches (a nested one already runs off the guest block and is jumped to directly), so that slot belongs to the call in progress
 void *dm_bigstack_caller(void *ra) {

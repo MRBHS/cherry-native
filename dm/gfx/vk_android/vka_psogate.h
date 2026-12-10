@@ -19,7 +19,8 @@ enum { VKPG_CAP = 4,                // DM_VK_PSO_SLOTS default: compiles at once
        VKPG_MEM_PER_MB = 512,       // ... and above it one more for each of these (a compile's share of the driver's memory, hundreds of MB)
        VKPG_MAPS_BUDGET_PCT = 75,   // the memory maps' budget (vka_mapbudget.h VKMB_BUDGET_PCT, where compaction starts) ...
        VKPG_MAPS_PER = 10000,       // ... and the maps one more compile may take below it (three long Turnip compiles took ~14,000 each outside the guest block)
-       VKPG_SPEC_PCT = 50 };        // a speculative compile (prewarm, optimizer) starts only under this share of vm.max_map_count (vkpg_spec_ok)
+       VKPG_SPEC_PCT = 50,          // a speculative compile (prewarm, optimizer) starts only under this share of vm.max_map_count (vkpg_spec_ok)
+       VKPG_SPEC_STALL_MS = 30000 };// a hold for the maps this long is reported as the end of the session's prewarm (vkpg_spec_stalled)
 
 // Compiles that may run at once: at least 1 (the frame's pipelines must go on), at most cap; avail_mb 0 = MemAvailable not known, maps_max <= 0 or maps < 0 = the maps
 // not known: that bound is not applied
@@ -46,10 +47,51 @@ static inline int vkpg_slots(uint64_t avail_mb, long maps, long maps_max, int ca
 // a draw waits for them. A cause in the driver, not the host (docs/reference/memory.md "Driver compiles leave memory maps behind"); this only stops work nobody asked for
 static inline int vkpg_spec_ok(long maps, long max, int pct) { return max <= 0 || maps < 0 || pct <= 0 || maps * 100 < (long)pct * max; }   // (pct: DM_VK_SPEC_MAPS_PCT, VKPG_SPEC_PCT by default; 0 = never held)
 
+// What a speculative build may do at this count of maps: 2 build as usual (under the share); 1 only what the driver's pipeline cache already holds (cache_only: the
+// caller can ask the driver for that), from the share up to the maps' budget: nothing is compiled, so none of a compile's maps (up to 28,000 for a long one), and the
+// pipeline keeps only the few it would keep once a draw made it; 0 wait (at the budget and above, or with no way to ask the cache alone)
+static inline int vkpg_spec_mode(long maps, long max, int pct, int cache_only) {
+    if (vkpg_spec_ok(maps, max, pct)) return 2;
+    return cache_only && maps * 100 < (long)VKPG_MAPS_BUDGET_PCT * max ? 1 : 0;
+}
+
+// Whether a hold for the maps that began at since_ns (0: none now) is to be reported as the end of the session's prewarm. A long compile's own maps are back within
+// seconds of its end and the hold with them; the maps the driver keeps for each pipeline made never come back, so a hold of VKPG_SPEC_STALL_MS does not end
+static inline int vkpg_spec_stalled(uint64_t since_ns, uint64_t now_ns) { return since_ns && now_ns - since_ns >= (uint64_t)VKPG_SPEC_STALL_MS * 1000000ull; }
+
 // DM_VK_PSO_SLOTS's default by driver (driverID): one on Turnip (VK_DRIVER_ID_MESA_TURNIP), as g_pw_one ran them before 2026-11-11. With the gate at 4 slots Mario Kart
 // World lost the device on Turnip V39 twice in two runs (frames 484 and 416, `submission N: -4`), and ran on with DM_VK_PSO_SLOTS=1; the cause is not known (open in
 // docs/reference/rendering.md), so Turnip keeps one background compile at a time until it is
 static inline int vkpg_cap_default(int turnip) { return turnip ? 1 : VKPG_CAP; }
+
+// The boot hold (vka_pso.c vka_pso_prepare_hold, DM_VK_PREPARE): whether the game's first submission keeps waiting for the prewarm list. on: DM_VK_PREPARE; threads /
+// done: prewarm threads started / finished; held_ns: how long it has held; limit_s: DM_VK_PREPARE_MAX_S (0 none: this fork's default, upstream's is 90, so that play
+// never starts with the list unfinished); stalled: the prewarm threads wait for memory maps that do not come back (vkpg_spec_stalled with no build allowed), so nothing
+// more gets made while the game waits; lost: the device is lost (vka_hung). Every way out but the limit is a state in which waiting cannot make anything more
+enum { VKPG_HOLD_ON = 0, VKPG_HOLD_OFF, VKPG_HOLD_DONE, VKPG_HOLD_LOST, VKPG_HOLD_STALLED, VKPG_HOLD_LIMIT };
+// The boot hold's time left (nxhost_pso_prepare_status): from the pace of its current step, a moving average over about VKPG_ETA_TAU_S that starts again when the step
+// changes. The steps go at very different paces (recorded keys mostly from the driver's cache, .heavy predictions one at a time at a second or more each), so the
+// pace of the whole hold so far promised far too little at its end. -1 until the step has run VKPG_ETA_MIN_S. Start with step -1
+enum { VKPG_ETA_TAU_S = 20, VKPG_ETA_MIN_S = 5 };
+typedef struct { int step; double t0, t, rate; uint32_t done; } vkpg_eta;
+static inline int vkpg_eta_left(vkpg_eta *e, int step, double s, uint32_t done, uint32_t total) {
+    if (step != e->step || done < e->done) { e->step = step; e->t0 = e->t = s; e->done = done; e->rate = 0; }
+    else if (s - e->t >= 1.0) {
+        double dt = s - e->t, r = (done - e->done) / dt, a = dt / (VKPG_ETA_TAU_S + dt);
+        e->rate = e->rate > 0 ? e->rate + a * (r - e->rate) : r; e->t = s; e->done = done;
+    }
+    return e->rate > 0 && s - e->t0 >= VKPG_ETA_MIN_S && done < total ? (int)((total - done) / e->rate + 0.5) : -1;
+}
+static inline int vkpg_hold(int on, int threads, int done, uint64_t held_ns, int limit_s, int stalled, int lost) {
+    if (!on) return VKPG_HOLD_OFF;
+    if (threads <= 0 || done >= threads) return VKPG_HOLD_DONE;   // (no prewarm thread running: nothing to wait for)
+    if (lost) return VKPG_HOLD_LOST;
+    if (stalled) return VKPG_HOLD_STALLED;
+    if (limit_s > 0 && held_ns >= (uint64_t)limit_s * 1000000000ull) return VKPG_HOLD_LIMIT;
+    return VKPG_HOLD_ON;
+}
+// The gate's cap while the hold runs: DM_VK_PREPARE_SLOTS (prep) when more than the usual cap, on every driver
+static inline int vkpg_hold_cap(int cap, int holding, int prep) { return holding && prep > cap ? prep : cap; }
 
 // The asynchronous threads' queue (vka_pso.c as_main): which job a thread takes next. Turnip compiles a library part of most shaders in tens of milliseconds and of a
 // few in 1.6-3.8 s (Ocarina of Time's Castle Town market, cold: 58 of ~270 libraries took 120 of 125 s of library time, pixel shaders of 99-130 KB SPIR-V and vertex

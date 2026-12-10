@@ -132,6 +132,20 @@ static void copied_read_end(void) {
     test_event ev = {0}; hle_bind_system_event(&ev, 1);
     uint32_t copy = hle_dup_readable_handle(ev.rh);
     assert(copy && copy != ev.rh && copy != ev.wh && !hle_dup_readable_handle(ev.wh));   // only a read end is copied
+    // The renderer needs two slots to open and one to hand out another read end.
+    uint32_t held[MAX_H], n = 0, write_end = 1, h;
+    while ((h = hle_try_new_event(NULL))) held[n++] = h;
+    event_t *original = h_get(copy, O_EVENT_R);
+    assert(!hle_try_dup_readable_handle(copy) && original->refs == 3);
+    uint64_t close_regs[32] = {held[--n]};
+    assert(svc_thread(0x16, close_regs) && !close_regs[0]);
+    assert(!hle_try_new_event(&write_end) && !write_end);
+    held[n++] = hle_try_dup_readable_handle(copy);
+    assert(held[n-1] && original->refs == 4);
+    while (n) {
+        close_regs[0] = held[--n];
+        assert(svc_thread(0x16, close_regs) && !close_regs[0]);
+    }
     assert(hle_signal_system_event_binding(hle_system_event_binding(&ev)));
     pthread_mutex_lock(&G); event_t *e = h_get(copy, O_EVENT_R); assert(e && e->signaled && e == h_get(ev.rh, O_EVENT_R) && e->refs == 3); pthread_mutex_unlock(&G);
     destroy_event(&ev); assert(g_nse == 0);

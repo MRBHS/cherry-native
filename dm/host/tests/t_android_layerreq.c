@@ -154,9 +154,11 @@ static void test_requests(void) {
     // A later run (a new key set): an earlier run's request is on disk, so it is not written again, and its program adds no pairs
     static vka_keyset done2; static vka_lrq q2 = VKA_LRQ_INIT;
     snprintf(f, sizeof f, "%s/req/%016llx.ctl", lr, (unsigned long long)p3[0]); FILE *o = fopen(f, "wb"); fputs("x", o); fclose(o);   // (marked: a 1-byte .ctl)
+    struct timeval old[2] = {{1000, 0}, {1000, 0}}; utimes(f, old);   // (asked long ago)
     CHECK(ask(&q2, lr, &done2, p3, s3, 1) == 1, "queued again in a new run");
     vka_lrq_drain(&q2);
     CHECK(fsize(f) == 1 && q2.written == 0, "an earlier run's request rewritten (%ld bytes, %llu written)", fsize(f), q2.written);
+    struct stat sb; CHECK(!stat(f, &sb) && sb.st_mtime > 1000, "an earlier run's request asked again gets this time (the layer builds the newest asked first)");
     // A full queue: refused, and the keys stay unasked so the next resolution asks again
     static vka_keyset done3; static vka_lrq q3 = VKA_LRQ_INIT; q3.max_bytes = 64;
     const uint64_t p4[1] = {0x4444000000000004ull}; const char *s4[1] = {"pixel"};
@@ -208,8 +210,22 @@ static void test_requests(void) {
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root); if (system(cmd)) {}
 }
 
+// Which entry a kept library's program takes when the layer has the shader too (vka_shader.c vka_prog_shaders)
+static void test_kept(void) {
+    CHECK(vka_kept_kind(NULL) == VKA_KEPT_NO, "no marker");
+    CHECK(vka_kept_kind("{\"kind\": \"known-transition\", \"old\": \"5059bb97119b\", \"version\": \"a0229957fa6d\", \"sample\": 0}") == VKA_KEPT_KNOWN, "a known transition's marker");
+    CHECK(vka_kept_kind("{\"kind\": \"sampled-keep\", \"old\": \"x\", \"sample\": 400, \"mismatches\": 0}") == VKA_KEPT_SAMPLED && vka_kept_kind("") == VKA_KEPT_SAMPLED, "a sampled keep's marker, and one that says nothing");
+    for (int kind = VKA_KEPT_NO; kind <= VKA_KEPT_KNOWN; kind++) {
+        CHECK(vka_kept_layer_wins(kind, 1, 1, 1) && vka_kept_layer_wins(kind, 1, 1, 0), "a program that lacks a stage takes the layer's stages (kind %d)", kind);
+        CHECK(vka_kept_layer_wins(kind, 0, 0, 0), "a stage only the layer has (kind %d)", kind);
+        CHECK(!vka_kept_layer_wins(kind, 0, 1, 1), "the same bytes: the played library's shader, with its prewarmed pipelines (kind %d)", kind);
+    }
+    CHECK(!vka_kept_layer_wins(VKA_KEPT_KNOWN, 0, 1, 0), "a known transition keeps its entry though the layer's differs (Kirby Air Riders' 344)");
+    CHECK(vka_kept_layer_wins(VKA_KEPT_SAMPLED, 0, 1, 0), "a sampled keep's differing entry is the layer's");
+}
+
 int main(void) {
-    test_root(); test_empty(); test_keyset(); test_lifetime(); test_requests();
+    test_root(); test_empty(); test_keyset(); test_lifetime(); test_requests(); test_kept();
     if (g_fail) { printf("t_android_layerreq: %d failure(s)\n", g_fail); return 1; }
     printf("t_android_layerreq: ok\n");
     return 0;

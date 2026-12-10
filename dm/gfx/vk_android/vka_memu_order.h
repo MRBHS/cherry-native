@@ -29,4 +29,10 @@ static inline int vka_memu_order_cut(vka_memu_order *o, const uint16_t *bar, int
     int d = o->n - n; o->n = n; if (o->next > n) o->next = n;
     return d;
 }
+// The look-ahead crosses render conditions (DM_VK_MESH_EMU_COND, vka_exec.c memu_walk). The replay decides a condition on the CPU when it meets it (vka_exec.c
+// OP_RENDER_COND): SetRenderEnable(true / false) (modes 2 / 3; a mode past 3 draws, as there) is known ahead; SetRenderEnableConditional (0 / 1) reads report
+// counters that a report between the look-ahead and the condition may still change, so it is not known ahead: those draws are prepared as if drawn (only when their
+// task and mesh shaders write no memory) and a draw the condition skips takes its entry all the same (vka_memu_cur), so a later meeting of its record gets its own
+enum { VKA_MEMU_COND_DRAW, VKA_MEMU_COND_MAYBE, VKA_MEMU_COND_SKIP };
+static inline int vka_memu_cond_of(int32_t mode) { return mode >= 2 ? (mode == 3 ? VKA_MEMU_COND_SKIP : VKA_MEMU_COND_DRAW) : VKA_MEMU_COND_MAYBE; }
 #endif

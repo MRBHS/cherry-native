@@ -78,10 +78,35 @@ int main(void) {
     CHECK(vkpg_spec_ok(11645, 65530, 50) && vkpg_spec_ok(32764, 65530, 50), "speculative compiles start under half of the limit (a compile adds up to 28,000 maps: 43 %%)");
     CHECK(!vkpg_spec_ok(32765, 65530, 50) && !vkpg_spec_ok(57807, 65530, 50) && !vkpg_spec_ok(66276, 65530, 50) && !vkpg_spec_ok(11645, 65530, 10), "and not from half of it on (#338 ran prewarm on at 57,807 and 64,529)");
     CHECK(vkpg_spec_ok(-1, 65530, 50) && vkpg_spec_ok(60000, 0, 50) && vkpg_spec_ok(60000, -1, 50) && vkpg_spec_ok(60000, 65530, 0), "an unknown count or limit holds nothing");
+    CHECK(vkpg_spec_mode(32764, 65530, 50, 1) == 2 && vkpg_spec_mode(32764, 65530, 50, 0) == 2 && vkpg_spec_mode(-1, 65530, 50, 0) == 2 && vkpg_spec_mode(60000, 65530, 0, 0) == 2,
+          "under the share (or with it unknown or off) a speculative build compiles as usual");
+    CHECK(vkpg_spec_mode(32929, 65530, 50, 1) == 1 && vkpg_spec_mode(43485, 65530, 50, 1) == 1 && vkpg_spec_mode(49146, 65530, 50, 1) == 1,
+          "over it, up to the maps' budget, it is made from the driver's cache alone (Kirby Air Riders: held at 32,929, its 5,255 keys end at 43,485)");
+    CHECK(vkpg_spec_mode(49148, 65530, 50, 1) == 0 && vkpg_spec_mode(57807, 65530, 50, 1) == 0 && vkpg_spec_mode(32929, 65530, 50, 0) == 0,
+          "at the budget (75 %%) and above it waits, as it does over the share with no way to ask the cache alone");
+    {   uint64_t s = 1000000000ull, ms = 1000000ull;   // a hold that began at 1 s
+        CHECK(!vkpg_spec_stalled(0, 900 * s) && !vkpg_spec_stalled(s, s) && !vkpg_spec_stalled(s, s + 13000 * ms), "no hold, or one as long as a long compile (13 s), is not the end of the prewarm");
+        CHECK(!vkpg_spec_stalled(s, s + (VKPG_SPEC_STALL_MS - 1) * ms) && vkpg_spec_stalled(s, s + VKPG_SPEC_STALL_MS * ms) && vkpg_spec_stalled(s, 700 * s), "a hold of 30 s or more is reported as its end (Kirby Air Riders stood at 86 %% for 11 minutes)");
+    }
     // The default cap by driver
     CHECK(vkpg_cap_default(1) == 1 && vkpg_cap_default(0) == VKPG_CAP, "one compile at a time on Turnip, the cap elsewhere");
     CHECK(vkpg_slots(6430, 10616, 65530, vkpg_cap_default(1)) == 1, "Turnip with memory and maps to spare: still one");
     CHECK(!vkpg_take_oldest(1999, 2000, 0) && vkpg_take_oldest(2000, 2000, 0) && !vkpg_take_oldest(5000, 2000, -1), "the oldest's turn: waited long enough and the cheap ones had their time");
+
+    // The boot hold (vka_pso.c vka_pso_prepare_hold): held while prewarm threads still run; no time limit by default (DM_VK_PREPARE_MAX_S 0, upstream 90)
+    {   uint64_t s = 1000000000ull;
+        CHECK(vkpg_hold(1, 4, 0, 0, 0, 0, 0) == VKPG_HOLD_ON && vkpg_hold(1, 4, 3, 3600 * s, 0, 0, 0) == VKPG_HOLD_ON, "threads still running: held, an hour in too (no limit by default)");
+        CHECK(vkpg_hold(0, 4, 0, 0, 0, 0, 0) == VKPG_HOLD_OFF, "DM_VK_PREPARE=0: no hold");
+        CHECK(vkpg_hold(1, 4, 4, 0, 0, 0, 0) == VKPG_HOLD_DONE && vkpg_hold(1, 0, 0, 0, 0, 0, 0) == VKPG_HOLD_DONE && vkpg_hold(1, 2, 3, 0, 0, 1, 1) == VKPG_HOLD_DONE,
+              "every prewarm thread done, or none started: the game goes on (never a wait on work that is not running)");
+        CHECK(vkpg_hold(1, 4, 1, 89 * s, 90, 0, 0) == VKPG_HOLD_ON && vkpg_hold(1, 4, 1, 90 * s, 90, 0, 0) == VKPG_HOLD_LIMIT, "a limit set: the game goes on when it passes");
+        CHECK(vkpg_hold(1, 4, 1, s, 0, 1, 0) == VKPG_HOLD_STALLED, "the threads wait for memory maps that do not come back: the game goes on");
+        CHECK(vkpg_hold(1, 4, 1, s, 0, 0, 1) == VKPG_HOLD_LOST, "the device lost: the game goes on");
+        CHECK(vkpg_hold_cap(1, 1, 8) == 8 && vkpg_hold_cap(VKPG_CAP, 1, 2) == VKPG_CAP,
+              "Strong uses the driver and prepare slots during the boot hold");
+        CHECK(vkpg_hold_cap(1, 0, 8) == 1 && vkpg_hold_cap(6, 1, 4) == 6,
+              "after the hold Strong defaults to one; an explicit cap above the prepare slots also holds during boot");
+    }
 
     // Ocarina of Time's Castle Town market on Turnip, cold (run2-tu, 2026-11-11), in ticks of 10 ms: 552 pipelines queued within a few seconds, 58 of their libraries slow
     // (pixel shaders of 99-130 KB, ~1.9 s each: 120 of the 125 s of library time), the ~210 others ~5 s in all; one compile at a time. In arrival order a slow one came
@@ -160,6 +185,18 @@ int main(void) {
     int fifo_last = (NS + NF) * 5;   // every job before the last frame one ran first, one at a time
     CHECK(one < fifo_last / 2, "frame first beats arrival order by more than half (%d against %d)", one, fifo_last);
 
+    // The hold's time left: the current step's own pace, started again at a new step (recorded keys fast, .heavy predictions one at a time)
+    {
+        vkpg_eta e = {.step = -1}; uint32_t done = 0; double s = 0; int left = 0;
+        CHECK(vkpg_eta_left(&e, 0, s, done, 3000) == -1, "no time at the start");
+        for (; s < 30; s += 1, done += 50) left = vkpg_eta_left(&e, 0, s, done, 3000);
+        CHECK(left > 25 && left < 40, "recorded keys at 50 a second, ~1,550 left: about 31 s (%d)", left);
+        left = vkpg_eta_left(&e, 3, s, done, 3000);
+        CHECK(left == -1, "a new step: not known until it has run a while (%d)", left);
+        for (double t0 = s; s < t0 + 60; s += 1.2, done += 1) left = vkpg_eta_left(&e, 3, s, done, 3000);
+        CHECK(left > 1300 && left < 2200, "heavy ones at 1.2 s each, ~1,450 left: about 29 min, not the earlier pace's (%d)", left);
+        CHECK(vkpg_eta_left(&e, 3, s + 1, 3000, 3000) == -1, "nothing left: no time");
+    }
     if (fails) { printf("t_android_psogate: %d failed\n", fails); return 1; }
     printf("t_android_psogate: ok\n");
     return 0;

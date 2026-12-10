@@ -50,7 +50,7 @@ public final class GameScreen extends Presentation {
             Motion.refresh(game);
             try { shown = new GameScreen(game, d); shown.show(); }
             catch (RuntimeException e) { Log.w("peanuts", "game screen not shown on display " + d.getDisplayId() + ": " + e); shown = null; return; }
-            BackgroundFlow.field(game.getDisplay(), d);
+            BackgroundFlow.field(dev.nxnative.android.Compat.display(game), d);
             if (icon == null) loadIcon(game, titleId);
         }
         shown.apply();
@@ -106,7 +106,7 @@ public final class GameScreen extends Presentation {
         super.onCreate(saved);
         Themes.apply(getContext());   // the chosen theme: a presentation's context starts from the display's, not the game's
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);   // the game keeps the controller
-        getWindow().setDecorFitsSystemWindows(false);
+        dev.nxnative.android.Compat.edgeToEdge(getWindow());
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(PUi.col(getContext(), R.color.bn_bg)));
         boolean menuHere = dev.peanuts.ingame.BottomMenu.on(getContext());   // a swipe up from the bottom edge opens the in-game menu here (BottomMenu.edgeRoot)
         FrameLayout root = menuHere ? dev.peanuts.ingame.BottomMenu.edgeRoot(getContext()) : new FrameLayout(getContext());

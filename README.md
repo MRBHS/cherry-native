@@ -31,9 +31,28 @@ performance presets and fixes.
 Get the APK from [Releases](https://github.com/skoghostz/cherry-native/releases). Install it, allow **All files
 access**, then add your game with the **+** button and tap **Build**.
 
+## Cherry comes in three flavours: Standard, Legacy and Mali
+
+Pick the APK that matches your phone's GPU. All three read the same game folders and saves.
+
+| | **Standard** | **Legacy** | **Mali** |
+|---|---|---|---|
+| APK | `CherryNative-…-standard.apk` | `CherryNative-…-legacy.apk` | `CherryNative-…-mali.apk` |
+| GPU | Snapdragon (Adreno 6xx, 7xx, 8xx) | Older Snapdragon (Adreno 6xx) | MediaTek Dimensity, Exynos, Tensor (Arm Mali / Immortalis) |
+| Android | 13 or newer | 10 or newer | 10 or newer |
+| RAM | 8 GB+ for Switch 1, 12 GB+ for Switch 2 | 3 to 6 GB | 8 GB+ for Switch 1, 12 GB+ for Switch 2 |
+| Switch 1 games | Yes | Yes | Yes, with the engine made for Mali GPUs |
+| Switch 2 games | Yes (Asterwake engine) | No | Yes, experimental (Asterwake engine with Mali shadow buffers) |
+| GPU drivers included | Turnip 944ddb8 | Turnip Autotuner and Turnip 944ddb8 (Adreno 610 and up) | The phone's own driver |
+| RAM defaults | The game's profile | RAM saver on, smaller image blocks, softer textures | RAM saver on, smaller image blocks |
+| Recommended for | Recent Snapdragon phones and handhelds (e.g. AYN Thor, Snapdragon 8 Gen 2 / 8 Elite, Poco F5) | Old or low-RAM Snapdragon phones (e.g. Redmi Note 8) | Phones with a Mali or Immortalis GPU |
+
+Not sure? A Snapdragon phone from the last few years takes **Standard**; a Snapdragon phone with 6 GB of RAM or less takes **Legacy**;
+anything with a Mali or Immortalis GPU takes **Mali**.
+
 ## What you need
 
-- An Android 13+ phone or handheld, ideally with a Snapdragon (Adreno) GPU; 12 GB of RAM or more for Switch 2 games.
+- A phone or handheld that matches one of the flavours above (Android 13+ for Standard, Android 10+ for Legacy and Mali).
 - Your own dump of the game: a folder (`base/`, `updates/`, `dlc/`) or an NSP made from your own console.
 - For Switch 1 games, the keys and firmware dumped from your own console.
 
@@ -218,6 +237,9 @@ The app tells you if your dump is another version.
 
 Cherry Native exists thanks to these projects and the people behind them:
 
+- **[Asterwake](https://github.com/Link-248/asterwake)** by its developers: the Switch 2 engine (1.0.13) in Standard and Mali, and the RAM saver, image memory,
+  texture and pipeline-cache work ported into the Switch 1 engine of all three flavours (GPL-3.0).
+- **MaliPeanutGPT** by its developers: the Switch 1 engine for Mali GPUs in the Mali flavour.
 - **[Banana Native](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative)** by moceure and its contributors: the Switch 2 side.
 - **[Peanuts Native](https://github.com/igawa6/peanuts-native)** by igawa6 and its contributors: the Switch 1 side and much of the interface.
 - **[nxnative](https://github.com/seedds/nxnative)** by seedds: the base both projects are built on, and everything it credits.

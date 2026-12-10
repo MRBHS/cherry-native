@@ -58,6 +58,18 @@ def find(img):
     return off, reg, why
 
 
+def outlined(stores=1, base=VAR, reserve=PLT):
+    helper = 0x2000
+    startup = [lambda a: ADRP(19, a, VAR + 8), ADDI(19, 19, (VAR + 8) & 0xfff), LDRX(8, 19),
+               ADDI(9, 8, 4095), 0xf100011f, MOV_X8_62GB, 0x9274cd29, 0x9a890108, STRX(8, 19), lambda a: bl(a, helper)]
+    img = image(startup * stores + [RET])
+    put(img, 0x2800, bl(0x2800, helper))   # another caller outside startup
+    body = [0xa9bf7bfd, ADDI(29, 31, 0), lambda a: ADRP(0, a, base), ADDI(0, 0, base & 0xfff),
+            LDRX(8, 0, 1), ADDI(8, 8, 4095), 0x9274cd01, STRX(1, 0, 1), lambda a: bl(a, reserve), 0xa8c17bfd, RET]
+    put(img, helper, *at(helper, body))
+    return img
+
+
 class FindTest(unittest.TestCase):
     def test_csel_form(self):
         off, reg, why = find(image(csel()))
@@ -66,6 +78,20 @@ class FindTest(unittest.TestCase):
     def test_flag_form_stores_x8(self):
         off, reg, why = find(image(flag()))
         self.assertEqual((off, reg), (ENGINE + 28, 8), why)
+
+    def test_outlined_reservation_gates_the_startup_store(self):
+        off, reg, mov, why = ue_region.find(bytes(outlined()), TEXT, RO, DATA)
+        self.assertEqual((off, reg, mov), (ENGINE + 32, 8, None), why)
+
+    def test_outlined_reservation_requires_one_startup_store(self):
+        off, _, why = find(outlined(stores=2))
+        self.assertIsNone(off)
+        self.assertIn('2 reservations', why)
+
+    def test_outlined_reservation_requires_same_global_and_import(self):
+        for kwargs in ({'base': VAR + 0x1000}, {'reserve': PLT + 16}):
+            with self.subTest(kwargs=kwargs):
+                self.assertIsNone(find(outlined(**kwargs))[0])
 
     def test_engine_function_called_by_nninit(self):
         # Unreal Engine 4.18 (DRAGON QUEST XI S): nninitStartup calls the engine's function; x0 through mov x0, x19

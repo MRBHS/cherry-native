@@ -148,32 +148,21 @@ def frame_step(ctx):
     site = 0x3b4f074
     fs_site(site, 'e00314aa')   # mov x0,x20
     start = here(); emit(ADRP(16, here(), FS_STATE_OFF))
-    # EVOLVED: 273 — FRAME_STEP_120 (the idea of seedds/nxnative 5fc927d5ed, rewritten for this stub): the step may be in ticks of 1/120 s (state +0x48 = 120, written by
-    # the loader for a stub that declares the capability; 0 = vsyncs of 1/60 s). The fps the game takes is then 120 / step (3 ticks: 40, so its own ratio 60 / fps is 1.5,
-    # game time = real time at 25 ms frames) and the controller's interval the vsyncs that hold it, rounded up ((ticks + 1) / 2). +0x30 counts the units stepped
     for w in (0xb9400211,   # ldr w17,[x16]           target fps (float bits; 0 = off)
-              0x34000231,   # cbz w17,orig (+17)
-              0xb9402211,   # ldr w17,[x16,#0x20]     step (vsyncs, or ticks of 1/120 s)
-              0x340001f1,   # cbz w17,orig (+15)      not decided yet
-              0xb9404a09,   # ldr w9,[x16,#0x48]      the step's unit: 120 = ticks, 0 = vsyncs
-              0x35000089,   # cbnz w9,ticks (+4)
-              0xb9004a91,   # str w17,[x20,#0x48]     the controller's interval = the step
+              0x34000151,   # cbz w17,orig (+10)
+              0xb9402211,   # ldr w17,[x16,#0x20]     step in vsyncs
+              0x34000111,   # cbz w17,orig (+8)       not decided yet
+              0xb9004a91,   # str w17,[x20,#0x48]     the controller's interval
               0x52800789,   # mov w9,#60
-              0x14000005,   # b fps (+5)
-              0x11000629,   # ticks: add w9,w17,#1
-              0x53017d29,   # lsr w9,w9,#1            vsyncs that hold the ticks, rounded up
-              0xb9004a89,   # str w9,[x20,#0x48]      the controller's interval
-              0x52800f09,   # mov w9,#120
-              0x1ad10929,   # fps: udiv w9,w9,w17     60 / vsyncs, or 120 / ticks
+              0x1ad10929,   # udiv w9,w9,w17
               0xb9005a89,   # str w9,[x20,#0x58]      its fps, which setFrameRate takes
               0xf9401a09,   # ldr x9,[x16,#0x30]
               0x8b314129,   # add x9,x9,w17,uxtw
-              0xf9001a09,   # str x9,[x16,#0x30]      units stepped
+              0xf9001a09,   # str x9,[x16,#0x30]      vsyncs stepped
               0xaa1403e0):  # orig: mov x0,x20
         emit(w)
     emit(B(here(), site + 4))
-    fs_put(site, [B(site, start)], "frame step: the frame-rate controller's interval and fps follow the host's step in vsyncs or ticks of 1/120 s (state page target fps; 0 = the game's own choice)")
-    ctx.capabilities.add('FRAME_STEP_120')   # EVOLVED: 273 — the loader writes the unit (120) at state +0x48: 40 fps on a 120 Hz panel
+    fs_put(site, [B(site, start)], "frame step: the frame-rate controller's interval and fps follow the host's vsyncs (state page target fps; 0 = the game's own choice)")
     if ctx.build_id in (None, 'e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348000000000000000000000000'):
         lichii_options(ctx)
 

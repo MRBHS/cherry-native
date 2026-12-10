@@ -11,7 +11,7 @@
 // Job file: "DMOJ", u32 count, then per record u32 compressed length, u32 raw length and the compressed bytes. Output: "DMOR", u32 count, then per record u32 decoded length
 // (0 = failed) and the decoded bytes.
 #include "hle.h"
-#include <unistd.h>
+#include "oodle_stream.h"
 
 // OodleLZ_Decompress is found in main by the name its profiler scope passes: the one function whose code takes the address of the NUL-terminated string "OodleLZ_Decompress" (adrp + add),
 // with its start from the module's .eh_frame_hdr. The string belongs to the Oodle library itself, so the rule holds whatever the engine: Octopath Traveler 0 1.0.5 (Unreal) main+0x4f77e10,
@@ -173,13 +173,6 @@ void dm_oodle_job_maybe(void) {
     fflush(stderr); _exit(bad ? 1 : 0);
 }
 
-static int read_all(int fd, void *p, size_t n) {
-    for (uint8_t *q = p; n; ) { ssize_t k = read(fd, q, n); if (k <= 0) return 0; q += k; n -= (size_t)k; }
-    return 1;
-}
-static void write_all(int fd, const void *p, size_t n) {
-    for (const uint8_t *q = p; n; ) { ssize_t k = write(fd, q, n); if (k <= 0) die("DM_OODLE_SERVE: answer write failed"); q += k; n -= (size_t)k; }
-}
 // Called twice: before the SDK starts (late = 0) and after nninitStartup and the module constructors, where the job runs (late = 1). Oodle is served at the first: it takes its work memory from the
 // host. LZ5 at the second: LZ5_decompress_safe takes 512 KB of work memory from the game's malloc on every call, a StandardAllocator that nninitStartup sets up (DRAGON QUEST XI S main+0x4530440),
 // and returns -1 before that
@@ -193,16 +186,18 @@ void dm_oodle_serve_maybe(int late) {
     LOG("DM_OODLE_SERVE: %s at main+%#llx, requests on stdin", g_dec.name, (unsigned long long)g_dec.off);
     for (;;) {
         uint64_t hdr[2];
-        if (!read_all(0, hdr, sizeof hdr)) break;
+        int header = oodle_read_all(0, hdr, sizeof hdr);
+        if (header == 0) break;
+        if (header < 0) die("DM_OODLE_SERVE: incomplete request header");
         if (hdr[0] > (1ull << 32) || hdr[1] > (1ull << 32)) die("DM_OODLE_SERVE: request too large (%#llx → %#llx)", (unsigned long long)hdr[0], (unsigned long long)hdr[1]);
         if (hdr[0] > comp_cap) { free(comp); comp_cap = hdr[0]; if (!(comp = malloc(comp_cap))) die("DM_OODLE_SERVE: input buffer"); }
         if (hdr[1] + SLACK > raw_cap) { free(raw); raw_cap = hdr[1] + SLACK; if (!(raw = malloc(raw_cap))) die("DM_OODLE_SERVE: output buffer"); }
-        if (!read_all(0, comp, hdr[0])) die("DM_OODLE_SERVE: request cut short");
+        if (oodle_read_all(0, comp, hdr[0]) != 1) die("DM_OODLE_SERVE: request cut short");
         int64_t got = dec_run(comp, (int64_t)hdr[0], raw, (int64_t)hdr[1], scratch, (int64_t)scratch_n);
         uint64_t out = got == (int64_t)hdr[1] ? (uint64_t)got : 0;
         if (!out && hdr[1] && bad++ < 8) LOG("[RED] DM_OODLE_SERVE: request %llu (%llu → %llu bytes) failed (decoder returned %lld)", (unsigned long long)n, (unsigned long long)hdr[0], (unsigned long long)hdr[1], (long long)got);
-        write_all(1, &out, sizeof out);
-        if (out) write_all(1, raw, out);
+        if (oodle_write_all(1, &out, sizeof out) < 0 || oodle_write_all(1, raw, out) < 0)
+            die("DM_OODLE_SERVE: answer write failed");
         n++;
     }
     LOG("DM_OODLE_SERVE: %llu requests, %llu failed", (unsigned long long)n, (unsigned long long)bad);

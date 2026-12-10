@@ -1,5 +1,13 @@
 // The Vulkan shader library reader (vka_shlib.h). Every offset in the file is checked once at open, so lookups afterwards index the tables without further checks
 #include "vka_shlib.h"
+#include <stdatomic.h>
+#ifdef NX_PROFILE_EDITS
+#include "plat/plat.h"
+#include "../../host/dm.h"   // LOG_ON (log groups)
+#include "vka_profile_edits.h"
+extern const uint8_t nx_shader_edits[], nx_shader_edits_end[];
+extern const uint8_t nx_shader_edits_optional[], nx_shader_edits_optional_end[];
+#endif
 #include "vka_abi_compat.h"
 #include <fcntl.h>
 #include <stdarg.h>
@@ -75,6 +83,7 @@ int vka_shlib_open(vka_shlib *L, const char *path, const char *chain, const char
     if (p == MAP_FAILED) return fail(err, errn, "%s: mmap failed", path);
     if (!vka_shlib_check(L, p, (size_t)st.st_size, chain, vk_chain, game, abi, err, errn)) { munmap(p, (size_t)st.st_size); return 0; }
     L->mapped = 1;
+    L->hash = calloc(L->h->entry_count, sizeof *L->hash);
     return 1;
 }
 int vka_shlib_empty(vka_shlib *L, dmsh_vk_header *h, const char *chain, const char *vk_chain, const char *game, const char *abi, uint16_t sg, uint16_t sa, char *err, size_t errn) {
@@ -115,6 +124,7 @@ int vka_shlib_extract(vka_shlib *out, const vka_shlib *L, const dmsh_vk_entry *e
     return 1;
 }
 void vka_shlib_close(vka_shlib *L) {
+    free(L->hash);
     if (L->mapped == 2 && L->base) free((void *)L->base);
     else if (L->mapped && L->base) munmap((void *)L->base, L->size);
     memset(L, 0, sizeof *L);
@@ -139,6 +149,11 @@ static uint64_t eh_mix(const void *p, size_t n, uint64_t h) {   // 8 bytes a ste
     return h;
 }
 uint64_t vka_shlib_entry_hash(const vka_shlib *L, const dmsh_vk_entry *e) {
+    _Atomic uint64_t *cached = L->hash ? &L->hash[e - L->ent] : NULL;
+    if (cached) {
+        uint64_t h = atomic_load_explicit(cached, memory_order_relaxed);
+        if (h) return h;
+    }
     dmsh_vk_entry z = *e; z.mod = 0; z.bind = 0; z.c1_off = 0; z.c1_off_hi = 0;
     uint64_t h = eh_mix("DMVKPC1", 8, 1469598103934665603ull);
     h = eh_mix(&z, sizeof z, h);
@@ -150,7 +165,9 @@ uint64_t vka_shlib_entry_hash(const vka_shlib *L, const dmsh_vk_entry *e) {
         h = eh_mix(&m, sizeof m, h); h = eh_mix(src, m.stored, h);
     }
     h ^= h >> 32;
-    return h ? h : 1;
+    if (!h) h = 1;
+    if (cached) atomic_store_explicit(cached, h, memory_order_relaxed);
+    return h;
 }
 const dmsh_vk_module *vka_shlib_module(const vka_shlib *L, const dmsh_vk_entry *e, int variant) {
     for (unsigned i = 0; i < e->mod_count; i++) if (L->mod[e->mod + i].variant == variant) return &L->mod[e->mod + i];
@@ -183,6 +200,28 @@ static uint32_t *spv_override(uint32_t *w, size_t *nb) {   // DM_VK_SPV_OVERRIDE
     return w;
 }
 
+// The device's subgroup operations (VkSubgroupFeatureFlags) once vka_dev.c knows them; until then (and in the tools) every edit applies
+static _Atomic int64_t g_sg_ops = -1;
+void vka_shlib_device_subgroup_ops(uint32_t ops) { atomic_store(&g_sg_ops, (int64_t)ops); }
+#ifdef NX_PROFILE_EDITS
+// A profile edit is validated on the driver it was measured with. One that declares a subgroup capability the device lacks is not applied: the subgroup-redux edits
+// (task 99280b7b8aae78df, prepass mesh 65a079a285d693a0, colour mesh eb021183bf9b0092 and their kin) declare GroupNonUniformClustered, which Turnip reports (0x6ff)
+// and Qualcomm's 512.676 on the Adreno 740 does not (0xbf); its compiler crashed in libllvm-qgl.so right after two of them were applied (2026-11-25). Returns the
+// capability refused, or 0 when the module may go to this device
+static uint32_t edit_needs_missing(const uint32_t *w, size_t nb) {
+    int64_t ops = atomic_load(&g_sg_ops);
+    if (ops < 0) return 0;
+    static const struct { uint32_t cap, bit; } need[] = {{61, 0x1}, {62, 0x2}, {63, 0x4}, {64, 0x8}, {65, 0x10}, {66, 0x20}, {67, 0x40}, {68, 0x80}};
+    for (size_t i = 5, nw = nb / 4; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || i + len > nw || op != 17) break;   // the capabilities lead the module
+        if (len == 2) for (size_t k = 0; k < sizeof need / sizeof need[0]; k++) if (w[i + 1] == need[k].cap && !((uint64_t)ops & need[k].bit)) return need[k].cap;
+        i += len;
+    }
+    return 0;
+}
+#endif
+
 uint32_t *vka_shlib_spirv(const vka_shlib *L, const dmsh_vk_module *m, size_t *nbytes, char *err, size_t errn) {
     uint32_t *w = malloc(m->size);
     if (!w) { fail(err, errn, "%u bytes for a module", m->size); return NULL; }
@@ -193,7 +232,31 @@ uint32_t *vka_shlib_spirv(const vka_shlib *L, const dmsh_vk_module *m, size_t *n
         if (ZSTD_isError(r) || r != m->size) { fail(err, errn, "zstd: %s (%zu of %u bytes)", ZSTD_isError(r) ? ZSTD_getErrorName(r) : "short frame", ZSTD_isError(r) ? 0 : r, m->size); free(w); return NULL; }
     }
     if (w[0] != 0x07230203u) { fail(err, errn, "not SPIR-V (first word %#x)", w[0]); free(w); return NULL; }
-    size_t nb = m->size; w = spv_override(w, &nb);
+    size_t nb = m->size;
+#ifdef NX_PROFILE_EDITS
+    const char *enable = getenv("DM_VK_PROFILE_EDITS");
+    if (enable && !strcmp(enable, "1")) {
+        uint32_t *edited = vka_profile_edit(nx_shader_edits, (uintptr_t)nx_shader_edits_end - (uintptr_t)nx_shader_edits, w, nb, &nb, plat_sha256);
+#ifdef NX_PROFILE_EDITS_OPTIONAL
+        // ponytail: a module gets one edit, from the main table or else this one; chain them if a module ever needs both
+        const char *optional = getenv("DM_VK_PROFILE_EDITS_OPTIONAL");
+        if (!edited && !(optional && !strcmp(optional, "0")))
+            edited = vka_profile_edit(nx_shader_edits_optional, (uintptr_t)nx_shader_edits_optional_end - (uintptr_t)nx_shader_edits_optional, w, nb, &nb, plat_sha256);
+#endif
+        uint32_t missing = edited ? edit_needs_missing(edited, nb) : 0;
+        if (missing) {
+            static _Atomic int nmiss;
+            if (atomic_fetch_add(&nmiss, 1) < 8)
+                fprintf(stderr, "[dm] [RED] shader optimization not applied (%u -> %zu bytes): it declares subgroup capability %u, which this device does not report; the module is used as translated\n", m->size, nb, missing);
+            free(edited); edited = NULL; nb = m->size;
+        }
+        if (edited) {
+            free(w); w = edited;
+            if (LOG_ON(shader)) fprintf(stderr, "[dm] validated shader optimization applied (%u -> %zu bytes)\n", m->size, nb);
+        }
+    }
+#endif
+    w = spv_override(w, &nb);
     if (nbytes) *nbytes = nb;
     return w;
 }

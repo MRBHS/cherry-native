@@ -13,23 +13,42 @@ typedef struct vka_memu_sh {
     int state;                       // 1 usable, -1 refused (logged once)
     vka_memu_layout L;
     uint32_t nsb;                    // its storage buffer descriptors (with the emulation's two: within maxPerStageDescriptorStorageBuffers)
-    dmsh_vk_entry ce, ve;            // the entries of its compute form (the stage compute) and of its vertex shader (no binding)
-    struct vka_shader *cs[2], *vs;
+    dmsh_vk_entry ve[2];             // vertex shader entries by vertex order
+    struct vka_shader *cs[2][2], *vs[2];   // by GL depth, then vertex order (DM_VK_MESH_EMU_SOA: 1 component-major); the vertex shaders by vertex order
 } vka_memu_sh;
 #define VKA_MEMU_KEY_CS 0x4d454d555f43535full   // a compute form's key: the shader's key XOR this (XOR VKA_MEMU_KEY_GL for GL depth): no library key
 #define VKA_MEMU_KEY_GL 0x00000000474c3130ull
 #define VKA_MEMU_KEY_VS 0x4d454d555f56535full
+#define VKA_MEMU_KEY_SOA 0x0000000000534f41ull   // XORed into a mesh shader's compute form and vertex shader made component-major (vka_memu_spv.h vka_memu_vword)
+// The derived forms by key tag: the compute form (GL depth 0, 1) and the vertex shader, each vertex-major, then component-major (prewarm: vka_memu_by_key, vka_pwshader.inc)
+#define VKA_MEMU_NTAG 6
+// (form i: i % 3 is 0 compute, 1 compute with GL depth, 2 vertex shader; i / 3 the vertex order)
+static inline int vka_memu_tag_vs(int i) { return i % 3 == 2; }
+static inline int vka_memu_tag_gl(int i) { return i % 3 == 1; }
+static inline int vka_memu_tag_soa(int i) { return i >= 3; }
+static inline uint64_t vka_memu_tag(int i) {
+    return (vka_memu_tag_vs(i) ? VKA_MEMU_KEY_VS : VKA_MEMU_KEY_CS ^ (vka_memu_tag_gl(i) ? VKA_MEMU_KEY_GL : 0)) ^ (vka_memu_tag_soa(i) ? VKA_MEMU_KEY_SOA : 0);
+}
 vka_memu_sh *vka_memu_of(struct vka_shader *s);                 // NULL: s cannot be drawn through compute (logged)
-struct vka_shader *vka_memu_cs_of(struct vka_shader *s, int gl); // its compute form, NULL = not made (logged)
-struct vka_shader *vka_memu_vs_of(struct vka_shader *s);         // its vertex shader (a mesh shader's), NULL = not made
+struct vka_shader *vka_memu_cs_of(struct vka_shader *s, int gl, int soa);   // its compute form (soa: component-major, a mesh shader's only), NULL = not made (logged)
+struct vka_lyh;
+struct vka_shader *vka_memu_parent_open(uint64_t key, struct vka_lyh **held);
+void vka_memu_parent_close(struct vka_shader *s, struct vka_lyh *held);
+unsigned vka_memu_orders(struct vka_shader *s);   // feasible arena orders for prediction (bit 0 vertex-major, bit 1 component-major)
+struct vka_shader *vka_memu_trial_cs(struct vka_shader *s, int form);   // private to one prediction
+void vka_memu_free_cs(struct vka_shader *s);
+struct vka_shader *vka_memu_vs_of(struct vka_shader *s, int soa);         // its vertex shader (a mesh shader's), NULL = not made
 struct vka_shader *vka_memu_by_key(uint64_t key);                // a compute form or vertex shader by its key (the prewarm list), NULL = none
 // 0 when the generated vertex shader vs (vka_memu_vs_of) leaves an input of pixel shader fs unwritten, a pipeline Vulkan does not allow (VUID-RuntimeSpirv-OpEntryPoint-08743;
 // Qualcomm's driver answers VK_ERROR_UNKNOWN): no mesh draw pairs them, so a prewarm record of the pair is stale (vka_pso.c). 1 otherwise, or when it cannot tell
 int vka_memu_vs_feeds(struct vka_shader *vs, struct vka_shader *fs);
 // The arena of the submission being recorded (acquired at its first emulated draw: its control words cleared in cb), the records of a batch, the helper passes
 int vka_memu_arena(VkCommandBuffer cb, VkBuffer *buf, VkBuffer *ctl, uint32_t *cap_words);   // 0 = none (logged), 2 = taken now (its control words cleared), 1 = the submission's
-int vka_memu_batch_cap(void);                                   // the most mesh draws a batch takes now (vka_exec.c memu_walk; 128 unless a batch outgrew the arena)
+int vka_memu_batch_cap(void);                                    // the most mesh draws a batch takes now (vka_exec.c memu_walk; 128 unless a batch outgrew the arena's limit)
+const volatile uint32_t *vka_memu_prof_word(VkDeviceSize *off);   // DM_VK_GPUPROF: a control buffer word for a record's count (vka_memu.c), NULL none
 void vka_memu_retire(uint64_t fence);                            // the arena used since the last call belongs to the submission of fence
 int vka_memu_helpers(VkPipeline *setup, VkPipeline *dist, VkPipelineLayout *layout);   // the setup and distribution pipelines, their layout (push descriptors: records, control, arena)
+int vka_memu_occ_pipe(VkPipeline *pipe, VkPipelineLayout *layout);   // the occlusion test's depth pyramid pipeline and layout (push descriptors: depth image, levels), 0 = none (logged)
 void vka_memu_stats(char *b, size_t n);                          // the replay's statistics line part
 extern uint64_t vka_memu_n_batches, vka_memu_n_draws, vka_memu_n_splits, vka_memu_n_skip;
+void vka_memu_bench(void);                                       // DM_VK_MEMU_BENCH: the compute benchmark (vka_memu.c), run once by vka_init

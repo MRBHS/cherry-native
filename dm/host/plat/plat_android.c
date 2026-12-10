@@ -117,7 +117,7 @@ void *plat_mem_reserve(size_t size) {
         if ((uint8_t *)p > raw) munmap(raw, (size_t)((uint8_t *)p - raw));
         munmap((uint8_t *)p + size, (size_t)(raw + GUEST_ALIGN - (uint8_t *)p));
         LOG("[RED] guest block: no room at a fixed address below %#llx; the kernel gave %p", GUEST_VA_END, p);
-    } else if (at != want) LOG("guest block: %#llx was taken, reserved at %#llx", (unsigned long long)want, (unsigned long long)at);
+    } else if (at != want) LOGQ(mem, "guest block: %#llx was taken, reserved at %#llx", (unsigned long long)want, (unsigned long long)at);
     if ((uint64_t)(uintptr_t)p + size > GUEST_VA_END) LOG("[RED] guest block %p+%#zx ends above %#llx (the 39-bit user space)", p, size, GUEST_VA_END);
     plat_mem_name_guest(p, size);
     { int mx; (void)plat_maps_count(&mx); }   // the limit's value (or why it could not be read) goes to the log at boot
@@ -247,24 +247,6 @@ void plat_thread_stack(uint64_t *top, uint64_t *size) {
     *top = (uint64_t)(uintptr_t)lo + n; *size = n;
 }
 
-// The end of the user address space: arm64 Linux gives a process 39 or 48 bits (the kernel's VA_BITS), and Bionic exports no constant for it. The stack and the
-// top-down mmap area sit just under that end, so the smallest power of two above the highest mapping in /proc/self/maps is the limit. Read once
-uint64_t plat_va_limit(void) {
-    static _Atomic uint64_t lim;
-    uint64_t v = atomic_load_explicit(&lim, memory_order_relaxed);
-    if (v) return v;
-    uint64_t top = 0; char line[512];
-    FILE *f = fopen("/proc/self/maps", "re");
-    if (f) {
-        while (fgets(line, sizeof line, f)) { unsigned long long lo, hi; if (sscanf(line, "%llx-%llx", &lo, &hi) == 2 && hi > top) top = hi; }
-        fclose(f);
-    }
-    v = top > (1ull << 39) ? 1ull << 48 : 1ull << 39;   // (nothing read: the smaller one, which every arm64 kernel has)
-    while (v < top && v < (1ull << 52)) v <<= 1;
-    atomic_store_explicit(&lim, v, memory_order_relaxed);
-    return v;
-}
-
 // Suspension without ptrace: a real-time signal stops the thread in its handler, which saves the registers from its ucontext and waits on a futex until the resume. One thread at a time
 // (the dumps stop threads one by one). The handler runs on the thread's signal stack (SA_ONSTACK): Linux has no red zone, and the rewritten guest code parks registers below sp
 static struct { pthread_mutex_t mu; _Atomic int state; _Atomic pid_t tid; plat_regs_t regs; } g_susp = {PTHREAD_MUTEX_INITIALIZER, 0, 0, {{0}}};
@@ -364,14 +346,22 @@ void plat_sem_signal(plat_sem_t *s) { sem_post(&s->s); }
 int plat_sem_wait_ns(plat_sem_t *s, int64_t ns) {
     if (ns < 0) { while (sem_wait(&s->s)) if (errno != EINTR) return -1; return 0; }
     uint64_t dl = plat_clock_ns(CLOCK_MONOTONIC) + (uint64_t)ns; struct timespec ts = {(time_t)(dl / 1000000000ull), (long)(dl % 1000000000ull)};
+#if __ANDROID_API__ >= 30
     while (sem_clockwait(&s->s, CLOCK_MONOTONIC, &ts)) if (errno != EINTR) return -1;
+#else   // Android 10 (the Mali and Legacy builds): bionic's monotonic forms from API 28
+    while (sem_timedwait_monotonic_np(&s->s, &ts)) if (errno != EINTR) return -1;
+#endif
     return 0;
 }
 void plat_sem_destroy(plat_sem_t *s) { if (s) { sem_destroy(&s->s); free(s); } }
 int plat_cond_timedwait_rel(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *rel) {
     uint64_t dl = plat_clock_ns(CLOCK_MONOTONIC) + (uint64_t)rel->tv_sec * 1000000000ull + (uint64_t)rel->tv_nsec;
     struct timespec ts = {(time_t)(dl / 1000000000ull), (long)(dl % 1000000000ull)};
+#if __ANDROID_API__ >= 30
     return pthread_cond_clockwait(cv, mu, CLOCK_MONOTONIC, &ts);
+#else
+    return pthread_cond_timedwait_monotonic_np(cv, mu, &ts);
+#endif
 }
 
 typedef struct qjob { void (*fn)(void *); void *ctx; struct qjob *next; } qjob;

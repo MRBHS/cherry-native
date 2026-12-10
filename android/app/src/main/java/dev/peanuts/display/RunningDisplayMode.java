@@ -8,7 +8,7 @@ import android.view.WindowManager;
 /** Platform mitigation for uneven 30 fps presentation observed in a high-refresh display mode; its cause remains open. */
 public final class RunningDisplayMode {
     public void update(Activity activity, String status, int frameGenerationEnabled) {
-        Display display = activity.getDisplay();
+        Display display = dev.nxnative.android.Compat.display(activity);
         int selected = 0;
         if (display != null) {
             Display.Mode current = display.getMode();
@@ -27,7 +27,7 @@ public final class RunningDisplayMode {
 
     /** Released while the game is paused or in the background; on a TV the 60 Hz request stays, so the TV does not switch its mode back and forth (each switch is a moment of black) */
     public void clear(Activity activity) {
-        Display display = activity.getDisplay();
+        Display display = dev.nxnative.android.Compat.display(activity);
         apply(activity, display == null || activity.isFinishing() ? 0 : tv(activity, display, null));
     }
 

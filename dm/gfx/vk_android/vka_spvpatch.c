@@ -257,9 +257,6 @@ static int is_annot(uint32_t op) { return op == OpDecorate || op == OpMemberDeco
 static int claim_pass(const uint32_t *w, size_t nw, uint32_t binding, const uint32_t *last, uint32_t *rec, vec_t *o, int *found, char *err, size_t errn) {
 #define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
     uint32_t bound = w[3], nb = bound;
-    // From SPIR-V 1.4 (a module vka_spv_no_int64 moved to 1.5) the claim buffer is a Block in the StorageBuffer class (BufferBlock is gone) and the entry point lists it and the
-    // guard variable (every global it uses); before, a BufferBlock in the Uniform class
-    const int v14 = w[1] >= 0x10400; const uint32_t scb = v14 ? SCStorageBuffer : SCUniform, blk = v14 ? 2u /* Block */ : DecBufferBlock;
     uint32_t *psc = calloc(bound, 4), *ty = calloc(bound, 4);   // psc[pointer type]: storage class + 1; ty[id]: the type of a pointer-valued id
     if (!psc || !ty) FAIL("out of memory");
     uint32_t t_bool = 0, t_u32 = 0, t_i32 = 0, p_in_i32 = 0, p_priv_bool = 0, p_uni_u32 = 0, main_fn = 0, prim_var = 0;
@@ -271,7 +268,7 @@ static int claim_pass(const uint32_t *w, size_t nw, uint32_t binding, const uint
         if (op == OpTypePointer && len >= 4) {
             if (w[i + 2] == SCInput && w[i + 3] && w[i + 3] == t_i32) p_in_i32 = w[i + 1];
             if (w[i + 2] == SCPrivate && w[i + 3] && w[i + 3] == t_bool) p_priv_bool = w[i + 1];
-            if (w[i + 2] == scb && w[i + 3] && w[i + 3] == t_u32) p_uni_u32 = w[i + 1];
+            if (w[i + 2] == SCUniform && w[i + 3] && w[i + 3] == t_u32) p_uni_u32 = w[i + 1];
         }
         else if ((op == OpVariable || op == OpAccessChain || op == OpInBoundsAccessChain || op == OpPtrAccessChain || op == OpInBoundsPtrAccessChain || op == OpConvertUToPtr ||
                   op == OpBitcast || op == OpCopyObject || op == OpImageTexelPointer || op == OpFunctionParameter) && len >= 3 && w[i + 2] < bound) ty[w[i + 2]] = w[i + 1];
@@ -297,13 +294,13 @@ static int claim_pass(const uint32_t *w, size_t nw, uint32_t binding, const uint
     uint32_t cur = 0, cur_orig = 0; int in_fn = 0, in_main_entry = 0;
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *in = w + i;
-        if (i == ep_at) {   // the PrimitiveId input joins the interface, and from 1.4 the claim buffer and the guard
-            size_t at = o->n;
-            if (!put_n(o, in, len) || (mk_prim && !put(o, prim_var)) || (v14 && (!put(o, cvar) || !put(o, gvar)))) FAIL("out of memory");
-            o->w[at] = (uint32_t)(o->n - at) << 16 | OpEntryPoint; i += len; continue;
+        if (i == ep_at && !mk_prim) { if (!put_n(o, in, len)) FAIL("out of memory"); i += len; continue; }
+        if (i == ep_at) {   // the PrimitiveId input joins the interface
+            if (!put(o, (len + 1) << 16 | OpEntryPoint) || !put_n(o, in + 1, len - 1) || !put(o, prim_var)) FAIL("out of memory");
+            i += len; continue;
         }
         if (i == first_annot) {
-            uint32_t x[] = {4u << 16 | OpDecorate, rta, DecArrayStride, 4, 3u << 16 | OpDecorate, st, blk, 5u << 16 | OpMemberDecorate, st, 0, DecOffset, 0,
+            uint32_t x[] = {4u << 16 | OpDecorate, rta, DecArrayStride, 4, 3u << 16 | OpDecorate, st, DecBufferBlock, 5u << 16 | OpMemberDecorate, st, 0, DecOffset, 0,
                             4u << 16 | OpDecorate, cvar, DecDescriptorSet, 0, 4u << 16 | OpDecorate, cvar, DecBinding, binding};
             if (!put_n(o, x, sizeof x / 4)) FAIL("out of memory");
             if (mk_prim) { uint32_t y[] = {4u << 16 | OpDecorate, mk_prim, DecBuiltIn, BIPrimitiveId}; if (!put_n(o, y, 4)) FAIL("out of memory"); }
@@ -313,10 +310,10 @@ static int claim_pass(const uint32_t *w, size_t nw, uint32_t binding, const uint
             if (mk_i32) { uint32_t x[] = {4u << 16 | OpTypeInt, mk_i32, 32, 1}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
             if (mk_pin) { uint32_t x[] = {4u << 16 | OpTypePointer, mk_pin, SCInput, t_i32}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
             if (mk_ppb) { uint32_t x[] = {4u << 16 | OpTypePointer, mk_ppb, SCPrivate, t_bool}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
-            if (mk_pu) { uint32_t x[] = {4u << 16 | OpTypePointer, mk_pu, scb, t_u32}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
+            if (mk_pu) { uint32_t x[] = {4u << 16 | OpTypePointer, mk_pu, SCUniform, t_u32}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
             if (mk_prim) { uint32_t x[] = {4u << 16 | OpVariable, p_in_i32, mk_prim, SCInput}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
-            uint32_t x[] = {3u << 16 | OpTypeRuntimeArray, rta, t_u32, 3u << 16 | OpTypeStruct, st, rta, 4u << 16 | OpTypePointer, pst, scb, st,
-                            4u << 16 | OpVariable, pst, cvar, scb, 4u << 16 | OpConstant, t_u32, c0, 0, 4u << 16 | OpConstant, t_u32, c1, 1,
+            uint32_t x[] = {3u << 16 | OpTypeRuntimeArray, rta, t_u32, 3u << 16 | OpTypeStruct, st, rta, 4u << 16 | OpTypePointer, pst, SCUniform, st,
+                            4u << 16 | OpVariable, pst, cvar, SCUniform, 4u << 16 | OpConstant, t_u32, c0, 0, 4u << 16 | OpConstant, t_u32, c1, 1,
                             4u << 16 | OpVariable, p_priv_bool, gvar, SCPrivate};
             if (!put_n(o, x, sizeof x / 4)) FAIL("out of memory");
         }
@@ -549,9 +546,9 @@ uint32_t *vka_spv_spec_freeze(const uint32_t *w, size_t nw, uint32_t spec_id, ui
 // and even an R32 float view may flush the bits that make a denormal or NaN. So for a pipeline that binds integer textures there, the module's UniformConstant image and
 // sampled image variables at set 0 bindings base + n (n in umask / smask) become images of uint / int sampled type, each read, fetch, sample or gather is bit-cast back to
 // the float vector the body expects and each texel written is the bit-cast of its float vector: the bits pass unchanged, as on the Switch. Taken: non-arrayed bindings of an
-// unknown-format float storage image, a float sampled image or a combined float image and sampler (not a depth image); any other use of them (a depth comparison, a sparse
+// unknown-format float storage image, a float sampled image or a combined float image and sampler (not a depth image), and fixed descriptor arrays of buffer textures of one numeric class; any other use of them (a depth comparison, a sparse
 // read, an atomic through a texel pointer, a copy, a call argument) refuses the module
-enum { OpConstantNull = 46, OpTypeImage = 25, OpTypeSampledImage = 27, OpSampledImage = 86, OpImageSampleImplicitLod = 87, OpImageSampleExplicitLod = 88,
+enum { OpConstantNull = 46, OpTypeImage = 25, OpTypeSampledImage = 27, OpTypeArray = 28, OpSampledImage = 86, OpImageSampleImplicitLod = 87, OpImageSampleExplicitLod = 88,
        OpImageSampleProjImplicitLod = 91, OpImageSampleProjExplicitLod = 92, OpImageFetch = 95, OpImageGather = 96, OpImageRead = 98, OpImage = 100,
        OpImageQuerySizeLod = 103, OpImageQuerySize = 104, OpImageQueryLod = 105, OpImageQueryLevels = 106, OpImageQuerySamples = 107, SCUniformConstant = 0 };
 static int texel_read_op(uint32_t op) {   // a read whose result is the texel vector (operand 3 the image or sampled image)
@@ -561,7 +558,7 @@ static int texel_read_op(uint32_t op) {   // a read whose result is the texel ve
 uint32_t *vka_spv_img_retype(const uint32_t *w, size_t nw, uint32_t base, uint64_t umask, uint64_t smask, size_t *out_nw, char *err, size_t errn) {
 #define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
     uint32_t *cls = NULL, *bind = NULL, *set = NULL, *ty = NULL, *rt = NULL, *ptee = NULL, *si_of = NULL, *limg = NULL; vec_t o = {0};
-    // cls[id]: 1 uint / 2 int (bit 4: a retyped variable, else a loaded image; bit 5: a sampled image); ty[id]: components of a float scalar / vector type; rt[id]: an id's
+    // cls[id]: 1 uint / 2 int (bit 4: a retyped variable, else a loaded image; bit 5: a sampled image, bit 6: a descriptor array variable); ty[id]: components of a float scalar / vector type; rt[id]: an id's
     // result type; si_of[id]: the image type of sampled image type id
     if (nw < 5 || w[0] != 0x07230203) { snprintf(err, errn, "not SPIR-V"); return NULL; }
     uint32_t bound = w[3];
@@ -595,22 +592,35 @@ uint32_t *vka_spv_img_retype(const uint32_t *w, size_t nw, uint32_t base, uint64
     // The variables to retype: set 0, binding base + n of a mask, a pointer to a float, non-arrayed, unknown-format storage image (Sampled 2), a float sampled image (Sampled 1)
     // or a sampled image type of one (a combined image and sampler)
     enum { MAXV = 64 };
-    uint32_t vid[MAXV], vimg[MAXV]; int nv = 0; uint64_t found = 0;
+    uint32_t vid[MAXV], vimg[MAXV], length[MAXV]; int nv = 0; uint64_t found = 0;
     for (size_t i = 5; i < first_fn;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
         if (op == OpVariable && len >= 4 && w[i + 3] == SCUniformConstant && w[i + 2] < bound && w[i + 1] < bound) {
             uint32_t id = w[i + 2], b = bind[id];
             if (set[id] == 0 && b >= base && b - base < 64 && ((umask | smask) >> (b - base) & 1)) {
-                uint32_t pt = ptee[w[i + 1]]; int comb = 0;
-                if (pt && pt < bound && si_of[pt]) { pt = si_of[pt]; comb = 1; }
-                int k = 0; while (k < nimg && img_id[k] != pt) k++;
-                if (k == nimg) FAIL("binding %u is not an image (or an array of them)", b);
+                uint32_t pt = ptee[w[i + 1]], count = 0;
+                int k, comb;
+                for (;;) {
+                    comb = pt < bound && si_of[pt];
+                    if (comb) pt = si_of[pt];
+                    for (k = 0; k < nimg && img_id[k] != pt; k++) {}
+                    if (k < nimg) break;
+                    if (count) FAIL("binding %u is not an array of images", b);
+                    for (size_t j = 5; j < first_fn; j += w[j] >> 16) {
+                        if (w[j] == ((4u << 16) | OpTypeArray) && w[j + 1] == pt) {
+                            pt = w[j + 2]; count = w[j + 3]; break;
+                        }
+                    }
+                    if (!count) FAIL("binding %u is not an image or a fixed descriptor array", b);
+                }
                 const uint32_t *f = img[k].f;   // sampled type, dim, depth, arrayed, ms, sampled, format
                 int storage = f[5] == 2 && f[6] == 0 && !comb, sampled = f[5] == 1 && f[2] != 1;
                 if (f[0] != t_f32 || !(storage || sampled)) FAIL("binding %u is not a float storage image of unknown format or a float texture", b);
+                if (count && f[1] != 5) FAIL("binding %u is an array of non-buffer images", b);
                 if (nv == MAXV) FAIL("too many images");
                 int c = umask >> (b - base) & 1 ? 0 : 1;
-                cls[id] = (uint32_t)(c + 1) | 16 | (comb ? 32 : 0); vid[nv] = id; vimg[nv++] = (uint32_t)k;
+                cls[id] = (uint32_t)(c + 1) | 16 | (comb ? 32 : 0) | (count ? 64 : 0);
+                limg[id] = (uint32_t)k + 1; length[nv] = count; vid[nv] = id; vimg[nv++] = (uint32_t)k;
                 found |= 1ull << (b - base);
             }
         }
@@ -654,15 +664,33 @@ uint32_t *vka_spv_img_retype(const uint32_t *w, size_t nw, uint32_t base, uint64
                 if (mk_ptwin[m][c]) { uint32_t x[4] = {4u << 16 | OpTypePointer, mk_ptwin[m][c], SCUniformConstant, twin[m][c]}; if (!put_n(&o, x, 4)) FAIL("out of memory"); }
                 if (mk_pstwin[m][c]) { uint32_t x[4] = {4u << 16 | OpTypePointer, mk_pstwin[m][c], SCUniformConstant, stwin[m][c]}; if (!put_n(&o, x, 4)) FAIL("out of memory"); }
             }
-            for (int k = 0; k < nv; k++) { int c = (cls[vid[k]] & 3) - 1; uint32_t x[4] = {4u << 16 | OpVariable, cls[vid[k]] & 32 ? pstwin[vimg[k]][c] : ptwin[vimg[k]][c], vid[k], SCUniformConstant};
-                                           if (!put_n(&o, x, 4)) FAIL("out of memory"); }
+            for (int k = 0; k < nv; k++) {
+                uint32_t v = vid[k], m = vimg[k], c = (cls[v] & 3) - 1;
+                uint32_t ptr = cls[v] & 32 ? pstwin[m][c] : ptwin[m][c];
+                if (length[k]) {
+                    uint32_t arr = nb++; ptr = nb++;
+                    uint32_t types[] = {4u << 16 | OpTypeArray, arr, cls[v] & 32 ? stwin[m][c] : twin[m][c], length[k],
+                                        4u << 16 | OpTypePointer, ptr, SCUniformConstant, arr};
+                    if (!put_n(&o, types, 8)) FAIL("out of memory");
+                }
+                uint32_t x[] = {4u << 16 | OpVariable, ptr, v, SCUniformConstant};
+                if (!put_n(&o, x, 4)) FAIL("out of memory");
+            }
         }
         if (op == OpVariable && len >= 4 && w[i + 2] < bound && cls[w[i + 2]] && i < first_fn) { i += len; continue; }   // re-emitted above
-        if (op == OpLoad && len >= 4 && w[i + 3] < bound && (cls[w[i + 3]] & 16) && w[i + 2] < bound) {
-            uint32_t v = w[i + 3], c = (cls[v] & 3) - 1; int k = 0; while (vid[k] != v) k++;
-            cls[w[i + 2]] = (c + 1) | (cls[v] & 32); limg[w[i + 2]] = vimg[k] + 1;
+        if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len == 5 && w[i + 3] < bound && (cls[w[i + 3]] & 64) && w[i + 2] < bound) {
+            uint32_t v = w[i + 3], dst = w[i + 2], c = (cls[v] & 3) - 1, m = limg[v] - 1;
+            limg[dst] = limg[v]; cls[dst] = cls[v] & ~64u;
             if (!put_n(&o, in, len)) FAIL("out of memory");
-            o.w[o.n - len + 1] = cls[v] & 32 ? stwin[vimg[k]][c] : twin[vimg[k]][c];
+            o.w[o.n - len + 1] = cls[v] & 32 ? pstwin[m][c] : ptwin[m][c];
+            i += len; continue;
+        }
+        if (op == OpLoad && len >= 4 && w[i + 3] < bound && (cls[w[i + 3]] & 16) && w[i + 2] < bound) {
+            uint32_t v = w[i + 3], c = (cls[v] & 3) - 1, m = limg[v] - 1;
+            if (cls[v] & 64) FAIL("load of a whole descriptor array");
+            cls[w[i + 2]] = (c + 1) | (cls[v] & 32); limg[w[i + 2]] = limg[v];
+            if (!put_n(&o, in, len)) FAIL("out of memory");
+            o.w[o.n - len + 1] = cls[v] & 32 ? stwin[m][c] : twin[m][c];
             i += len; continue;
         }
         if ((op == OpSampledImage || op == OpImage) && len >= 4 && w[i + 3] < bound && cls[w[i + 3]] && w[i + 2] < bound) {   // a texture and a sampler combined, or the image of a combined one
@@ -831,7 +859,7 @@ static int smod_open(spvmod_t *m, const uint32_t *w, size_t n) {
         if (op == OpFunction) break;
         // a type: its operands after the result; a variable or constant: its type, then the operands after the result (storage class; value)
         uint32_t r = 0, a[3] = {0};
-        if (op == OpTypeFloat || op == OpTypeInt || op == OpTypeVector || op == OpTypePointer || op == OpTypeArrayL || op == OpTypeStruct) {
+        if (len >= 2 && (op == OpTypeFloat || op == OpTypeInt || op == OpTypeVector || op == OpTypePointer || op == OpTypeArrayL || op == OpTypeStruct)) {
             r = w[i + 1]; for (int k = 0; k < 3; k++) a[k] = 2u + k < len ? w[i + 2 + k] : 0; }
         else if ((op == OpVariable || op == OpConstant) && len >= 4) { r = w[i + 2]; a[0] = w[i + 1]; a[1] = w[i + 3]; a[2] = len > 4 ? w[i + 4] : 0; }
         if (r && r < m->bound) { m->op[r] = op; m->a1[r] = a[0]; m->a2[r] = a[1]; m->a3[r] = a[2]; }
@@ -848,6 +876,40 @@ static uint32_t smod_sig(const spvmod_t *m, uint32_t t) {
     if (m->op[t] == OpTypeFloat && m->a1[t] == 32) return 1u << 4 | n;
     if (m->op[t] == OpTypeInt && m->a1[t] == 32) return (m->a2[t] ? 2u : 3u) << 4 | n;
     return 0;
+}
+void vka_spv_vin_arrays(const uint32_t *w, size_t nw, uint32_t *mask, uint64_t *types) {
+    spvmod_t m;
+    if (nw < 5 || w[3] > 0x3fffff) return;   // SPIR-V ID bound limit
+    if (!smod_open(&m, w, nw)) { smod_close(&m); return; }
+    for (size_t i = 5; i < nw; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op == OpFunction) break;
+        if (op != OpDecorate || len != 4 || w[i + 2] != DecLocation) continue;
+        uint32_t var = w[i + 1], loc = w[i + 3];
+        if (var >= m.bound || loc >= 32 || m.op[var] != OpVariable || m.a2[var] != SCInput) continue;
+        uint32_t ptr = m.a1[var];
+        if (ptr >= m.bound || m.op[ptr] != OpTypePointer) continue;
+        uint32_t type = m.a2[ptr];
+        if (type >= m.bound || m.op[type] != OpTypeArrayL) continue;
+
+        uint32_t count = 1;
+        for (unsigned depth = 0; type < m.bound && m.op[type] == OpTypeArrayL; depth++) {
+            uint32_t length = m.a2[type];
+            if (depth == 32 || length >= m.bound || m.op[length] != OpConstant) break;
+            uint32_t n = m.a2[length];
+            if (!n || n > (32 - loc) / count) break;
+            count *= n;
+            type = m.a1[type];
+        }
+        uint32_t sig = smod_sig(&m, type);
+        if (!sig) continue;
+        uint64_t kind = (sig >> 4) - 1;   // packed classes are float = 0, sint = 1, uint = 2
+        for (uint32_t l = loc; l < loc + count; l++) {
+            *mask |= 1u << l;
+            *types = (*types & ~(3ull << (2 * l))) | (kind << (2 * l));
+        }
+    }
+    smod_close(&m);
 }
 // The user Input or Output variables (sc) by Location: sig[loc] their type's signature (0 none, 0xff a location whose variable has another type or a Component)
 static void smod_io(const spvmod_t *m, uint32_t sc, uint8_t sig[32]) {
@@ -1440,613 +1502,498 @@ fail:
     return NULL;
 }
 
-// EVOLVED: 273 — DM_VK_OOT_CS_RETILE: erickmendes22/Swap2-Native@dbdc11c's two rewriters of Ocarina's 9e6b compute, taken whole (t_android_csretile)
-// Ocarina 9e6b... compute occupancy experiment. The observed 8x9x12 grid
-// and 8x4x4 local size launch 110,592 total invocations (two 64-lane waves
-// per group on Adreno). A 8x4x2 local size with 8x9x24 groups launches the
-// EXACT SAME global invocations with one wave per group, sometimes allowing
-// higher occupancy for register-heavy kernels.
-//
-// Never attempt this if the shader uses local/group indices, workgroup
-// storage, barriers or subgroup/atomic operations: their meaning depends on
-// workgroup shape. It must explicitly use GlobalInvocationId. The caller also
-// verifies the game's metadata reports zero shared memory and no subgroup
-// features. The original shader is kept as a fallback for other dispatches.
-int vka_spv_oot_cs_retile(uint32_t *w, size_t nw, char *why, size_t whylen) {
-#define RETILE_NO(msg) do { if (why && whylen) snprintf(why, whylen, "%s", msg); return 0; } while (0)
-    if (!w || nw < 6 || w[0] != 0x07230203u) RETILE_NO("not SPIR-V");
-    int compute = 0, global_id = 0;
-    size_t local_at = 0;
-    for (size_t i = 5; i < nw;) {
-        unsigned op = w[i] & 0xffffu, len = w[i] >> 16;
-        if (!len || i + len > nw) RETILE_NO("invalid instruction length");
-        if (op == 15 && len >= 3 && w[i + 1] == 5) compute = 1; // OpEntryPoint GLCompute
-        if (op == 16 && len >= 3 && w[i + 2] == 17) { // OpExecutionMode LocalSize
-            if (len != 6 || local_at || w[i + 3] != 8 || w[i + 4] != 4 || w[i + 5] != 4)
-                RETILE_NO("non-8x4x4 or multiple LocalSize modes");
-            local_at = i;
-        }
-        if (op == 331) RETILE_NO("spec-constant ExecutionModeId");
-        if (op == 71 && len >= 4 && w[i + 2] == 11) { // OpDecorate BuiltIn
-            // WorkgroupId/LocalInvocationId/NumWorkgroups and other builtins
-            // can depend on the original workgroup shape. All are refused.
-            if (w[i + 3] != 28) RETILE_NO("local/group-dependent builtin");
-            global_id = 1;
-        }
-        if (op == 72 && len >= 5 && w[i + 3] == 11)
-            RETILE_NO("struct/member builtin");
-        if (op == 59 && len >= 4 && w[i + 3] == 4)
-            RETILE_NO("workgroup storage variable");
-        if (op == 224 || op == 225 || (op >= 227 && op <= 243) ||
-            (op >= 259 && op <= 269) || (op >= 333 && op <= 370))
-            RETILE_NO("barrier, atomic or group operation");
-        i += len;
+// vka_spv_rawload: the 16-byte raw global memory loads of a shader read through the pool table entry kept last (docs/reference/shaders.md, Raw global memory loads one
+// block each on Turnip). The translator reads guest memory at an address the shader loaded from memory through a helper H(lo, hi): it finds the pool that holds the 64-bit
+// address in the pool table (a uniform or storage buffer of 8-word entries: start, end and delta as lo / hi pairs, a 2 MiB chunk hint, a spare word; entry 0's words 6
+// and 7 the sink's address), adds that entry's delta and loads through a physical pointer. vk_android_spv.py cache_raw_loads rewrites the helpers of one word at build
+// time; those of 16 bytes (a uvec4 load: words 1..3 stored to a Private array, word 0 returned) were left, and Mesa Turnip inlines each of their calls (61 in Ocarina of
+// Time's vertex shader b1f06157308e3b22) with its branches and its 13-step search loop, and its register allocator spills around every block.
+// Mode 1 adds G(lo, hi), which every call of H now calls: six Private words K0..K5 hold the start, end and delta of the entry H chose last (at first an empty entry:
+// start ~0, end 0); when the address lies in it G loads through its delta at once (no table read, one likely-taken branch), else it calls H and copies the entry H chose
+// (H's index variable L: table words 8L .. 8L+5) into K. Why this gives H's words exactly: H's own first decision is "the entry chosen last holds the address" (start <= a <
+// end on entry L), and then it stores L unchanged, loads through that entry's delta and writes the same Private words. K0..K5 are exactly that entry's six words, refreshed
+// after every call of H, which is the only place L changes (a module where anything else touches L, or writes the table, is refused), and H is now called only from G's
+// cold path; any other address goes through H itself. Mode 9 is a diagnostic with a wrong picture: every raw load (the wide helper's, and the one-word functions
+// cache_raw_loads made) reads the table's sink with no lookup, the bound of what a cheaper lookup can give. NULL with err empty: no wide helper, no call of it, or another
+// mode; NULL with err: a function that looks like a wide helper is refused (the module is then used as it is)
+enum { RL_SCFunction = 7, RL_CompositeExtract = 81, RL_IMul = 132, RL_LogicalOr = 166, RL_LogicalAnd = 167, RL_UGreaterThan = 172, RL_UGreaterThanEqual = 174,
+       RL_ULessThan = 176, RL_BitwiseAnd = 199, RL_EmitVertex = 218, RL_EndStreamPrimitive = 221, RL_ControlBarrier = 224, RL_MemoryBarrier = 225, RL_AtomicLoad = 227,
+       RL_AtomicXor = 242, RL_MAXST = 4, RL_MAXMEM = 4, RL_MAXPRIV = 32, RL_MAXEXT = 16, RL_MAXCAST = 8 };
+enum { RLC_FF0 = 9, RLC_ONES = 10, RLC_N = 11 };   // the uint constants G uses: 0..8 at their value, 0xff0, 0xffffffff
+#define RLI(n, op) ((uint32_t)(n) << 16 | (uint32_t)(op))
+#define RE(...) do { uint32_t x_[] = {__VA_ARGS__}; if (!put_n(o, x_, sizeof x_ / 4)) return 0; } while (0)
+typedef struct { const uint32_t *w; size_t nw, first_fn; uint32_t bound, *at; } rl_mod;   // at[id]: the word where id is defined (0: nowhere)
+typedef struct {   // the wide helper's facts: its function, types, physical pointer type and load, table, index variable, Private words and returned component
+    uint32_t fn, ftype, ret, pt[2], pptr, vty, mem[RL_MAXMEM], nmem, tb, tp, c0, l, lptr, a, nst, st_t[RL_MAXST], st_j[RL_MAXST], st_k[RL_MAXST], r;
+} rl_helper;
+typedef struct { uint32_t t_bool, u32, v2, u64, c[RLC_N], k[6]; } rl_ids;
+static uint32_t rl_w(const rl_mod *m, uint32_t id, uint32_t k) {   // word k of the instruction that defines id; 0 when there is none, or it is shorter
+    if (id >= m->bound || !m->at[id]) return 0;
+    const uint32_t *in = m->w + m->at[id]; return k < (in[0] >> 16) ? in[k] : 0;
+}
+static uint32_t rl_op(const rl_mod *m, uint32_t id) { return rl_w(m, id, 0) & 0xffff; }
+static int rl_i32(const rl_mod *m, uint32_t t) { return rl_op(m, t) == OpTypeInt && rl_w(m, t, 2) == 32; }
+static int rl_u32(const rl_mod *m, uint32_t t) { return rl_i32(m, t) && rl_w(m, t, 3) == 0; }
+static int rl_v4u(const rl_mod *m, uint32_t t) { return rl_op(m, t) == OpTypeVector && rl_w(m, t, 3) == 4 && rl_u32(m, rl_w(m, t, 2)); }
+static uint32_t rl_gvar(const rl_mod *m, uint32_t v) { return rl_op(m, v) == OpVariable && m->at[v] < m->first_fn ? rl_w(m, v, 3) : ~0u; }   // a module-level variable's storage class
+static uint32_t rl_pointee(const rl_mod *m, uint32_t pt, uint32_t sc) { return rl_op(m, pt) == OpTypePointer && rl_w(m, pt, 2) == sc ? rl_w(m, pt, 3) : 0; }
+static int rl_uses(const uint32_t *in, uint32_t id) {   // how many of a function body instruction's id operands are id
+    uint32_t op = in[0] & 0xffff, len = in[0] >> 16, n = 0;
+    for (uint32_t k = op == OpVariable ? 4 : no_result(op) ? 1 : 3; k < len; k++) n += in[k] == id && !pf_lit(op, k);
+    return (int)n;
+}
+static uint32_t rl_params(const rl_mod *m, size_t a, size_t e, uint32_t pt[2], size_t *body) {   // a function's parameter count, the first two's types, where its body starts
+    const uint32_t *w = m->w; size_t b = a + (w[a] >> 16); uint32_t np = 0;
+    for (; b < e && (w[b] & 0xffff) == OpFunctionParameter; b += w[b] >> 16) { if (np < 2) pt[np] = (w[b] >> 16) >= 3 ? w[b + 1] : 0; np++; }
+    *body = b; return np;
+}
+#define RFAIL(...) do { int k_ = snprintf(err, errn, "wide raw load helper %u: ", h->fn); if (k_ > 0 && (size_t)k_ < errn) snprintf(err + k_, errn - (size_t)k_, __VA_ARGS__); return -1; } while (0)
+// The function [a, e) as the wide helper: 0 not one (no physical uvec4 pointer, or not int (int, int)), 1 it is (h filled), -1 it looks like one and is refused (err)
+static int rl_analyse(const rl_mod *m, size_t a, size_t e, rl_helper *h, char *err, size_t errn) {
+    const uint32_t *w = m->w; int cand = 0, ncu = 0, nuse = 0, nch = 0, nret = 0; size_t body, cu = 0, ld = 0;
+    for (size_t i = a; i < e; i += w[i] >> 16)
+        if ((w[i] & 0xffff) == OpConvertUToPtr && (w[i] >> 16) >= 4 && rl_v4u(m, rl_pointee(m, w[i + 1], SCPhysicalStorageBuffer))) cand = 1;
+    if (!cand || (w[a] >> 16) < 5) return 0;
+    memset(h, 0, sizeof *h); h->fn = w[a + 2]; h->ret = w[a + 1]; h->ftype = w[a + 4];
+    // 1: int H(int lo, int hi), 32-bit, either signedness
+    if (rl_params(m, a, e, h->pt, &body) != 2 || !rl_i32(m, h->ret) || !rl_i32(m, h->pt[0]) || !rl_i32(m, h->pt[1])) return 0;
+    // 2: one physical pointer, to a uvec4, read by one load (its memory operands kept for G's loads)
+    for (size_t i = a; i < e; i += w[i] >> 16) if ((w[i] & 0xffff) == OpConvertUToPtr) { ncu++; cu = i; }
+    if (ncu != 1 || (w[cu] >> 16) < 4) RFAIL("%d physical pointers", ncu);
+    h->pptr = w[cu + 1]; uint32_t ptr = w[cu + 2];
+    for (size_t i = body; i < e; i += w[i] >> 16) { int u = rl_uses(w + i, ptr); if (u) { nuse += u; ld = i; } }
+    if (nuse != 1 || (w[ld] & 0xffff) != OpLoad || (w[ld] >> 16) < 4 || w[ld + 3] != ptr) RFAIL("its physical pointer is not read by one load");
+    h->vty = w[ld + 1]; uint32_t v = w[ld + 2]; h->nmem = (w[ld] >> 16) - 4;
+    if (h->nmem > RL_MAXMEM) RFAIL("%u words of memory operands", h->nmem);
+    memcpy(h->mem, w + ld + 4, h->nmem * 4);
+    // 3: nothing called, nothing written but Private / Function variables (directly or through one access chain), no barrier, emit or end of the invocation
+    for (size_t i = body; i < e; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op == OpFunctionCall || op == OpCopyMemory || op == OpCopyMemorySized || op == OpImageWrite || (op >= RL_AtomicLoad && op <= RL_AtomicXor) || op == RL_ControlBarrier
+            || op == RL_MemoryBarrier || op == OpKill || (op >= RL_EmitVertex && op <= RL_EndStreamPrimitive)) RFAIL("opcode %u", op);
+        if (op != OpStore) continue;
+        uint32_t p = len >= 3 ? w[i + 1] : 0;
+        if (rl_op(m, p) == OpAccessChain || rl_op(m, p) == OpInBoundsAccessChain) p = rl_w(m, p, 3);
+        uint32_t sc = rl_op(m, p) == OpVariable ? rl_w(m, p, 3) : ~0u;
+        if (sc != SCPrivate && sc != RL_SCFunction) RFAIL("a store to storage class %d", (int)sc);
     }
-    if (!compute || !global_id || !local_at) RETILE_NO("no GLCompute GlobalInvocationId or literal LocalSize");
-    w[local_at + 5] = 2; // z local = 2; caller doubles the dispatch z grid
-    if (why && whylen) snprintf(why, whylen, "retiled 8x4x4 -> 8x4x2");
+    // 4: the pool table read as [Tb, 0, word] with one uint pointer type, Tb the only Uniform / StorageBuffer variable it reads
+    for (size_t i = body; i < e; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if ((op != OpAccessChain && op != OpInBoundsAccessChain) || len < 4) continue;
+        uint32_t sc = rl_gvar(m, w[i + 3]);
+        if (sc != SCUniform && sc != SCStorageBuffer) continue;
+        if (!h->tb) { h->tb = w[i + 3]; h->tp = w[i + 1]; h->c0 = len >= 5 ? w[i + 4] : 0; }
+        if (op != OpAccessChain || len != 6 || w[i + 3] != h->tb || w[i + 1] != h->tp || rl_op(m, w[i + 4]) != OpConstant || rl_w(m, w[i + 4], 3) != 0)
+            RFAIL("a buffer read that is not [table, 0, word] of one table");
+        nch++;
+    }
+    if (nch < 6 || !rl_u32(m, rl_pointee(m, h->tp, rl_gvar(m, h->tb)))) RFAIL("%d table reads, or not of a uint", nch);
+    // 5: the index of the entry chosen last: the one module-level Private uint H both loads and stores, stored once
+    uint32_t pv[RL_MAXPRIV], pl[RL_MAXPRIV], ps[RL_MAXPRIV], npv = 0;
+    for (size_t i = body; i < e; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16, x = op == OpLoad && len >= 4 ? w[i + 3] : op == OpStore && len >= 3 ? w[i + 1] : 0, k = 0;
+        if (!x || rl_gvar(m, x) != SCPrivate || !rl_u32(m, rl_pointee(m, rl_w(m, x, 1), SCPrivate))) continue;
+        while (k < npv && pv[k] != x) k++;
+        if (k == npv) { if (npv == RL_MAXPRIV) RFAIL("too many Private words"); pv[k] = x; pl[k] = ps[k] = 0; npv++; }
+        if (op == OpLoad) pl[k]++; else ps[k]++;
+    }
+    for (uint32_t k = 0; k < npv; k++) if (pl[k] && ps[k]) {
+        if (h->l) RFAIL("two Private words both loaded and stored");
+        if (ps[k] != 1) RFAIL("its index stored %u times", ps[k]);
+        h->l = pv[k]; h->lptr = rl_w(m, pv[k], 1);
+    }
+    if (!h->l) RFAIL("no index of the entry chosen last");
+    // 6: the load's block: words of the load stored to a Private array A at constant indexes, one returned (through bit-casts)
+    size_t bs = body, be = 0; uint32_t ex[RL_MAXEXT], ek[RL_MAXEXT], nex = 0;
+    for (size_t i = body; i < e && i <= ld; i += w[i] >> 16) if ((w[i] & 0xffff) == OpLabel) bs = i;
+    for (size_t i = bs; i < e && !be; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op == RL_CompositeExtract && len == 5 && w[i + 3] == v) {
+            if (nex == RL_MAXEXT || w[i + 4] > 3) RFAIL("a word of its load not understood");
+            ex[nex] = w[i + 2]; ek[nex++] = w[i + 4];
+        } else if (op == OpStore) {
+            uint32_t p = w[i + 1], val = len >= 3 ? w[i + 2] : 0, k = 0, base = rl_w(m, p, 3);
+            while (k < nex && ex[k] != val) k++;
+            if (k == nex || rl_op(m, p) != OpAccessChain || rl_w(m, p, 0) >> 16 != 5 || rl_gvar(m, base) != SCPrivate || rl_op(m, rl_w(m, p, 4)) != OpConstant
+                || (h->a && base != h->a) || h->nst == RL_MAXST) RFAIL("a store in its load's block that is not a word of the load into one Private array");
+            h->a = base; h->st_t[h->nst] = rl_w(m, p, 1); h->st_j[h->nst] = rl_w(m, p, 4); h->st_k[h->nst++] = ek[k];
+        } else if (op == OpReturnValue && len >= 2) {
+            uint32_t x = w[i + 1], k = 0;
+            for (int c = 0; c < RL_MAXCAST && (rl_op(m, x) == OpBitcast || rl_op(m, x) == OpCopyObject); c++) x = rl_w(m, x, 3);
+            while (k < nex && ex[k] != x) k++;
+            if (k == nex) RFAIL("its load's block returns another value than a word of the load");
+            h->r = ek[k]; nret++;
+        }
+        if (is_term(op)) be = i;
+    }
+    if (nret != 1) RFAIL("%d returns in its load's block", nret);
     return 1;
-#undef RETILE_NO
 }
-
-
-// Rewrite Ocarina's 9e6b compute for one 64-lane wave per 8x4x2
-// group, instead of two waves per 8x4x4 group. Unlike a bare LocalSize
-// patch, these direct builtin loads preserve the ORIGINAL 8x4x4 IDs:
-//   WorkgroupId = GlobalInvocationId >> (3,2,2), or (newGroupX,Y,Z>>1)
-//   LocalInvocationId = GlobalInvocationId & (7,3,3), or
-//                       (newLocalX,Y, (newGroupZ&1)*2+newLocalZ)
-// The second path does NOT require GlobalInvocationId to be declared.
-// Some translated NVN compute shaders only read the separate group and
-// thread builtins, which made Build59's variant unconditionally refuse.
-//   NumWorkgroups = (newCountX, newCountY, newCountZ / 2).
-// Reconstruct it dynamically from the SPIR-V builtin instead of
-// hardcoding 8x9x12, so every positive direct grid preserves the guest
-// global/group/local IDs. The caller doubles Z, checking driver limits.
-// Refuse any shader with
-// workgroup storage, barriers, atomics, subgroup operations, unknown
-// builtins or aliased/indirect builtin pointers. No guest shader ABI or
-// disk library is changed. The caller creates an alternate VkShaderModule.
-uint32_t *vka_spv_oot_cs_virtual_retile(const uint32_t *w, size_t nw,
-                                       size_t *out_nw, char *why, size_t whylen) {
-#define VR_NO(msg) do { if (why && whylen) snprintf(why, whylen, "%s", msg); goto bad; } while (0)
-#define VR_EMIT(...) do { const uint32_t words_[] = {__VA_ARGS__}; if (!put_n(&o, words_, sizeof words_ / sizeof *words_)) VR_NO("out of memory"); } while (0)
-    vec_t o = {0};
-    uint32_t *bi = NULL, *in = NULL;
-    uint8_t *component = NULL, *index = NULL, *ptr_u32 = NULL;
-    if (out_nw) *out_nw = 0;
-    if (!w || nw < 6 || w[0] != 0x07230203u || !w[3] || w[3] > (1u << 22))
-        VR_NO("invalid SPIR-V header/bound");
-    const uint32_t bound = w[3];
-    bi = calloc(bound, sizeof *bi); in = calloc(bound, sizeof *in);
-    component = calloc(bound, sizeof *component); index = calloc(bound, sizeof *index);
-    ptr_u32 = calloc(bound, sizeof *ptr_u32);
-    if (!bi || !in || !component || !index || !ptr_u32) VR_NO("out of memory");
-    uint32_t u32 = 0, i32 = 0, vec3 = 0, vec_comp = 0, global_var = 0;
-    uint32_t local_n = 0, group_n = 0, num_n = 0, compute = 0, localmode = 0;
-    uint32_t local_var = 0, group_var = 0;
-    size_t first_fn = nw, nload = 0;
+#undef RFAIL
+// mode 9: a function of the one-word loads cache_raw_loads made: uvec4 F(int lo, int hi) with a physical pointer and no call (pt: its parameters' types)
+static int rl_rawv4(const rl_mod *m, size_t a, size_t e, uint32_t vty, uint32_t pt[2]) {
+    const uint32_t *w = m->w; size_t body; int cu = 0;
+    if ((w[a] >> 16) < 5 || w[a + 1] != vty || rl_params(m, a, e, pt, &body) != 2 || !rl_i32(m, pt[0]) || !rl_i32(m, pt[1])) return 0;
+    for (size_t i = body; i < e; i += w[i] >> 16) { uint32_t op = w[i] & 0xffff; if (op == OpFunctionCall) return 0; cu |= op == OpConvertUToPtr; }
+    return cu;
+}
+// Emitters for G: each returns 0 when out of memory (ids from *nb)
+static uint32_t rl_as_u32(vec_t *o, uint32_t *nb, const rl_ids *t, uint32_t ty, uint32_t p) {   // p, a 32-bit int of type ty, as the uint type
+    if (ty == t->u32) return p;
+    uint32_t r = (*nb)++; RE(RLI(4, OpBitcast), t->u32, r, p); return r;
+}
+static int rl_add(vec_t *o, uint32_t *nb, const rl_ids *t, uint32_t lo, uint32_t hi, uint32_t dlo, uint32_t dhi, uint32_t *al, uint32_t *ah) {   // (ah:al) = (hi:lo) + (dhi:dlo), dhi 0: none
+    uint32_t c = (*nb)++, cy = (*nb)++, s = dhi ? (*nb)++ : hi; *al = (*nb)++; *ah = (*nb)++;
+    RE(RLI(5, OpIAdd), t->u32, *al, lo, dlo, RLI(5, RL_ULessThan), t->t_bool, c, *al, lo, RLI(6, OpSelect), t->u32, cy, c, t->c[1], t->c[0]);
+    if (dhi) RE(RLI(5, OpIAdd), t->u32, s, hi, dhi);
+    RE(RLI(5, OpIAdd), t->u32, *ah, s, cy);
+    return 1;
+}
+static uint32_t rl_load(vec_t *o, uint32_t *nb, const rl_helper *h, const rl_ids *t, uint32_t al, uint32_t ah) {   // the uvec4 at (ah:al), loaded as H loads it
+    uint32_t cc = (*nb)++, a64 = (*nb)++, p = (*nb)++, v = (*nb)++;
+    RE(RLI(5, OpCompositeConstruct), t->v2, cc, al, ah, RLI(4, OpBitcast), t->u64, a64, cc, RLI(4, OpConvertUToPtr), h->pptr, p, a64, RLI(4 + h->nmem, OpLoad), h->vty, v, p);
+    return put_n(o, h->mem, h->nmem) ? v : 0;
+}
+static uint32_t rl_words(vec_t *o, uint32_t *nb, const rl_helper *h, const rl_ids *t, uint32_t v) {   // H's Private words from v; the value H returns
+    for (uint32_t s = 0; s < h->nst; s++) {
+        uint32_t x = (*nb)++, p = (*nb)++;
+        RE(RLI(5, RL_CompositeExtract), t->u32, x, v, h->st_k[s], RLI(5, OpAccessChain), h->st_t[s], p, h->a, h->st_j[s], RLI(3, OpStore), p, x);
+    }
+    uint32_t x = (*nb)++; RE(RLI(5, RL_CompositeExtract), t->u32, x, v, h->r);
+    if (h->ret == t->u32) return x;
+    uint32_t r = (*nb)++; RE(RLI(4, OpBitcast), h->ret, r, x); return r;
+}
+static int rl_begin(vec_t *o, uint32_t ret, uint32_t id, uint32_t ft, const uint32_t pt[2], uint32_t plo, uint32_t phi, uint32_t lbl) {
+    RE(RLI(5, OpFunction), ret, id, 0, ft, RLI(3, OpFunctionParameter), pt[0], plo, RLI(3, OpFunctionParameter), pt[1], phi, RLI(2, OpLabel), lbl); return 1;
+}
+static int rl_emit_g1(vec_t *o, uint32_t *nb, const rl_helper *h, const rl_ids *t, uint32_t g) {   // mode 1: the kept entry, else H and the entry it chose
+    uint32_t plo = (*nb)++, phi = (*nb)++, l0 = (*nb)++, lf = (*nb)++, lc = (*nb)++, lm = (*nb)++, k[6], b[11], al, ah;
+    if (!rl_begin(o, h->ret, g, h->ftype, h->pt, plo, phi, l0)) return 0;
+    uint32_t lo = rl_as_u32(o, nb, t, h->pt[0], plo), hi = lo ? rl_as_u32(o, nb, t, h->pt[1], phi) : 0;
+    if (!hi) return 0;
+    for (int n = 0; n < 6; n++) { k[n] = (*nb)++; RE(RLI(4, OpLoad), t->u32, k[n], t->k[n]); }
+    for (int n = 0; n < 11; n++) b[n] = (*nb)++;
+    // start <= a: hi > k1 || (hi == k1 && lo >= k0); a < end: hi < k3 || (hi == k3 && lo < k2)
+    RE(RLI(5, RL_UGreaterThan), t->t_bool, b[0], hi, k[1], RLI(5, OpIEqual), t->t_bool, b[1], hi, k[1], RLI(5, RL_UGreaterThanEqual), t->t_bool, b[2], lo, k[0],
+       RLI(5, RL_LogicalAnd), t->t_bool, b[3], b[1], b[2], RLI(5, RL_LogicalOr), t->t_bool, b[4], b[0], b[3],
+       RLI(5, RL_ULessThan), t->t_bool, b[5], hi, k[3], RLI(5, OpIEqual), t->t_bool, b[6], hi, k[3], RLI(5, RL_ULessThan), t->t_bool, b[7], lo, k[2],
+       RLI(5, RL_LogicalAnd), t->t_bool, b[8], b[6], b[7], RLI(5, RL_LogicalOr), t->t_bool, b[9], b[5], b[8], RLI(5, RL_LogicalAnd), t->t_bool, b[10], b[4], b[9],
+       RLI(3, OpSelectionMerge), lm, 0, RLI(4, OpBranchConditional), b[10], lf, lc, RLI(2, OpLabel), lf);
+    if (!rl_add(o, nb, t, lo, hi, k[4], k[5], &al, &ah)) return 0;
+    uint32_t v = rl_load(o, nb, h, t, al, ah), r0 = v ? rl_words(o, nb, h, t, v) : 0;
+    if (!r0) return 0;
+    uint32_t r1 = (*nb)++, i = (*nb)++, i8 = (*nb)++, r = (*nb)++;
+    RE(RLI(2, OpBranch), lm, RLI(2, OpLabel), lc, RLI(6, OpFunctionCall), h->ret, r1, h->fn, plo, phi, RLI(4, OpLoad), t->u32, i, h->l, RLI(5, RL_IMul), t->u32, i8, i, t->c[8]);
+    for (uint32_t n = 0; n < 6; n++) {   // the entry H chose: table words 8L + n
+        uint32_t x = (*nb)++, p = (*nb)++, y = (*nb)++;
+        RE(RLI(5, OpIAdd), t->u32, x, i8, t->c[n], RLI(6, OpAccessChain), h->tp, p, h->tb, h->c0, x, RLI(4, OpLoad), t->u32, y, p, RLI(3, OpStore), t->k[n], y);
+    }
+    RE(RLI(2, OpBranch), lm, RLI(2, OpLabel), lm, RLI(7, OpPhi), h->ret, r, r0, lf, r1, lc, RLI(2, OpReturnValue), r, RLI(1, OpFunctionEnd));
+    return 1;
+}
+// mode 9: straight line, the sink's address (table words 6, 7) + (lo & 0xff0); wide: H's Private words and return value, else the uvec4 itself
+static int rl_emit_g9(vec_t *o, uint32_t *nb, const rl_helper *h, const rl_ids *t, uint32_t g, uint32_t ret, uint32_t ft, const uint32_t pt[2], int wide) {
+    uint32_t plo = (*nb)++, phi = (*nb)++, l0 = (*nb)++, p6 = (*nb)++, p7 = (*nb)++, sl = (*nb)++, sh = (*nb)++, off = (*nb)++, al, ah;
+    if (!rl_begin(o, ret, g, ft, pt, plo, phi, l0)) return 0;
+    uint32_t lo = rl_as_u32(o, nb, t, pt[0], plo);
+    if (!lo) return 0;
+    RE(RLI(6, OpAccessChain), h->tp, p6, h->tb, h->c0, t->c[6], RLI(4, OpLoad), t->u32, sl, p6, RLI(6, OpAccessChain), h->tp, p7, h->tb, h->c0, t->c[7], RLI(4, OpLoad), t->u32, sh, p7,
+       RLI(5, RL_BitwiseAnd), t->u32, off, lo, t->c[RLC_FF0]);
+    if (!rl_add(o, nb, t, sl, sh, off, 0, &al, &ah)) return 0;
+    uint32_t v = rl_load(o, nb, h, t, al, ah), r = v && wide ? rl_words(o, nb, h, t, v) : v;
+    if (!r) return 0;
+    RE(RLI(2, OpReturnValue), r, RLI(1, OpFunctionEnd));
+    return 1;
+}
+uint32_t *vka_spv_rawload(const uint32_t *w, size_t nw, int mode, size_t *out_nw, int *calls, char *err, size_t errn) {
+#undef FAIL
+#define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
+#define E(...) do { uint32_t x_[] = {__VA_ARGS__}; if (!put_n(&o, x_, sizeof x_ / 4)) FAIL("out of memory"); } while (0)
+    rl_mod m = {w, nw, nw, 0, NULL}; vec_t o = {0}; size_t *fa = NULL, *fe = NULL; uint32_t *redir = NULL, *gv = NULL; rl_helper h = {0}; rl_ids t = {0}; int nh = 0, any = 0;
+    *calls = 0; if (errn) err[0] = 0;
+    if (mode != 1 && mode != 9) return NULL;
+    if (nw < 5 || w[0] != 0x07230203 || nw > UINT32_MAX) { snprintf(err, errn, "not SPIR-V"); return NULL; }
+    for (size_t i = 5; i < nw;) {   // the common case first: no physical pointer, so no raw load
+        uint32_t len = w[i] >> 16;
+        if (!len || i + len > nw) { snprintf(err, errn, "bad instruction at word %zu", i); return NULL; }
+        any |= (w[i] & 0xffff) == OpConvertUToPtr; i += len;
+    }
+    if (!any) return NULL;
+    m.bound = w[3];
+    if (!(m.at = calloc(m.bound ? m.bound : 1, 4))) FAIL("out of memory");
+    // Pass 1: definitions, the types G needs, the entry point, the functions
+    uint32_t entry = 0; size_t ep_at = 0, nfn = 0, nf = 0;
+    for (size_t i = 5; i < nw; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16, r = 0;
+        if (op == OpFunction) { if (m.first_fn == nw) m.first_fn = i; nfn++; }
+        if (i < m.first_fn) {
+            if (op >= OpTypeVoid && op <= OpTypeForwardPointer && len >= 2) r = w[i + 1];
+            else if ((op == OpConstant || op == OpConstantNull || op == OpVariable || op == OpConstantTrue || op == OpConstantFalse || op == OpConstantComposite) && len >= 3) r = w[i + 2];
+            if (op == OpTypeBool && len >= 2) t.t_bool = w[i + 1];
+            else if (op == OpTypeInt && len >= 4 && !w[i + 3] && w[i + 2] == 32) t.u32 = w[i + 1];
+            else if (op == OpTypeInt && len >= 4 && !w[i + 3] && w[i + 2] == 64) t.u64 = w[i + 1];
+            else if (op == OpTypeVector && len >= 4 && t.u32 && w[i + 2] == t.u32 && w[i + 3] == 2) t.v2 = w[i + 1];
+            else if (op == OpEntryPoint && len >= 3 && !ep_at) { ep_at = i; entry = w[i + 2]; }
+        } else if (op == OpLabel && len >= 2) r = w[i + 1];
+        else if (!no_result(op) && len >= 3) r = w[i + 2];
+        if (r && r < m.bound) m.at[r] = (uint32_t)i;
+    }
+    if (!nfn || !ep_at) goto none;
+    if (!(fa = malloc(nfn * sizeof *fa)) || !(fe = malloc(nfn * sizeof *fe))) FAIL("out of memory");
+    for (size_t i = m.first_fn, open = 0; i < nw; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff;
+        if (op == OpFunction) { if (open || (w[i] >> 16) < 5 || nf == nfn) FAIL("bad function at word %zu", i); fa[nf] = i; open = 1; }
+        else if (op == OpFunctionEnd) { if (!open) FAIL("bad function end at word %zu", i); fe[nf++] = i; open = 0; }
+        else if (!open) FAIL("an instruction outside a function at word %zu", i);
+    }
+    if (nf != nfn) FAIL("a function without its end");
+    for (size_t f = 0; f < nf; f++) {
+        if (w[fa[f] + 2] == entry) continue;
+        rl_helper x; int r = rl_analyse(&m, fa[f], fe[f], &x, err, errn);
+        if (r < 0) goto fail;
+        if (r && nh++) FAIL("more than one wide raw load helper (%u and %u)", h.fn, x.fn);
+        if (r) h = x;
+    }
+    if (!nh) goto none;
+    // Nothing else may change the kept entry's truth: L touched or the table written outside H would make K stale
+    int nc = 0;
+    for (size_t f = 0; f < nf; f++) {
+        if (w[fa[f] + 2] == h.fn) continue;
+        for (size_t i = fa[f] + (w[fa[f]] >> 16); i < fe[f]; i += w[i] >> 16) {
+            uint32_t op = w[i] & 0xffff, len = w[i] >> 16, p = 0;
+            if (rl_uses(w + i, h.l)) FAIL("wide raw load helper %u: its index of the entry chosen last is used outside it", h.fn);
+            if (op == OpFunctionCall && len >= 4 && w[i + 3] == h.fn) nc++;
+            if ((op == OpStore || op == OpCopyMemory || op == OpCopyMemorySized || op == OpAtomicStore) && len >= 2) p = w[i + 1];
+            else if (op > RL_AtomicLoad && op <= RL_AtomicXor && len >= 4) p = w[i + 3];
+            for (int c = 0; c < RL_MAXCAST && (rl_op(&m, p) == OpAccessChain || rl_op(&m, p) == OpInBoundsAccessChain || rl_op(&m, p) == OpPtrAccessChain || rl_op(&m, p) == OpCopyObject); c++)
+                p = rl_w(&m, p, 3);
+            if (p && p == h.tb) FAIL("wide raw load helper %u: the shader writes its pool table", h.fn);
+        }
+    }
+    if (!nc) goto none;
+    if (!t.u32) FAIL("no 32-bit unsigned type");
+    // New ids: the missing types, the constants, K0..K5 (mode 1), G, and in mode 9 one G9v per function type of the one-word functions
+    uint32_t nb = m.bound, mk_bool = t.t_bool ? 0 : nb++, mk_v2 = t.v2 ? 0 : nb++, mk_u64 = t.u64 ? 0 : nb++, g;
+    if (mk_bool) t.t_bool = mk_bool; if (mk_v2) t.v2 = mk_v2; if (mk_u64) t.u64 = mk_u64;
+    for (int k = 0; k < RLC_N; k++) t.c[k] = nb++;
+    if (mode == 1) for (int k = 0; k < 6; k++) t.k[k] = nb++;
+    g = nb++;
+    if (!(redir = calloc(m.bound, 4)) || !(gv = calloc(nf * 5, 4))) FAIL("out of memory");   // gv: per G9v its id, function type, return type, parameter types
+    redir[h.fn] = g; size_t ngv = 0;
+    for (size_t f = 0; f < nf && mode == 9; f++) {
+        uint32_t fid = w[fa[f] + 2], pt[2], k = 0;
+        if (fid == entry || fid == h.fn || fid >= m.bound || !rl_rawv4(&m, fa[f], fe[f], h.vty, pt)) continue;
+        while (k < ngv && gv[5 * k + 1] != w[fa[f] + 4]) k++;
+        if (k == ngv) { gv[5 * k] = nb++; gv[5 * k + 1] = w[fa[f] + 4]; gv[5 * k + 2] = h.vty; gv[5 * k + 3] = pt[0]; gv[5 * k + 4] = pt[1]; ngv++; }
+        redir[fid] = gv[5 * k];
+    }
+    // Pass 2: copy; the declarations before the first function; K0..K5 in the 1.4 interface; the calls retargeted; then G (and the G9v)
+    if (!put_n(&o, w, 5)) FAIL("out of memory");
     for (size_t i = 5; i < nw;) {
-        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
-        if (!len || i + len > nw) VR_NO("invalid SPIR-V instruction length");
-        if (op == OpEntryPoint && len >= 3 && w[i + 1] == 5) compute = 1;
-        if (op == 16 && len >= 3 && w[i + 2] == 17) {
-            if (len != 6 || localmode++ ||
-                w[i + 3] != 8 || w[i + 4] != 4 || w[i + 5] != 4)
-                VR_NO("not a single 8x4x4 LocalSize");
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (i == m.first_fn) {
+            static const uint32_t cv[RLC_N] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 0xff0, 0xffffffff};
+            if (mk_bool) E(RLI(2, OpTypeBool), mk_bool);
+            if (mk_v2) E(RLI(4, OpTypeVector), mk_v2, t.u32, 2);
+            if (mk_u64) E(RLI(4, OpTypeInt), mk_u64, 64, 0);
+            for (int k = 0; k < RLC_N; k++) E(RLI(4, OpConstant), t.u32, t.c[k], cv[k]);
+            for (int k = 0; k < 6 && mode == 1; k++) E(RLI(5, OpVariable), h.lptr, t.k[k], SCPrivate, t.c[k < 2 ? RLC_ONES : 0]);   // an empty entry: start ~0, end 0
         }
-        if (op == 331) VR_NO("specialized workgroup size");
-        if (op == OpDecorate && len >= 4 && w[i + 2] == 11) {
-            uint32_t id = w[i + 1], v = w[i + 3];
-            if (id >= bound) VR_NO("invalid builtin ID");
-            // WorkgroupSize (25) is an original shader specialization
-            // constant, not an Input variable. Leave its original
-            // literal (8,4,4) unchanged; virtual group size must remain
-            // invisible to guest code. Other unknown builtins fail closed.
-            if (v != 24 && v != 25 && v != 26 && v != 27 && v != 28)
-                VR_NO("unsupported local/group-dependent builtin");
-            if (v != 25) bi[id] = v;
-        }
-        if (op == OpMemberDecorate && len >= 5 && w[i + 3] == 11)
-            VR_NO("member-decorated builtin");
-        if (op == OpTypeInt && len == 4 && w[i + 2] == 32) {
-            if (w[i + 3] == 0) u32 = w[i + 1];
-            else if (w[i + 3] == 1) i32 = w[i + 1];
-        }
-        if (op == OpTypePointer && len == 4 && w[i + 1] < bound &&
-            w[i + 2] == SCInput && w[i + 3] == u32)
-            ptr_u32[w[i + 1]] = 1;
-        if (op == 43 && len == 4 && w[i + 2] < bound &&
-            (w[i + 1] == u32 || w[i + 1] == i32) && w[i + 3] < 3)
-            index[w[i + 2]] = w[i + 3] + 1;
-        if (op == OpTypeVector && len == 4 && w[i + 3] == 3 &&
-            // The final vec3 in a shader might be float3. Only keep
-            // the actual unsigned three-component ID for bit operations.
-            w[i + 2] == u32)
-            vec3 = w[i + 1], vec_comp = w[i + 2];
-        if (op == OpVariable && len >= 4 && w[i + 3] == 4)
-            VR_NO("workgroup storage variable");
-        if (op == OpVariable && len >= 4 && w[i + 3] == SCInput &&
-            w[i + 2] < bound) in[w[i + 2]] = 1;
-        if (op == OpFunction && first_fn == nw) first_fn = i;
-        if (op == 224 || op == 225 || (op >= 227 && op <= 243) ||
-            (op >= 259 && op <= 269) || (op >= 333 && op <= 370))
-            VR_NO("workgroup barrier/atomics/subgroup operations");
+        if (i == ep_at && mode == 1 && w[1] >= 0x10400) {   // SPIR-V 1.4: the entry point lists every global variable it uses
+            if (!put(&o, RLI(len + 6, OpEntryPoint)) || !put_n(&o, w + i + 1, len - 1) || !put_n(&o, t.k, 6)) FAIL("out of memory");
+        } else if (op == OpFunctionCall && len >= 4 && w[i + 3] < m.bound && redir[w[i + 3]]) {
+            if (!put_n(&o, w + i, len)) FAIL("out of memory");
+            o.w[o.n - len + 3] = redir[w[i + 3]]; (*calls)++;
+        } else if (!put_n(&o, w + i, len)) FAIL("out of memory");
         i += len;
     }
-    if (!compute || localmode != 1 || first_fn == nw || !u32 ||
-        !vec3 || vec_comp != u32) VR_NO("missing compute LocalSize/uvec3 types");
-    for (uint32_t id = 1; id < bound; id++) if (bi[id]) {
-        if (!in[id]) VR_NO("builtin is not an Input variable");
-        if (bi[id] == 28) {
-            if (global_var) VR_NO("duplicate GlobalInvocationId");
-            global_var = id;
-        } else if (bi[id] == 26) { group_n++; group_var = id; }
-        else if (bi[id] == 27) { local_n++; local_var = id; }
-        else if (bi[id] == 24) num_n++;
-    }
-    if (group_n > 1 || local_n > 1 || num_n > 1 ||
-        !(group_n + local_n + num_n))
-        VR_NO("incompatible builtin declarations");
-    // A local-only shader can use the old route if it declares global ID;
-    // otherwise the translated shader must also declare WorkgroupId.
-    if (local_var && !global_var && !group_var)
-        VR_NO("local ID without global or workgroup ID");
-    // The real 9e6b capture loads each X/Y/Z through a constant component
-    // pointer, rather than loading an entire uvec3. These are direct reads,
-    // not arbitrary pointer aliases. Follow exactly one scalar access chain;
-    // dynamic indices, nested pointers and any pointer escape still fail.
-    for (size_t i = 5; i < nw;) {
-        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
-        if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4 &&
-            w[i + 3] < bound && in[w[i + 3]] && bi[w[i + 3]] && bi[w[i + 3]] != 28) {
-            if (len != 5 || w[i + 1] >= bound || !ptr_u32[w[i + 1]] ||
-                w[i + 2] >= bound || w[i + 4] >= bound || !index[w[i + 4]])
-                VR_NO("nonconstant or nonscalar builtin component");
-            component[w[i + 2]] = index[w[i + 4]];
-            bi[w[i + 2]] = bi[w[i + 3]];
-        }
-        i += len;
-    }
-    for (size_t i = 5; i < nw;) {
-        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
-        if (op == OpLoad && len >= 4 && w[i + 3] < bound &&
-            bi[w[i + 3]] && bi[w[i + 3]] != 28) {
-            if (len != 4 || w[i + 1] != (component[w[i + 3]] ? u32 : vec3))
-                VR_NO("qualified or incorrectly typed builtin load");
-            nload++;
-        } else if ((op == OpAccessChain || op == OpInBoundsAccessChain) &&
-                   len == 5 && w[i + 2] < bound && component[w[i + 2]]) {
-            // Proven scalar component pointer; only direct loads may use it.
-        } else if (op != OpDecorate && op != OpName &&
-                   op != OpEntryPoint && op != OpVariable &&
-                   op != OpLoad && op != OpMemberName &&
-                   // These instructions contain literal operands (e.g.
-                   // LocalSize X=8). Comparing those with an Input result ID
-                   // would produce a false alias/unsafe rejection.
-                   op != 16 && op != 14 && op != 17 &&
-                   op != 19 && op != 21 && op != 23 &&
-                   op != 32 && op != 33 && op != 43 && op != 44) {
-            // Any unhandled access to original local/group input could
-            // silently change semantics. Refuse rather than guess.
-            for (uint32_t j = 1; j < len; j++) {
-                uint32_t id = w[i + j];
-                if (id < bound && bi[id] && bi[id] != 28)
-                    VR_NO("aliased/indirect builtin use");
-            }
-        }
-        i += len;
-    }
-    if (!nload || (uint64_t)bound + 9ull + 8ull*nload >= UINT32_MAX)
-        VR_NO("no direct local/group reads or insufficient IDs");
-    uint32_t next = bound;
-    uint32_t c2=next++, c3=next++, c7=next++;
-    uint32_t shift=next++, mask=next++;
-    if (!put_n(&o, w, 5)) VR_NO("out of memory");
-    for (size_t i = 5; i < nw;) {
-        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
-        if (i == first_fn) {
-            // Constants belong to the global types/constants/variables
-            // section, before any OpFunction.
-            VR_EMIT((4u<<16)|43u,u32,c2,2);
-            VR_EMIT((4u<<16)|43u,u32,c3,3);
-            VR_EMIT((4u<<16)|43u,u32,c7,7);
-            VR_EMIT((6u<<16)|44u,vec3,shift,c3,c2,c2);
-            VR_EMIT((6u<<16)|44u,vec3,mask,c7,c3,c3);
-        }
-        if (op == 16 && len == 6 && w[i+2] == 17) {
-            uint32_t l[6]; memcpy(l, w+i, sizeof l); l[5] = 2;
-            if (!put_n(&o, l, 6)) VR_NO("out of memory");
-        } else if (op == OpLoad && len == 4 && w[i+3] < bound &&
-                   bi[w[i+3]] && bi[w[i+3]] != 28) {
-            uint32_t kind = bi[w[i+3]], result = w[i+2];
-            uint32_t part = component[w[i+3]];
-            if (part) {
-                uint32_t c = part - 1;
-                if (kind == 24) {
-                    if (c < 2) {
-                        // Physical X/Y group counts equal the guest's.
-                        if (!put_n(&o, w+i, len)) VR_NO("out of memory");
-                    } else {
-                        // Z was doubled at dispatch; recover guest count.
-                        uint32_t physical=next++;
-                        VR_EMIT((4u<<16)|61u, u32, physical, w[i+3]);
-                        VR_EMIT((5u<<16)|134u, u32, result, physical, c2);
-                    }
-                } else if (c < 2) {
-                    // Only Z changes when splitting the original workgroup.
-                    if (!put_n(&o, w+i, len)) VR_NO("out of memory");
-                } else if (kind == 26) {
-                    uint32_t raw = next++;
-                    VR_EMIT((4u<<16)|61u, u32, raw, w[i+3]);
-                    VR_EMIT((5u<<16)|134u, u32, result, raw, c2);
-                } else if (kind == 27 && group_var) {
-                    uint32_t raw=next++, group=next++, z=next++, parity=next++, offset=next++;
-                    VR_EMIT((4u<<16)|61u, u32, raw, w[i+3]);
-                    VR_EMIT((4u<<16)|61u, vec3, group, group_var);
-                    VR_EMIT((5u<<16)|81u, u32, z, group, 2);
-                    VR_EMIT((5u<<16)|137u, u32, parity, z, c2);
-                    VR_EMIT((5u<<16)|132u, u32, offset, parity, c2);
-                    VR_EMIT((5u<<16)|128u, u32, result, raw, offset);
-                } else VR_NO("missing group input for scalar local ID");
-            } else if (kind == 24) { // physical NumWorkgroups read live
-                uint32_t physical=next++, z=next++, oldz=next++;
-                VR_EMIT((4u<<16)|61u, vec3, physical, w[i+3]);
-                VR_EMIT((5u<<16)|81u, u32, z, physical, 2);
-                VR_EMIT((5u<<16)|134u, u32, oldz, z, c2);
-                VR_EMIT((6u<<16)|82u, vec3, result, oldz, physical, 2);
-            } else if (global_var) {
-                uint32_t temp = next++;
-                VR_EMIT((4u<<16)|61u, vec3, temp, global_var);
-                // OpShiftRightLogical / OpBitwiseAnd, vector-wide:
-                // the new global index equals the old one for EVERY lane.
-                VR_EMIT((5u<<16)|(kind == 26 ? 194u : 199u),
-                        vec3, result, temp, kind == 26 ? shift : mask);
-            } else if (kind == 26 && group_var) {
-                // Old GroupZ is new GroupZ/2. X and Y are identical.
-                uint32_t raw=next++, z=next++, shr=next++;
-                VR_EMIT((4u<<16)|61u, vec3, raw, group_var);
-                VR_EMIT((5u<<16)|81u, u32, z, raw, 2);
-                // OpShiftRightLogical u32, z, constant(1).
-                // c2 is two, so use modulo and division by 2 using
-                // OpUDiv; this keeps the scalar constant set minimal.
-                VR_EMIT((5u<<16)|134u, u32, shr, z, c2);
-                VR_EMIT((6u<<16)|82u, vec3, result, shr, raw, 2);
-            } else if (kind == 27 && group_var && local_var) {
-                // newGroupZ parity chooses original half-group 0 or 1;
-                // old LocalZ = 2*(newGroupZ&1) + newLocalZ.
-                // Keep original X,Y and all pre-existing guest workgroup
-                // IDs; no LDS, atomics, barriers or inter-lane operations.
-                uint32_t rawlocal=next++, rawgroup=next++, gz=next++;
-                uint32_t parity=next++, offset=next++, lz=next++, oldz=next++;
-                VR_EMIT((4u<<16)|61u, vec3, rawlocal, local_var);
-                VR_EMIT((4u<<16)|61u, vec3, rawgroup, group_var);
-                VR_EMIT((5u<<16)|81u, u32, gz, rawgroup, 2);
-                // OpUMod; newGroupZ modulo 2 picks the original half.
-                VR_EMIT((5u<<16)|137u, u32, parity, gz, c2);
-                VR_EMIT((5u<<16)|132u, u32, offset, parity, c2);
-                VR_EMIT((5u<<16)|81u, u32, lz, rawlocal, 2);
-                VR_EMIT((5u<<16)|128u, u32, oldz, lz, offset);
-                VR_EMIT((6u<<16)|82u, vec3, result, oldz, rawlocal, 2);
-            } else VR_NO("missing local/group input needed to virtualize");
-        } else if (!put_n(&o, w+i, len)) VR_NO("out of memory");
-        i += len;
-    }
-    o.w[3] = next;
-    free(bi); free(in); free(component); free(index); free(ptr_u32);
-    if (out_nw) *out_nw = o.n;
-    if (why && whylen) snprintf(why, whylen,
-        "virtualized %zu local/group builtin loads, original workgroup indices retained", nload);
-    return o.w;
-bad:
-    free(bi); free(in); free(component); free(index); free(ptr_u32); free(o.w);
+    if (mode == 1 ? !rl_emit_g1(&o, &nb, &h, &t, g) : !rl_emit_g9(&o, &nb, &h, &t, g, h.ret, h.ftype, h.pt, 1)) FAIL("out of memory");
+    for (size_t k = 0; k < ngv; k++) if (!rl_emit_g9(&o, &nb, &h, &t, gv[5 * k], gv[5 * k + 2], gv[5 * k + 1], gv + 5 * k + 3, 0)) FAIL("out of memory");
+    o.w[3] = nb;
+    free(m.at); free(fa); free(fe); free(redir); free(gv);
+    *out_nw = o.n; return o.w;
+none:
+    free(m.at); free(fa); free(fe);
     return NULL;
-#undef VR_NO
-#undef VR_EMIT
+fail:
+    free(m.at); free(fa); free(fe); free(redir); free(gv); free(o.w); *calls = 0;
+    return NULL;
+#undef E
+#undef FAIL
 }
+#undef RE
+#undef RLI
 
-// vka_spv_precise_depth (official #588): a later EQUAL pass may compare this depth with a value calculated by a different shader.
-// Preserve the guest's separate arithmetic instructions as well as its explicit fused multiply-add. Follow the
-// scalar SSA expression feeding a direct FragDepth store. Sampling coordinates and unrelated colour math stay fast.
-uint32_t *vka_spv_precise_depth(const uint32_t *w, size_t nw, size_t *out_count) {
-    enum { ExtInstImport = 11, FNegate = 127, FAdd = 129, FSub = 131, FMul = 133, FDiv = 136,
-           GLSLstd450Fma = 50, NoContraction = 42 };
-    if (nw < 5 || w[0] != 0x07230203 || !w[3] || w[3] > 0x3fffff) return NULL;
-    uint32_t bound = w[3], glsl = 0, depth = 0;
-    size_t insert = 0;
-    for (size_t i = 5; i < nw;) {
-        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
-        if (!len || len > nw - i) return NULL;
-        if (op == OpFunction) break;
-        if (op == ExtInstImport && len == 6 && !memcmp(w + i + 2, "GLSL.std.450", 13)) glsl = w[i+1];
-        if (op == OpDecorate && len == 4 && w[i+2] == DecBuiltIn && w[i+3] == PF_BIFragDepth) {
-            insert = i;
-            depth = w[i+1];
-        }
-        i += len;
-    }
-    if (!depth || depth >= bound) return NULL;
-    struct expr { size_t offset; unsigned char first, stride, arithmetic, precise, seen; };
-    struct expr *expr = calloc(bound, sizeof *expr);
-    uint32_t *queue = malloc((size_t)bound * sizeof *queue), *out = NULL;
-    size_t size = 0, additions = 0;
-    if (!expr || !queue) goto done;
-    for (size_t i = 5; i < nw;) {
-        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
-        if (!len || len > nw - i) goto done;
-        if (op == OpDecorate && len == 3 && w[i+2] == NoContraction && w[i+1] < bound)
-            expr[w[i+1]].precise = 1;
-        if (op == OpStore && len >= 3 && w[i+1] == depth && w[i+2] < bound && !expr[w[i+2]].seen) {
-            expr[w[i+2]].seen = 1;
-            queue[size++] = w[i+2];
-        }
-        unsigned first = 0, stride = 1, arithmetic = 0;
-        if ((op == FAdd || op == FSub || op == FMul || op == FDiv) && len == 5) {
-            first = 3; arithmetic = 1;
-        } else if (op == OpExtInst && len == 8 && glsl && w[i+3] == glsl && w[i+4] == GLSLstd450Fma) {
-            first = 5; arithmetic = 1;
-        } else if ((op == FNegate || op == OpCopyObject) && len == 4) first = 3;
-        else if (op == OpSelect && len == 6) first = 4;
-        else if (op == OpPhi && len >= 5) { first = 3; stride = 2; }
-        if (first && w[i+2] < bound) {
-            struct expr *e = &expr[w[i+2]];
-            e->offset = i; e->first = first; e->stride = stride; e->arithmetic = arithmetic;
-        }
-        i += len;
-    }
-    for (size_t q = 0; q < size; q++) {
-        const struct expr *e = &expr[queue[q]];
-        if (!e->first) continue;
-        if (e->arithmetic && !e->precise) additions++;
-        unsigned len = w[e->offset] >> 16;
-        for (unsigned j = e->first; j < len; j += e->stride) {
-            uint32_t id = w[e->offset+j];
-            if (id >= bound || expr[id].seen) continue;
-            expr[id].seen = 1;
-            queue[size++] = id;
-        }
-    }
-    if (!additions || nw > SIZE_MAX / sizeof *out - 3 * additions) goto done;
-    out = malloc((nw + 3 * additions) * sizeof *out);
-    if (!out) goto done;
-    memcpy(out, w, insert * sizeof *out);
-    size_t pos = insert;
-    for (size_t q = 0; q < size; q++) {
-        uint32_t id = queue[q];
-        if (expr[id].arithmetic && !expr[id].precise) {
-            out[pos++] = (3u << 16) | OpDecorate; out[pos++] = id; out[pos++] = NoContraction;
-        }
-    }
-    memcpy(out + pos, w + insert, (nw - insert) * sizeof *out);
-    *out_count = nw + 3 * additions;
-done:
-    free(expr); free(queue);
-    return out;
-}
-
-// vka_spv_no_int64: a module that declares 64-bit integers only to make a physical-storage-buffer pointer from two 32-bit words, for a device without shaderInt64. The translator
-// writes such a pointer as %u64 = OpBitcast %ulong %uvec2 (the two words), %p = OpConvertUToPtr %ptr %u64, and declares the Int64 capability for that one type. Qualcomm's
-// driver on the Adreno 740 (512.676, Vulkan 1.3.128) has no shaderInt64 and refuses every pipeline of such a module (-13): Kirby and the Forgotten Land - Nintendo Switch 2
-// Edition's Star-Crossed World draws, 7,739 modules of its library and 61% of its draws skipped. SPIR-V 1.5 lets OpBitcast make the pointer from the 2-component 32-bit vector
-// directly, so the pair becomes %p = OpBitcast %ptr %uvec2, and the 64-bit types, their bitcasts and the capability go. The module moves to SPIR-V 1.5 (from 1.4 on an entry
-// point lists every global variable it uses, not only its inputs and outputs: every global variable is added to each entry point's interface; and the BufferBlock decoration
-// is gone: a Uniform-class storage buffer becomes a Block in the StorageBuffer class, with every pointer into it). Kirby's 7,739 such modules all come out valid (spirv-val,
-// Vulkan 1.3). NULL with *changed 0: nothing to
-// do (no Int64, or a 64-bit integer used some other way: the module stays as it is); NULL with err set: a module this does not read
-uint32_t *vka_spv_no_int64(const uint32_t *w, size_t nw, size_t *out_nw, int *changed, char *err, size_t errn) {
-    enum { OpCapability = 17, CapInt64 = 11, OpConvertUToPtr = 120, OpConstant = 43, OpConstantComposite = 44, SCFunction = 7 };
-    *changed = 0; if (err && errn) err[0] = 0;
+// vka_spv_fout_finite: a pixel shader's float colour outputs written as 0 where the value is NaN or infinite. Each store into an Output variable with a Location that is a
+// float or a float vector (the whole variable, or one component through a one-index access chain) stores OpSelect(OpIsNan | OpIsInf, 0, value) instead, component-wise for
+// a vector. For a shader named by the profile's fs_nan_zero: Ocarina of Time's ground mist (5ad65c0eefd09c7f) divides by a sum that is 0 where the mist's density is 0 and
+// writes a NaN colour with alpha 0, which Adreno keeps in the scene colour and the later passes spread into a white cloud (docs/reference/shaders.md "A pixel shader that
+// writes NaN with alpha 0 left a white cloud"). A malloc'd copy (*out_nw words, *sites the stores rewritten); NULL with err empty when the module has no such store,
+// NULL with the reason in err when an output is used in a way this does not rewrite (an access chain of more than one index, a pointer handed on)
+enum { OpIsNan = 156, OpIsInf = 157, OpLogicalOr = 166 };
+uint32_t *vka_spv_fout_finite(const uint32_t *w, size_t nw, size_t *out_nw, int *sites, char *err, size_t errn) {
+#define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
+    uint32_t *cls = NULL, *loc = NULL, *ty = NULL, *ptee = NULL; vec_t o = {0};   // cls[id]: the components (1..4) a store through this pointer writes; ty[type id]: a float type's components
+    if (err && errn) err[0] = 0;
+    if (sites) *sites = 0;
     if (nw < 5 || w[0] != 0x07230203) { snprintf(err, errn, "not SPIR-V"); return NULL; }
     uint32_t bound = w[3];
-    uint8_t *k = calloc(bound, 1);   // 1: a 64-bit integer type; 2: a bitcast to one from a 2 x 32-bit vector; 4: a 2 x 32-bit integer vector type; 8: a global variable
-    uint32_t *vtype = calloc(bound, 4), *bc_from = calloc(bound, 4);   // the result type of a value (bitcast operands); a bitcast's operand
-    if (!k || !vtype || !bc_from) { free(k); free(vtype); free(bc_from); snprintf(err, errn, "out of memory"); return NULL; }
-    int int64 = 0, ok = 1;
-    uint8_t *istype = calloc(bound, 1);
-    if (!istype) { free(k); free(vtype); free(bc_from); snprintf(err, errn, "out of memory"); return NULL; }
-    for (size_t i = 5; i < nw && ok;) {   // pass 1: the types, 64-bit integers, the bitcasts to them, the global variables
-        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
-        if (!len || i + len > nw) { snprintf(err, errn, "truncated"); ok = 0; break; }
-        const uint32_t *a = w + i + 1;
-        if (op >= 19 && op <= 39 && len >= 2 && a[0] < bound) istype[a[0]] = 1;   // OpTypeVoid … OpTypeForwardPointer
-        if (op == OpCapability && a[0] == CapInt64) int64 = 1;
-        else if (op == OpTypeInt && len >= 4 && a[0] < bound) { if (a[1] == 64) k[a[0]] |= 1; }
-        else if (op == OpTypeVector && len >= 4 && a[0] < bound && a[1] < bound) {
-            if (k[a[1]] & 1) ok = 0;   // a vector of 64-bit integers: another use
-            else if (a[2] == 2) { size_t j; for (j = 5; j < nw; j += w[j] >> 16) { if (!(w[j] >> 16)) { j = nw; break; } if ((w[j] & 0xffff) == OpTypeInt && w[j + 1] == a[1] && w[j + 2] == 32) break; } if (j < nw) k[a[0]] |= 4; }
-        }
-        else if (op >= 19 && op <= 39) { for (uint32_t x = 1; x < len - 1; x++) if (a[x] < bound && (k[a[x]] & 1)) ok = 0; }   // a struct, pointer, array or function type of one: another use
-        else if (op == OpVariable && len >= 4 && a[1] < bound && a[2] != SCFunction) k[a[1]] |= 8;
-        else if (op == OpBitcast && len == 4 && a[0] < bound && a[1] < bound && a[2] < bound && (k[a[0]] & 1)) { k[a[1]] |= 2; bc_from[a[1]] = a[2]; }
-        if (len >= 3 && a[0] < bound && istype[a[0]] && a[1] < bound) vtype[a[1]] = a[0];   // an instruction with a result type
-        i += len;
-    }
-    for (size_t i = 5; i < nw && ok;) {   // pass 2: any other use of a 64-bit type or of such a bitcast's result
-        uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *a = w + i + 1;
-        int skip = op == OpName || op == OpDecorate || op == OpMemberDecorate || op == OpEntryPoint || (op >= 19 && op <= 39) || op == OpCapability
-                   || (op == OpBitcast && len == 4 && a[1] < bound && (k[a[1]] & 2)) || (op == OpConvertUToPtr && len == 4 && a[2] < bound && (k[a[2]] & 2));
-        // (the literal words of the common instructions are not ids: a constant's value, memory operands, indices and the like)
-        uint32_t ids = len - 1;
-        switch (op) {
-        case 3: case 6: case 7: case 8: case 10: case 11: case 14: case 16: case 246: case 247: ids = 0; break;   // Source, MemberName, String, Line, Extension, ExtInstImport, MemoryModel, ExecutionMode, merges
-        case OpConstant: case 50: ids = 2; break;   // (Spec)Constant: the type and the result
-        case 61: ids = ids < 3 ? ids : 3; break;   // Load: type, result, pointer
-        case 82: ids = ids < 4 ? ids : 4; break;   // CompositeInsert: type, result, object, composite
-        case 62: ids = ids < 2 ? ids : 2; break;   // Store: pointer, object
-        case 81: ids = ids < 3 ? ids : 3; break;   // CompositeExtract: type, result, composite
-        case 79: ids = ids < 4 ? ids : 4; break;   // VectorShuffle: type, result, the two vectors
-        case 251: ids = ids < 1 ? ids : 1; break;   // Switch: the selector (then literals and labels)
-        }
-        if (!skip) for (uint32_t x = 0; x < ids; x++) if (a[x] < bound && (k[a[x]] & 3) && !(op == 12 && x == 3)) { ok = 0; break; }   // (ExtInst: its 4th word is the instruction number)
-        i += len;
-    }
-    free(istype);    for (uint32_t x = 0; x < bound && ok; x++) if ((k[x] & 2) && !(bc_from[x] < bound && (k[vtype[bc_from[x]]] & 4))) ok = 0;   // a bitcast from something other than 2 x 32-bit
-    if (!int64 || !ok) { free(k); free(vtype); free(bc_from); return NULL; }
-    // SPIR-V 1.4 drops the BufferBlock decoration that the translator's storage buffers carry (a Uniform-class block): each becomes Block, its variables and every pointer
-    // into them StorageBuffer-class (a StorageBuffer pointer type to the same pointee: the module's own, or a new one declared after the Uniform one)
-    enum { OpTypeArray = 28, OpTypeRuntimeArray = 29, OpTypePointer = 32, OpFunctionParameter = 55, OpFunctionCall = 57, OpAccessChain = 65, OpInBoundsAccessChain = 66,
-           OpPtrAccessChain = 67, OpInBoundsPtrAccessChain = 70, OpCopyObject = 83, OpSelect = 169, OpPhi = 245, DecBufferBlock = 3, DecBlock = 2, SCUniform = 2, SCStorageBuffer = 12 };
-    uint8_t *sb = calloc(bound, 1);   // 1: a BufferBlock struct or an array of one; 2: a pointer into a storage buffer; 4: a Uniform pointer type such a pointer has
-    uint32_t *pt_sc = calloc(bound, 4), *pt_to = calloc(bound, 4), *sbty = calloc(bound, 4), nbound = bound;   // a pointer type's class and pointee; its StorageBuffer twin
-    if (!sb || !pt_sc || !pt_to || !sbty) { free(sb); free(pt_sc); free(pt_to); free(sbty); free(k); free(vtype); free(bc_from); snprintf(err, errn, "out of memory"); return NULL; }
-    for (size_t i = 5; i < nw && ok; i += w[i] >> 16) {
-        uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *a = w + i + 1;
-        if (op == OpDecorate && len >= 3 && a[1] == DecBufferBlock && a[0] < bound) sb[a[0]] |= 1;
-        else if ((op == OpTypeArray || op == OpTypeRuntimeArray) && len >= 3 && a[0] < bound && a[1] < bound && (sb[a[1]] & 1)) sb[a[0]] |= 1;
-        else if (op == OpTypePointer && len == 4 && a[0] < bound) { pt_sc[a[0]] = a[1]; pt_to[a[0]] = a[2]; }
-        else if (op == OpVariable && len >= 4 && a[0] < bound && a[1] < bound && a[2] == SCUniform && pt_to[a[0]] < bound && (sb[pt_to[a[0]]] & 1)) { sb[a[1]] |= 2; sb[a[0]] |= 4; }
-        else if ((op == OpAccessChain || op == OpInBoundsAccessChain || op == OpPtrAccessChain || op == OpInBoundsPtrAccessChain || op == OpCopyObject) && len >= 4 && a[0] < bound
-                 && a[1] < bound && a[2] < bound && (sb[a[2]] & 2)) { if (pt_sc[a[0]] != SCUniform) ok = 0; sb[a[1]] |= 2; sb[a[0]] |= 4; }
-        else if (op == OpFunctionParameter && len >= 3 && a[0] < bound && pt_sc[a[0]] == SCUniform) ok = 0;   // (a pointer passed to a function: not rewritten)
-        else if ((op == OpPhi || op == OpSelect || op == OpFunctionCall) && len >= 3) { for (uint32_t x = 2; x < len - 1; x++) if (a[x] < bound && (sb[a[x]] & 2)) ok = 0; }
-    }
-    for (uint32_t t = 0; t < bound && ok; t++) {   // each Uniform pointer type a storage-buffer pointer has: its StorageBuffer twin
-        if (!(sb[t] & 4)) continue;
-        for (uint32_t u = 0; u < bound && !sbty[t]; u++) if (pt_sc[u] == SCStorageBuffer && pt_to[u] == pt_to[t]) sbty[t] = u;
-        if (!sbty[t]) sbty[t] = nbound++;
-    }
-    if (!ok) { snprintf(err, errn, "a storage-buffer pointer passed to a function, selected or merged"); free(sb); free(pt_sc); free(pt_to); free(sbty); free(k); free(vtype); free(bc_from); return NULL; }
-    vec_t o = {0};
-    int good = put_n(&o, w, 5);
-    if (good && o.w[1] < 0x10500) o.w[1] = 0x10500;
-    if (good) o.w[3] = nbound;
-    for (size_t i = 5; i < nw && good;) {
-        uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *a = w + i + 1;
-        if (op == OpDecorate && len >= 3 && a[1] == DecBufferBlock) { good = put_n(&o, w + i, len); if (good) o.w[o.n - len + 2] = DecBlock; i += len; continue; }
-        if (op == OpTypePointer && len == 4 && a[0] < bound && (sb[a[0]] & 4) && sbty[a[0]] >= bound) {   // a new StorageBuffer twin after the Uniform type
-            good = put_n(&o, w + i, len) && put(&o, 4u << 16 | OpTypePointer) && put(&o, sbty[a[0]]) && put(&o, SCStorageBuffer) && put(&o, a[2]); i += len; continue; }
-        if (op == OpVariable && len >= 4 && a[1] < bound && (sb[a[1]] & 2)) { good = put_n(&o, w + i, len); if (good) { o.w[o.n - len + 1] = sbty[a[0]]; o.w[o.n - len + 3] = SCStorageBuffer; } i += len; continue; }
-        if ((op == OpAccessChain || op == OpInBoundsAccessChain || op == OpPtrAccessChain || op == OpInBoundsPtrAccessChain || op == OpCopyObject) && len >= 4 && a[1] < bound && (sb[a[1]] & 2)) {
-            good = put_n(&o, w + i, len); if (good) o.w[o.n - len + 1] = sbty[a[0]]; i += len; continue; }
-        if (op == OpCapability && a[0] == CapInt64) { i += len; continue; }
-        if ((op == OpTypeInt && (k[a[0]] & 1)) || (op == OpBitcast && len == 4 && (k[a[1]] & 2))) { i += len; continue; }
-        if ((op == OpName || op == OpDecorate) && len >= 2 && a[0] < bound && (k[a[0]] & 3)) { i += len; continue; }
-        if (op == OpConvertUToPtr && len == 4 && (k[a[2]] & 2)) { good = put(&o, 4u << 16 | OpBitcast) && put(&o, a[0]) && put(&o, a[1]) && put(&o, bc_from[a[2]]); i += len; continue; }
-        if (op == OpEntryPoint && len >= 4) {
-            uint32_t s = 2; while (s < len - 1 && (a[s] >> 24)) s++; s++;   // past the name's last word (its last byte is 0)
-            size_t at = o.n; good = put_n(&o, w + i, len);
-            for (uint32_t g = 0; g < bound && good; g++) {
-                if (!(k[g] & 8)) continue;
-                int listed = 0; for (uint32_t x = s; x < len - 1; x++) if (a[x] == g) listed = 1;
-                if (!listed) good = put(&o, g);
-            }
-            if (good) o.w[at] = (uint32_t)(o.n - at) << 16 | OpEntryPoint;
-            i += len; continue;
-        }
-        good = put_n(&o, w + i, len); i += len;
-    }
-    free(k); free(vtype); free(bc_from); free(sb); free(pt_sc); free(pt_to); free(sbty);
-    if (!good) { free(o.w); snprintf(err, errn, "out of memory"); return NULL; }
-    *changed = 1; *out_nw = o.n; return o.w;
-}
-int vka_spv_declares_int64(const uint32_t *w, size_t nw) {   // 1 = OpCapability Int64
-    if (nw < 5 || w[0] != 0x07230203) return 0;
-    for (size_t i = 5; i < nw;) { uint32_t op = w[i] & 0xffff, len = w[i] >> 16; if (!len) return 0; if (op == 17 && len >= 2 && w[i + 1] == 11) return 1; if (op == 54) return 0; i += len; }   // (capabilities come first; stops at the first function)
-    return 0;
-}
-
-// vka_spv_nonuniform: NonUniform on the dynamically indexed texture arrays a game profile asks for (nonuniform_texture_arrays; vka_shader.c lib_words). The translator
-// never marks an index NonUniform (its host query for it answers no), so a pixel shader that picks an element of a sampled-image array by a per-pixel value reads it as
-// if the index were the same across the subgroup: Adreno takes one element per 64-lane wave, so in an 8x8 pixel tile whose pixels pick different elements all read one
-// of them (Fire Emblem Fortune's Weave's deferred lighting: its probe cube arrays, square blocks on the walls). Taken: each access chain into a UniformConstant array of
-// sampled images (or of images with Sampled 1), not a buffer or subpass image, outside the texture pool (set pool_set bindings pool_tex and pool_smp: left alone), with
-// an index that is not a constant. The index, the chain, each load of it and each OpSampledImage / OpImage / OpCopyObject of such a load are decorated NonUniform (the
-// Vulkan rule: the value an image instruction uses must be, when its descriptor is not dynamically uniform). ShaderNonUniform and SampledImageArrayNonUniformIndexing are
-// added when a site is decorated, OpExtension "SPV_EXT_descriptor_indexing" below SPIR-V 1.5. Nothing else moves and no id is added (the bound stays). Ids already
-// decorated and capabilities already there are kept, so a second run changes nothing. Counted, not changed: dynamic chains into the pool and into other arrays (storage,
-// buffer or input attachment images, samplers, buffer blocks). Refused (NULL with the reason in err; the module is then used as it is): a chain of more than one index
-// or into an array of such arrays, or a site's chain used by anything but an OpLoad. NULL with err empty: nothing to do. c may be NULL
-enum { NU_OpExtension = 10, NU_OpCapability = 17, NU_OpTypeImage = 25, NU_OpTypeSampler = 26, NU_OpTypeSampledImage = 27, NU_OpTypeArray = 28, NU_OpTypeRuntimeArray = 29,
-       NU_OpTypePointer = 32, NU_OpFunction = 54, NU_OpVariable = 59, NU_OpLoad = 61, NU_OpAccessChain = 65, NU_OpInBoundsAccessChain = 66, NU_OpDecorate = 71,
-       NU_OpCopyObject = 83, NU_OpSampledImage = 86, NU_OpImage = 100, NU_OpLine = 8,
-       NU_DecNonUniform = 5300, NU_CapShaderNonUniform = 5301, NU_CapSampledImageArrayNonUniformIndexing = 5307, NU_DimBuffer = 5, NU_DimSubpassData = 6,
-       NU_SCUniformConstant = 0, NU_SCUniform = 2, NU_SCStorageBuffer = 12, NU_ARRAY = 0x10 };
-static const char NU_EXT[] = "SPV_EXT_descriptor_indexing";
-uint32_t *vka_spv_nonuniform(const uint32_t *w, size_t nw, uint32_t pool_set, uint32_t pool_tex, uint32_t pool_smp, size_t *out_nw, vka_nu_count *c, char *err, size_t errn) {
-    vka_nu_count z; if (!c) c = &z;
-    memset(c, 0, sizeof *c);
-    if (err && errn) err[0] = 0;
-    if (nw < 5 || w[0] != 0x07230203u || !w[3]) { if (err && errn) snprintf(err, errn, "not a SPIR-V module"); c->refused = 1; return NULL; }
-    uint32_t bound = w[3], ver = w[1];
-    // per id: flag 1 a constant, 2 already NonUniform; tkind 1 an eligible element type, 2 another image or sampler type, NU_ARRAY an array (ptee its element);
-    // mark 1 a site's chain, 2 a load of one, 4 to be decorated
-    uint8_t *flag = calloc(bound, 1), *mark = calloc(bound, 1);
-    uint32_t *tkind = calloc(bound, 4), *ptee = calloc(bound, 4), *psc = calloc(bound, 4), *vptr = calloc(bound, 4), *dset = malloc(bound * 4), *dbind = malloc(bound * 4);
-    uint32_t *o = NULL;
-#define NU_FAIL(...) do { if (err && errn) snprintf(err, errn, __VA_ARGS__); c->refused = 1; goto done; } while (0)
-    if (!flag || !mark || !tkind || !ptee || !psc || !vptr || !dset || !dbind) NU_FAIL("out of memory");
-    memset(dset, 0xff, bound * 4); memset(dbind, 0xff, bound * 4);
-    int cap_nu = 0, cap_si = 0, has_ext = 0, in_fn = 0;
-    size_t cap_end = 0, annot_end = 0, pre_end = 0;
+    if (!(cls = calloc(bound, 4)) || !(loc = calloc(bound, 4)) || !(ty = calloc(bound, 4)) || !(ptee = calloc(bound, 4))) FAIL("out of memory");
+    for (uint32_t i = 0; i < bound; i++) loc[i] = ~0u;
+    uint32_t t_f32 = 0, t_bool = 0, t_fvec[5] = {0}, t_bvec[5] = {0};
+    size_t first_fn = nw;
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
-        if (!len || i + len > nw) NU_FAIL("bad instruction at word %zu", i);
-        if (op == NU_OpFunction) in_fn = 1;
-        if (!in_fn) {
-            if (op == NU_OpCapability && len >= 2) { cap_end = i + len; if (w[i + 1] == NU_CapShaderNonUniform) cap_nu = 1; if (w[i + 1] == NU_CapSampledImageArrayNonUniformIndexing) cap_si = 1; }
-            else if (op == NU_OpExtension && (size_t)(len - 1) * 4 >= sizeof NU_EXT && !memcmp(w + i + 1, NU_EXT, sizeof NU_EXT)) has_ext = 1;
-            else if (is_annot(op)) annot_end = i + len;
-            if ((op >= 2 && op <= 17 && op != NU_OpLine) || op == 330 || op == 331) pre_end = i + len;   // the preamble and debug instructions (where decorations go in a module that has none)
-            if (op == NU_OpDecorate && len >= 3 && w[i + 1] < bound) {
-                if (w[i + 2] == NU_DecNonUniform) flag[w[i + 1]] |= 2;
-                else if (len >= 4 && w[i + 2] == DecDescriptorSet) dset[w[i + 1]] = w[i + 3];
-                else if (len >= 4 && w[i + 2] == DecBinding) dbind[w[i + 1]] = w[i + 3];
-            }
-            else if (op == NU_OpTypeImage && len >= 9 && w[i + 1] < bound) tkind[w[i + 1]] = w[i + 3] != NU_DimBuffer && w[i + 3] != NU_DimSubpassData && w[i + 7] == 1 ? 1 : 2;
-            else if (op == NU_OpTypeSampledImage && len >= 3 && w[i + 1] < bound) tkind[w[i + 1]] = w[i + 2] < bound && tkind[w[i + 2]] == 1 ? 1 : 2;
-            else if (op == NU_OpTypeSampler && len >= 2 && w[i + 1] < bound) tkind[w[i + 1]] = 2;
-            else if ((op == NU_OpTypeArray || op == NU_OpTypeRuntimeArray) && len >= 3 && w[i + 1] < bound) { tkind[w[i + 1]] = NU_ARRAY; ptee[w[i + 1]] = w[i + 2]; }
-            else if (op == NU_OpTypePointer && len >= 4 && w[i + 1] < bound) { psc[w[i + 1]] = w[i + 2] + 1; ptee[w[i + 1]] = w[i + 3]; }
-            else if (op >= 41 && op <= 52 && len >= 3 && w[i + 2] < bound) flag[w[i + 2]] |= 1;   // OpConstantTrue .. OpSpecConstantOp
-            else if (op == NU_OpVariable && len >= 4 && w[i + 2] < bound) vptr[w[i + 2]] = w[i + 1];
-            i += len; continue;
+        if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
+        if (op == OpDecorate && len >= 4 && w[i + 2] == DecLocation && w[i + 1] < bound) loc[w[i + 1]] = w[i + 3];
+        else if (op == OpTypeFloat && len >= 3 && w[i + 2] == 32 && w[i + 1] < bound) { t_f32 = w[i + 1]; ty[t_f32] = 1; t_fvec[1] = t_f32; }
+        else if (op == OpTypeBool && len >= 2) t_bool = w[i + 1];
+        else if (op == OpTypeVector && len >= 4 && w[i + 3] >= 2 && w[i + 3] <= 4 && w[i + 1] < bound) {
+            if (w[i + 2] == t_f32 && t_f32) { ty[w[i + 1]] = w[i + 3]; t_fvec[w[i + 3]] = w[i + 1]; }
+            if (w[i + 2] == t_bool && t_bool) t_bvec[w[i + 3]] = w[i + 1];
         }
-        if ((op == NU_OpAccessChain || op == NU_OpInBoundsAccessChain) && len >= 5 && w[i + 3] < bound && vptr[w[i + 3]] && w[i + 4] < bound && !(flag[w[i + 4]] & 1)) {
-            uint32_t v = w[i + 3], pt = vptr[v] < bound ? vptr[v] : 0, sc = pt && psc[pt] ? psc[pt] - 1 : UINT32_MAX, arr = pt ? ptee[pt] : 0;
-            uint32_t el = arr && arr < bound && tkind[arr] == NU_ARRAY ? ptee[arr] : 0, ek = 0, depth = 1;
-            while (el && el < bound && tkind[el] == NU_ARRAY && depth < 8) el = ptee[el], depth++;   // (an array of arrays: its element type)
-            if (el && el < bound) ek = tkind[el];
-            if (el && (sc == NU_SCUniformConstant || sc == NU_SCUniform || sc == NU_SCStorageBuffer)) {   // a dynamic index into a descriptor array
-                if (dset[v] == pool_set && (dbind[v] == pool_tex || dbind[v] == pool_smp)) c->pool++;
-                else if (sc != NU_SCUniformConstant || ek != 1) c->skipped++;
-                else {
-                    if (len != 5 || depth != 1) NU_FAIL("a texture array access chain with %u indices", len - 4);
-                    c->sites++; mark[w[i + 2]] |= 1 | 4; mark[w[i + 4]] |= 4;
-                    i += len; continue;
-                }
-            }
+        else if (op == OpTypePointer && len >= 4 && w[i + 2] == SCOutput && w[i + 1] < bound) ptee[w[i + 1]] = w[i + 3];
+        else if (op == OpVariable && len >= 4 && w[i + 3] == SCOutput && w[i + 1] < bound && w[i + 2] < bound && first_fn == nw) {
+            uint32_t pt = ptee[w[i + 1]], n = pt < bound ? ty[pt] : 0;
+            if (n && loc[w[i + 2]] != ~0u) cls[w[i + 2]] = n | 16;   // (a built-in output such as FragDepth has no Location: left as it is)
         }
-        // a site's chain may be used only as an OpLoad's pointer; an OpSampledImage / OpImage / OpCopyObject of a load of one is decorated too
-        for (uint32_t k = 1; k < len; k++) {
-            uint32_t id = w[i + k];
-            if (id >= bound || !(mark[id] & 3) || pf_lit(op, k) || (op == NU_OpLine && k >= 2)) continue;
-            if (mark[id] & 1) { if (op != NU_OpLoad || k != 3) NU_FAIL("a texture array access chain used by opcode %u, not a load", op); mark[w[i + 2]] |= 2 | 4; }
-            else if ((op == NU_OpSampledImage || op == NU_OpImage || op == NU_OpCopyObject) && k == 3) mark[w[i + 2]] |= 4;
-        }
+        else if (op == OpFunction && first_fn == nw) first_fn = i;
         i += len;
     }
-    {
-        int ndec = 0;
-        for (uint32_t id = 1; id < bound; id++) if ((mark[id] & 4) && !(flag[id] & 2)) ndec++;
-        int add_nu = c->sites && !cap_nu, add_si = c->sites && !cap_si, add_ext = c->sites && ver < 0x10500 && !has_ext;
-        if (!ndec && !add_nu && !add_si && !add_ext) goto done;   // nothing to do: no site, or a module this has been through
-        if (!cap_end) NU_FAIL("no OpCapability");
-        size_t dec_at = annot_end ? annot_end : pre_end, extw = (sizeof NU_EXT + 3) / 4;
-        if (dec_at < cap_end) dec_at = cap_end;
-        if (!(o = malloc((nw + 2 * (size_t)(add_nu + add_si) + (add_ext ? 1 + extw : 0) + 3 * (size_t)ndec) * 4))) NU_FAIL("out of memory");
-        size_t n = cap_end;
-        memcpy(o, w, cap_end * 4);   // the header and capabilities, then the new capabilities and extension
-        if (add_nu) { o[n++] = 2u << 16 | NU_OpCapability; o[n++] = NU_CapShaderNonUniform; }
-        if (add_si) { o[n++] = 2u << 16 | NU_OpCapability; o[n++] = NU_CapSampledImageArrayNonUniformIndexing; }
-        if (add_ext) { o[n++] = (uint32_t)(1 + extw) << 16 | NU_OpExtension; memset(o + n, 0, extw * 4); memcpy(o + n, NU_EXT, sizeof NU_EXT); n += extw; }
-        memcpy(o + n, w + cap_end, (dec_at - cap_end) * 4); n += dec_at - cap_end;   // up to the end of the decorations, then the new ones by id
-        for (uint32_t id = 1; id < bound; id++) if ((mark[id] & 4) && !(flag[id] & 2)) { o[n++] = 3u << 16 | NU_OpDecorate; o[n++] = id; o[n++] = NU_DecNonUniform; }
-        memcpy(o + n, w + dec_at, (nw - dec_at) * 4); n += nw - dec_at;
-        c->decorated = ndec; c->caps = add_nu + add_si; c->ext = add_ext;
-        *out_nw = n;
+    // The stores to rewrite, and the uses this does not follow
+    uint32_t need = 0; int nsites = 0;   // need: bit n = a store of n components
+    for (size_t i = first_fn; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4 && w[i + 3] < bound && cls[w[i + 3]]) {
+            if (len != 5 || !(cls[w[i + 3]] & 16) || (cls[w[i + 3]] & 7) < 2 || w[i + 2] >= bound) FAIL("an access chain of %u indexes into a colour output", len - 4);
+            cls[w[i + 2]] = 1;   // one component: a pointer to the float
+        }
+        else if (op == OpStore && len >= 3 && w[i + 1] < bound && cls[w[i + 1]]) { need |= 1u << (cls[w[i + 1]] & 7); nsites++; }
+        else if (op == OpFunctionCall || op == OpImageTexelPointer || op == OpCopyMemory || op == OpCopyMemorySized || op == OpPtrAccessChain || op == OpInBoundsPtrAccessChain ||
+                 op == OpCopyObject || op == OpSelect || op == OpPhi || op == OpReturnValue || (op >= 227 && op <= 242))
+            for (uint32_t k = 1; k < len; k++) if (w[i + k] < bound && cls[w[i + k]]) FAIL("opcode %u hands on a colour output's pointer (id %u)", op, w[i + k]);
+        i += len;
     }
-done:
-#undef NU_FAIL
-    free(flag); free(mark); free(tkind); free(ptee); free(psc); free(vptr); free(dset); free(dbind);
-    return o;
+    if (!nsites) { free(cls); free(loc); free(ty); free(ptee); return NULL; }   // (err empty: nothing to do)
+    // New ids: the bool types the module lacks, and a null constant per float type stored
+    uint32_t nb = bound, mk_bool = 0, mk_bvec[5] = {0}, zero[5] = {0};
+    if (!t_bool) t_bool = mk_bool = nb++;
+    for (int n = 2; n <= 4; n++) if ((need >> n & 1) && !t_bvec[n]) t_bvec[n] = mk_bvec[n] = nb++;
+    t_bvec[1] = t_bool;
+    for (int n = 1; n <= 4; n++) if (need >> n & 1) { if (!t_fvec[n]) FAIL("no float type of %d components", n); zero[n] = nb++; }
+    if (!put_n(&o, w, 5)) FAIL("out of memory");
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *in = w + i;
+        if (i == first_fn) {   // the new types and constants go right before the first function
+            if (mk_bool) { uint32_t x[2] = {2u << 16 | OpTypeBool, mk_bool}; if (!put_n(&o, x, 2)) FAIL("out of memory"); }
+            for (int n = 2; n <= 4; n++) if (mk_bvec[n]) { uint32_t x[4] = {4u << 16 | OpTypeVector, mk_bvec[n], t_bool, (uint32_t)n}; if (!put_n(&o, x, 4)) FAIL("out of memory"); }
+            for (int n = 1; n <= 4; n++) if (zero[n]) { uint32_t x[3] = {3u << 16 | OpConstantNull, t_fvec[n], zero[n]}; if (!put_n(&o, x, 3)) FAIL("out of memory"); }
+        }
+        if (i >= first_fn && op == OpStore && len >= 3 && w[i + 1] < bound && cls[w[i + 1]]) {
+            uint32_t n = cls[w[i + 1]] & 7, a = nb++, b = nb++, c = nb++, d = nb++;
+            uint32_t x[19] = {4u << 16 | OpIsNan, t_bvec[n], a, w[i + 2], 4u << 16 | OpIsInf, t_bvec[n], b, w[i + 2], 5u << 16 | OpLogicalOr, t_bvec[n], c, a, b,
+                              6u << 16 | OpSelect, t_fvec[n], d, c, zero[n], w[i + 2]};
+            if (!put_n(&o, x, 19) || !put_n(&o, in, len)) FAIL("out of memory");
+            o.w[o.n - len + 2] = d;
+            i += len; continue;
+        }
+        if (!put_n(&o, in, len)) FAIL("out of memory");
+        i += len;
+    }
+    o.w[3] = nb;
+    free(cls); free(loc); free(ty); free(ptee);
+    if (sites) *sites = nsites;
+    *out_nw = o.n; return o.w;
+fail:
+    free(cls); free(loc); free(ty); free(ptee); free(o.w);
+    return NULL;
+#undef FAIL
+}
+
+// vka_spv_i64_ptr: physical storage buffer pointers made without 64-bit integers. The translator makes a raw global memory access's pointer from the address's two
+// 32-bit words: OpCompositeConstruct uvec2 (lo, hi), OpBitcast to a 64-bit integer, OpConvertUToPtr. That is the only 64-bit integer such a module has, yet it
+// declares Int64 for it, which a device that reports shaderInt64 = 0 does not take (Qualcomm's 512.676 on the Adreno 740 refuses most such pipelines with -13).
+// SPV_KHR_physical_storage_buffer lets OpBitcast make the pointer from the uvec2 itself, component 0 the low word as the 64-bit bitcast read it, so Int64, the
+// 64-bit integer types and those bitcasts go and each OpConvertUToPtr of one becomes an OpBitcast of its uvec2. A module that uses a 64-bit integer for anything
+// else (arithmetic, a constant, a load, a phi, atomics) is refused and used as it is; so is one where the scan cannot tell an id from a literal (the safe side)
+enum { I64_Capability = 17, I64_CapInt64 = 11, I64_CapInt64Atomics = 12, I64_CapInt64ImageEXT = 5016, I64_TypeInt = 21, I64_TypeVector = 23,
+       I64_CompositeConstruct = 80, I64_ConvertUToPtr = 120, I64_Bitcast = 124, I64_Name = 5, I64_Decorate = 71, I64_DecorateId = 332, I64_DecorateString = 5632 };
+static int i64_lit(uint32_t op, uint32_t k) {   // word k of an instruction of opcode op is a literal (a string, number or enumerant), for this scan
+    switch (op) {
+    case 3: case 4: case 7: case 10: case 11: case 14: case 15: case 16: case 17: case 330: return 1;   // source, strings, extensions, memory model, entry point, modes, capabilities
+    case 5: case 6: case 8: return k >= 2;   // OpName, OpMemberName, OpLine
+    case 21: case 22: return k >= 2;         // OpTypeInt, OpTypeFloat
+    case 23: case 24: return k == 3;         // OpTypeVector, OpTypeMatrix: the count
+    case 25: return k >= 3;                  // OpTypeImage
+    case 32: case 39: return k == 2;         // OpTypePointer, OpTypeForwardPointer: the storage class
+    case 52: case 54: return k == 3;         // OpSpecConstantOp: the opcode; OpFunction: the control
+    case 43: case 50: return k >= 3;         // OpConstant, OpSpecConstant
+    case 59: return k == 3;                  // OpVariable: the storage class
+    case 63: return k >= 3;                  // OpCopyMemory: memory operands
+    case 64: return k >= 4;                  // OpCopyMemorySized
+    case 71: case 72: case 5632: case 5633: return k >= 2;   // the decorations and their literals
+    case 342: return k == 4;                 // OpGroupNonUniformBallotBitCount: the group operation
+    default: return (op >= 349 && op <= 364 && k == 4) || pf_lit(op, k);   // the group operation of a subgroup reduction
+    }
+}
+uint32_t *vka_spv_i64_ptr(const uint32_t *w, size_t nw, size_t *out_nw, int *sites, char *err, size_t errn) {
+#define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
+    uint8_t *t64 = NULL, *u32 = NULL, *v2 = NULL, *cast = NULL; uint32_t *src = NULL, *ty = NULL; vec_t o = {0};
+    *sites = 0; if (errn) err[0] = 0;
+    if (nw < 5 || w[0] != 0x07230203) { snprintf(err, errn, "not SPIR-V"); return NULL; }
+    int cap = 0;
+    for (size_t i = 5; i < nw;) {   // the capabilities lead the module
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || i + len > nw) { snprintf(err, errn, "bad instruction at word %zu", i); return NULL; }
+        if (op != I64_Capability) break;
+        if (len >= 2 && (w[i + 1] == I64_CapInt64Atomics || w[i + 1] == I64_CapInt64ImageEXT)) { snprintf(err, errn, "64-bit atomics or images"); return NULL; }
+        cap |= len >= 2 && w[i + 1] == I64_CapInt64;
+        i += len;
+    }
+    if (!cap) return NULL;   // nothing to do
+    uint32_t bound = w[3];
+    t64 = calloc(bound, 1); u32 = calloc(bound, 1); v2 = calloc(bound, 1); cast = calloc(bound, 1); src = calloc(bound, 4); ty = calloc(bound, 4);
+    if (!t64 || !u32 || !v2 || !cast || !src || !ty) FAIL("out of memory");
+    for (size_t i = 5; i < nw;) {   // the integer types, the two-word vectors, the type of each constructed composite
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
+        if (op == I64_TypeInt && len >= 4 && w[i + 1] < bound) { if (w[i + 2] == 64) t64[w[i + 1]] = 1; else if (w[i + 2] == 32) u32[w[i + 1]] = 1; }
+        else if (op == I64_TypeVector && len >= 4 && w[i + 1] < bound && w[i + 2] < bound && u32[w[i + 2]] && w[i + 3] == 2) v2[w[i + 1]] = 1;
+        else if (op == I64_CompositeConstruct && len >= 3 && w[i + 2] < bound) ty[w[i + 2]] = w[i + 1];
+        i += len;
+    }
+    for (size_t i = 5; i < nw; i += w[i] >> 16) {   // the 64-bit bitcasts, each of a constructed pair of 32-bit words
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op != I64_Bitcast || len != 4 || w[i + 1] >= bound || !t64[w[i + 1]]) continue;
+        uint32_t a = w[i + 2], v = w[i + 3];
+        if (a >= bound || v >= bound || ty[v] >= bound || !v2[ty[v]]) FAIL("a 64-bit bitcast of something other than a constructed pair of 32-bit words");
+        cast[a] = 1; src[a] = v;
+    }
+#define I64_DROPPED(op, len, i) ((((op) == I64_TypeInt || (op) == I64_Bitcast) && (len) >= 2 && w[(i) + 1] < bound && t64[w[(i) + 1]]) \
+        || (((op) == I64_Name || (op) == I64_Decorate || (op) == I64_DecorateId || (op) == I64_DecorateString) && (len) >= 2 && w[(i) + 1] < bound && (t64[w[(i) + 1]] || cast[w[(i) + 1]])))
+    for (size_t i = 5; i < nw; i += w[i] >> 16) {   // any other use of a 64-bit integer type or of such a bitcast refuses
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (I64_DROPPED(op, len, i)) continue;
+        if (op == I64_ConvertUToPtr && len == 4 && w[i + 3] < bound && cast[w[i + 3]]) { (*sites)++; continue; }
+        for (uint32_t k = 1; k < len; k++) if (w[i + k] < bound && (t64[w[i + k]] || cast[w[i + k]]) && !i64_lit(op, k)) FAIL("a 64-bit integer used by opcode %u", op);
+    }
+    if (!put_n(&o, w, 5)) FAIL("out of memory");
+    for (size_t i = 5; i < nw; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if ((op == I64_Capability && len == 2 && w[i + 1] == I64_CapInt64) || I64_DROPPED(op, len, i)) continue;
+        if (op == I64_ConvertUToPtr && len == 4 && w[i + 3] < bound && cast[w[i + 3]]) {
+            uint32_t x[4] = {4u << 16 | I64_Bitcast, w[i + 1], w[i + 2], src[w[i + 3]]};
+            if (!put_n(&o, x, 4)) FAIL("out of memory");
+            continue;
+        }
+        if (!put_n(&o, w + i, len)) FAIL("out of memory");
+    }
+#undef I64_DROPPED
+    free(t64); free(u32); free(v2); free(cast); free(src); free(ty);
+    *out_nw = o.n; return o.w;
+fail:
+    free(t64); free(u32); free(v2); free(cast); free(src); free(ty); free(o.w); *sites = 0;
+    return NULL;
+#undef FAIL
 }

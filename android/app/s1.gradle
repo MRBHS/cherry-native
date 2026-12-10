@@ -41,9 +41,9 @@ def shaderInputsOf = { String game ->
     }
     def vk = tsvRows(game, 'guest_vulkan')  // PEANUTS: a guest Vulkan game whose SPIR-V is RomFS files (Hades): locked to its main build
     if (!vk.isEmpty()) {
-        if (vk.size() != 1 || vk[0].size() != 2 || !(vk[0][1] ==~ /[0-9a-f]{32}/))
-            throw new GradleException("$game: guest_vulkan requires one main build ID")
-        return 'vulkan:' + vk[0][1]
+        if (vk.size() != 1 || vk[0].size() < 2 || vk[0].drop(1).any { !(it ==~ /[0-9a-f]{32}/) })   // one or more main builds (Super Mario Galaxy 2)
+            throw new GradleException("$game: guest_vulkan requires main build IDs")
+        return 'vulkan:' + vk[0].drop(1).join(',')
     }
     try { def r = providers.exec { commandLine('python3', new File(repo, 'dm/gfx/tools/dmsh_chain.py').path, '--inputs'); environment('DM_GAME', game); ignoreExitValue = true }.standardOutput.asText.get().trim(); r ==~ /[0-9a-f]{12}/ ? r : 'unknown' } catch (Exception e) { 'unknown' }
 }
@@ -337,7 +337,11 @@ tasks.named('preBuild') { dependsOn s1Config }
 
 // The S1 host: s1/android/app/src/main/cpp built as its own CMake project (android/s1host: the same targets as Cherry's, so not in Cherry's CMake project),
 // outputs renamed with _s1 (libnxhost_s1.so, libnxlaunch_s1.so, libnximport_s1.so). libnxadreno.so, libhook_impl.so and libmain_hook.so are Cherry's: the same sources
-def s1Build = layout.buildDirectory.dir('s1host')
+// Cherry flavors (-PnxFlavor, build.gradle): mali builds the Switch 1 replay from dm/gfx/vk_android_mali (NX_VK_MALI) in a build directory of its own
+// legacy builds the standard replay with its Vulkan 1.1/1.2 paths (NX_VK_LEGACY); mali and legacy build for Android 10 (API 29), standard for API 31 as before
+def s1Flavor = providers.gradleProperty('nxFlavor').getOrElse('standard')
+def s1Mali = s1Flavor == 'mali', s1Legacy = s1Flavor == 'legacy'
+def s1Build = layout.buildDirectory.dir(s1Mali ? 's1host-mali' : s1Legacy ? 's1host-legacy' : 's1host')
 def s1Jni = layout.buildDirectory.dir('s1jni')
 def s1Host = tasks.register('nxS1Host') {
     outputs.upToDateWhen { false }   // ninja decides what is out of date
@@ -350,8 +354,8 @@ def s1Host = tasks.register('nxS1Host') {
         def run = { List a0 -> List<String> a = a0.collect { it.toString() }; def p = new ProcessBuilder(a).directory(b).redirectErrorStream(true).start(); def t = p.inputStream.text; if (p.waitFor() != 0) throw new GradleException("S1 host: ${a.join(' ')} failed:\n" + t.readLines().takeRight(40).join('\n')) }
         if (!new File(b, 'build.ninja').isFile())
             run([cmake.path, '-G', 'Ninja', "-DCMAKE_MAKE_PROGRAM=${ninja.path}", "-DCMAKE_TOOLCHAIN_FILE=${new File(ndk, 'build/cmake/android.toolchain.cmake').path}",
-                 '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-31', '-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DNX_GENERIC_HOST=ON', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
-                 '-DNX_LSFG=ON', file('../s1host').path])
+                 '-DANDROID_ABI=arm64-v8a', "-DANDROID_PLATFORM=android-${s1Mali || s1Legacy ? 29 : 31}", '-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DNX_GENERIC_HOST=ON', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
+                 "-DNX_LSFG=${s1Legacy ? 'OFF' : 'ON'}", "-DNX_VK_MALI=${s1Mali ? 'ON' : 'OFF'}", "-DNX_VK_LEGACY=${s1Legacy ? 'ON' : 'OFF'}", file('../s1host').path])
         run([ninja.path, 'nxhost', 'nxlaunch', 'nximport'])
         def o = new File(s1Jni.get().asFile, 'arm64-v8a'); project.delete(o); o.mkdirs()
         ['peanuts/host/libnxhost_s1.so', 'peanuts/libnxlaunch_s1.so', 'peanuts/nximport/libnximport_s1.so'].each { f -> java.nio.file.Files.copy(new File(b, f).toPath(), new File(o, new File(f).name).toPath()) }

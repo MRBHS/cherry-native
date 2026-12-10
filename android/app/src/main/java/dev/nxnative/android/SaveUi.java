@@ -69,7 +69,7 @@ final class SaveUi {
     /** Whether Back up saves exports a zip (SaveZip.export: no shared folder the app may write, or it is inside app storage) */
     static boolean exports(Context c, Game g) {
         File s = backups(g);
-        return SaveZip.export(s, AppStorage.root(c), Environment.isExternalStorageManager() && SaveZip.writable(s));
+        return SaveZip.export(s, AppStorage.root(c), dev.nxnative.android.Compat.allFiles() && SaveZip.writable(s));
     }
 
     /** Where backups go and where a restore's automatic backup goes: the shared folder, or the app's own when the backup is exported */
@@ -214,7 +214,7 @@ final class SaveUi {
     static void restoreList(MainActivity a, Game g) {
         if (!ready(a, g, "restore")) return;
         List<SaveStore.Backup> l = new ArrayList<>();
-        if (Environment.isExternalStorageManager()) l.addAll(SaveStore.list(backups(g)));
+        if (dev.nxnative.android.Compat.allFiles()) l.addAll(SaveStore.list(backups(g)));
         if (!SaveStore.same(appBackups(a, g), backups(g))) l.addAll(SaveStore.list(appBackups(a, g)));
         l.sort(UserSaves.order(a, g));   // PEANUTS: the picked user's backups first, each part newest first (upstream: newest first)
         String[] labels = new String[l.size() + 1];

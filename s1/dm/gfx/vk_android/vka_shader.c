@@ -508,6 +508,7 @@ static const tp_ent *tabpool_of(const vka_shlib *L, const dmsh_vk_entry *e) {
 // vertex shader: every module of it is made from its words with those inputs flat (vka_memu_fs_flat), so the variants and retypes made from them are too
 static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
     uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
+    if (w && !V.nu_sampled) *nb = vka_spv_drop_nonuniform(w, *nb / 4) * 4;   // the library's NonUniform marks on a device that cannot take them
     const tp_ent *tp = w ? tabpool_of(L, e) : NULL;   // PEANUTS: its arrays over tables of handles read through the pool (above)
     if (tp) { size_t on = 0; int s = 0; char e2[200]; uint32_t *o = vka_spv_table_pool(w, *nb / 4, tp->t, tp->nt, DMSH_VK_SET_POOL, DMSH_VK_POOL_TEX_BINDING, vka_bindless_tex_slots() - 1, &on, &s, e2, sizeof e2);
               if (o) { free(w); w = o; *nb = on * 4; } }
@@ -593,7 +594,7 @@ vka_shader *vka_shader_remap(vka_shader *s, uint64_t map) {
              if (r) { snprintf(err, sizeof err, "vkCreateShaderModule %d", r); mod = VK_NULL_HANDLE; } }
     free(o);
     if (mod && (v = calloc(1, sizeof *v))) {
-        *v = *s; memset(v->mods, 0, sizeof v->mods); v->mods[DMSH_VK_MOD_BASE] = mod;
+        *v = *s; memset(v->mods, 0, sizeof v->mods); v->pins = 0; v->keep_mods = 1; v->mods[DMSH_VK_MOD_BASE] = mod;
         v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL; v->gs_claim = VK_NULL_HANDLE; v->inst_bind = 0;
         v->key = s->key ^ 0x52454d41505f5053ull ^ map * 0x9E3779B97F4A7C15ull;   // ("REMAP_PS"): no library key
         VLOG("pixel shader %016llx for another mesh module: inputs at locations %#x moved, at %#x made (0, 0, 0, 1) (map %016llx)", (unsigned long long)s->key, mv, cs, (unsigned long long)map);
@@ -841,6 +842,71 @@ VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     if (v) { v->next = s->tex; v->k = k; v->mod = mod; s->tex = v; }
     pthread_mutex_unlock(&g_mu);
     return mod;
+}
+// ---------- Modules only while a pipeline is built (DM_VK_MOD_RELEASE) ----------
+// A VkShaderModule is the driver's copy of a stage's SPIR-V, needed only while vkCreate*Pipelines runs. Kept for the shader's life, every variant a pipeline ever asked
+// for (base, output and input retypes, texture retypes, folded constants, geometry links) stays in the driver's heap for the process: thousands of shaders, hundreds
+// of MiB on a phone that has none to spare. A graphics build pins its shaders (pstate_fill) and unpins them when its pipeline is made or refused; the last unpin of a
+// shader takes every module it holds and destroys them outside the lock, the cached lists unlinked so the next build makes them again from the library's words.
+// Kept: compute shaders (cs_obtain asks for their module before its table lookup, on the frame path), task and mesh shaders (their converted forms belong to vka_memu.c),
+// copies whose module is not the library's (keep_mods), and every module while graphics pipeline libraries are on (their parts are keyed on the modules).
+// DM_VK_MOD_RELEASE=0 (restart) keeps every module for the process, as before
+static int mod_release_on(void) {
+    static int r = -1;
+    if (r < 0) {
+        r = VKA_ENV("DM_VK_MOD_RELEASE", 1) && !V.gpl;
+        VLOG("shader modules: %s", r ? "given back to the driver when the last pipeline build of their shader ends, made again from the library at the next build (DM_VK_MOD_RELEASE=0 keeps them)"
+                                     : V.gpl ? "kept for the process (graphics pipeline libraries key their parts on them)" : "kept for the process (DM_VK_MOD_RELEASE=0)");
+    }
+    return r;
+}
+static _Atomic uint64_t g_mod_freed, g_mod_releases;
+void vka_shader_pin(vka_shader *const *sh, int n) {
+    pthread_mutex_lock(&g_mu);
+    for (int i = 0; i < n; i++) if (sh[i]) sh[i]->pins++;
+    pthread_mutex_unlock(&g_mu);
+}
+typedef struct { VkShaderModule *h; size_t n, cap; } mod_bag;
+static void bag_add(mod_bag *b, VkShaderModule m) {   // each handle once: a retype that fell back holds the base module's handle too
+    if (!m) return;
+    for (size_t i = 0; i < b->n; i++) if (b->h[i] == m) return;
+    if (b->n == b->cap) { size_t nc = b->cap ? 2 * b->cap : 16; VkShaderModule *x = realloc(b->h, nc * sizeof *x); if (!x) return; b->h = x; b->cap = nc; }
+    b->h[b->n++] = m;
+}
+static int may_release(const vka_shader *s) {
+    if (!s->e || s->bad || s->keep_mods || s->memu || s->memu_d || s->inst_bind || vka_shader_is_variant(s)) return 0;
+    int st = s->e->stage;
+    return st != DMSH_VK_STAGE_CS && st != DMSH_VK_STAGE_TS && st != DMSH_VK_STAGE_MS;
+}
+void vka_shader_unpin(vka_shader *const *sh, int n) {
+    int rel = mod_release_on();
+    mod_bag b = {0}; void *lists = NULL;   // lists: the unlinked cache nodes, freed after the lock (each node's first word is its next pointer)
+    pthread_mutex_lock(&g_mu);
+    for (int i = 0; i < n; i++) {
+        vka_shader *s = sh[i];
+        if (!s || s->pins <= 0) continue;
+        int dup = 0; for (int j = 0; j < i; j++) if (sh[j] == s) dup = 1;
+        if (--s->pins || !rel || dup || !may_release(s)) continue;
+        for (int v = 0; v < 5; v++) { bag_add(&b, s->mods[v]); s->mods[v] = VK_NULL_HANDLE; }
+        bag_add(&b, s->gs_claim); s->gs_claim = VK_NULL_HANDLE;
+        for (int g = 0; g < 2; g++) { bag_add(&b, s->frz[g]); s->frz[g] = VK_NULL_HANDLE; }
+        for (struct vka_vinmod *x = s->vin; x; x = x->next) bag_add(&b, x->mod);
+        for (struct vka_vinmod *x = s->fout; x; x = x->next) bag_add(&b, x->mod);
+        for (struct vka_texmod *x = s->tex; x; x = x->next) bag_add(&b, x->mod);
+        for (struct vka_gslink *x = s->gslink; x; x = x->next) bag_add(&b, x->mod);
+        void *heads[4] = {s->vin, s->fout, s->tex, s->gslink};
+        s->vin = s->fout = NULL; s->tex = NULL; s->gslink = NULL;
+        for (int h = 0; h < 4; h++) for (void *x = heads[h]; x;) { void *nx = *(void **)x; *(void **)x = lists; lists = x; x = nx; }
+        atomic_fetch_add(&g_mod_releases, 1);
+    }
+    pthread_mutex_unlock(&g_mu);
+    for (void *x = lists; x;) { void *nx = *(void **)x; free(x); x = nx; }
+    for (size_t i = 0; i < b.n; i++) vk.vkDestroyShaderModule(V.dev, b.h[i], NULL);
+    free(b.h);
+    if (b.n) {
+        uint64_t t = atomic_fetch_add(&g_mod_freed, b.n) + b.n, r = atomic_load(&g_mod_releases);
+        if ((t >> 12) != ((t - b.n) >> 12)) VLOG("shader modules: %llu given back to the driver after their pipelines were built (%llu releases)", (unsigned long long)t, (unsigned long long)r);
+    }
 }
 int vka_shader_fout_retyped(vka_shader *s, uint32_t umask, uint32_t smask) {
     VkShaderModule m = vka_shader_fout_module(s, umask, smask);
@@ -1103,3 +1169,37 @@ uint32_t *vka_shader_memu_words(vka_shader *s, size_t *nb, char *err, size_t err
     return w;
 }
 #endif
+
+// ---------- Ported from Asterwake 1.0.13 (GPL-3.0): physical pointers without 64-bit integers, on a device that reports no shaderInt64 ----------
+// The library's raw global memory accesses declare Int64 only to make their pointers. Qualcomm's 512.676 on the Adreno 740 (AYN Thor, 0x802a4035) reports
+// shaderInt64 = 0 and refuses those pipelines with -13 at once, so their draws and dispatches are skipped and the import's GPU preparation returns -2 (GitHub #9,
+// Mario Kart World on a Thor Pro). Ocarina of Time's 16 compute modules refused that way all compile once lowered (each alone on the Thor, 2026-12-07); the one
+// refusal left in its run, 48d00da84b3484df, declares no Int64 (agl's upscaler: the driver gives up on 186 inlined HMMA helpers). The hook sits under the pool reads' one (vka_dev.c installs it first), so every
+// module the host makes is lowered last, after the variants and rewrites above it. DM_VK_I64_PTR (restart; read once): unset = on where the device reports no
+// shaderInt64, 0 = off, 1 = on on every device (an A/B on Turnip). A module that uses 64-bit integers for more than pointers is made as it is, with a red line
+static PFN_vkCreateShaderModule g_i64_next; static _Atomic uint64_t g_i64_mods, g_i64_sites, g_i64_refused;
+static VkResult VKAPI_CALL csm_i64(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
+    if (!ci || !ci->pCode || ci->codeSize < 20) return g_i64_next(d, ci, a, m);
+    size_t on = 0; int sites = 0; char err[160] = "";
+    uint32_t *o = vka_spv_i64_ptr(ci->pCode, ci->codeSize / 4, &on, &sites, err, sizeof err);
+    if (!o) {
+        if (err[0] && atomic_fetch_add(&g_i64_refused, 1) < 8)
+            VRED("64-bit integers: a module that declares Int64 is used as it is (%s): this device reports no shaderInt64, so its pipelines may be refused", err);
+        return g_i64_next(d, ci, a, m);
+    }
+    VkShaderModuleCreateInfo c2 = *ci; c2.codeSize = on * 4; c2.pCode = o;
+    VkResult r = g_i64_next(d, &c2, a, m);
+    free(o);
+    if (r) return r;
+    uint64_t nm = atomic_fetch_add(&g_i64_mods, 1) + 1, ns = atomic_fetch_add(&g_i64_sites, (uint64_t)sites) + (uint64_t)sites;
+    if (nm == 1 || !(nm & (nm - 1)))
+        VLOG("64-bit integers: %llu modules made without Int64, %llu physical pointers bitcast from their two 32-bit words (DM_VK_I64_PTR)", (unsigned long long)nm, (unsigned long long)ns);
+    return r;
+}
+void vka_shader_i64_hook(void) {
+    const char *e = getenv("DM_VK_I64_PTR");
+    int on = e && *e ? strcmp(e, "0") != 0 : !V.int64;
+    if (!on || !vk.vkCreateShaderModule || vk.vkCreateShaderModule == csm_i64) return;
+    g_i64_next = vk.vkCreateShaderModule; vk.vkCreateShaderModule = csm_i64;
+    VLOG("64-bit integers: modules that declare Int64 only for physical pointers are made without it (%s)", e && *e ? "DM_VK_I64_PTR=1" : "the device reports no shaderInt64; DM_VK_I64_PTR=0: off");
+}

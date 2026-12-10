@@ -3,7 +3,7 @@
 // - The bitmap (this host's ABI): bit i of 32-bit word i / 32 set when a store or atomic went through table entry i (DMSH_GMEM_MAP_ENTRIES bits).
 // - The page-hash set (an older ABI with VKA_ABI_LOG_PAGES, vka_abi_compat.h): word 0 set when a page found no free slot, then 1 << VKA_GML_PAGES_LOG2 slots, each 0 (empty)
 //   or a guest page (address >> 12) a store or atomic wrote; the modules probe 8 slots from the page's hash with a compare-and-swap (Ryujinx GlobalToStorage before a319e773)
-// The replay keeps one buffer size for both (VKA_GML_MAX_BYTES) and binds each log at its format's size
+// The replay allocates and reuses each log at its format's size
 #pragma once
 #include <stdint.h>
 #include "../nvn/dmsh_abi.h"

@@ -1436,7 +1436,7 @@
     <string name="settings_touch_look">Visual dos controles na tela</string>
     <string name="settings_panel_look">Visual do painel do jogo</string>
     <string name="settings_player_one_away">O controle escolhido (não conectado)</string>
-    <string name="about_based_on">Baseado no Banana Native, Peanuts Native, Swap2-Native, Anka Native e outros projetos</string>
+    <string name="about_based_on">Motor: Asterwake 1.0.13 (GPL-3.0). Baseado no Banana Native, Peanuts Native, Swap2-Native, Anka Native e outros projetos</string>
     <string name="about_what">Roda seus próprios jogos de Switch nativamente neste aparelho.</string>
     <string name="about_made_by">Feito por</string>
     <string name="about_credits">Créditos</string>

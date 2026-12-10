@@ -11,6 +11,8 @@
 // fixups UNITY_*). Monolith's native interval controls both the wait and the simulation's elapsed-time step; monolith_fps.py recognizes reviewed engine implementations and derives its
 // global (MONOLITH_INTERVAL: Xenoblade Chronicles 2 and 3, X DE). These came from upstream nxnative (f5f6d4b5, bd979ced, 62f6a52c, 50aefc12, aa9e0ff7)
 #include "hle.h"
+#include "fps_profile_plan.h"
+#include "fps_profile_memory.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
@@ -208,7 +210,7 @@ static void dynamic_resolution_tick(void) {
             }
         }
         state=1;
-        LOG("main: NieR dynamic resolution %s (DM_DYNAMIC_RESOLUTION)",dynamic?"on; native controller, 70–100% scale":"off; full resolution");
+        LOGQ(perf, "main: NieR dynamic resolution %s (DM_DYNAMIC_RESOLUTION)",dynamic?"on; native controller, 70–100% scale":"off; full resolution");
     }
     if (!state) return;
     uint32_t cur[2];
@@ -282,7 +284,7 @@ static void fb_find(void) {
     }
     if (!fb.ncache) { LOG("[RED] main: Frostbite's %s: no settings lookup found; leaving the simulation rate", cls); return; }
     fb.base = base; fb.n = 1;
-    LOG("main: Frostbite %s at main+%#llx (ForceSimRate +%#x, MaxSimFps +%#x), type info main+%#llx, %d instance caches", cls, (unsigned long long)rec, fb.off_rate, fb.off_max,
+    LOGQ(perf, "main: Frostbite %s at main+%#llx (ForceSimRate +%#x, MaxSimFps +%#x), type info main+%#llx, %d instance caches", cls, (unsigned long long)rec, fb.off_rate, fb.off_max,
         (unsigned long long)fb.ti, fb.ncache);
 }
 static void fb_tick(int target, const char *src) {
@@ -293,7 +295,7 @@ static void fb_tick(int target, const char *src) {
         if (!rd(inst + fb.off_rate, &rate, sizeof rate) || !rd(inst + fb.off_max, &max, sizeof max)) continue;
         if (rate != target) { int32_t *p = (int32_t *)(uintptr_t)(inst + fb.off_rate); dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, target, __ATOMIC_RELAXED); }
         if (max != (float)target) { float w = (float)target, *p = (float *)(uintptr_t)(inst + fb.off_max); dm_guest_write_prepare(p, sizeof *p); __atomic_store_n((uint32_t *)p, *(uint32_t *)&w, __ATOMIC_RELAXED); }
-        if ((rate != target || max != (float)target) && nlog < 8) { nlog++; LOG("main: Frostbite simulation rate ForceSimRate %d, MaxSimFps %g → %d (%s)", rate, max, target, src); }
+        if ((rate != target || max != (float)target) && nlog < 8) { nlog++; LOGQ(perf, "main: Frostbite simulation rate ForceSimRate %d, MaxSimFps %g → %d (%s)", rate, max, target, src); }
         return;
     }
 }
@@ -358,7 +360,7 @@ static void sk_find(void) {
     uint64_t glob = (uint64_t)((int64_t)(get & ~0xfffull) + imm * 4096) + ((g[1] >> 10) & 0xfff) + ((g[2] >> 10) & 0xfff) * 8;
     if (glob + 8 > hi) return;
     sk.base = base; sk.global = glob; sk.field = ((s[3] >> 10) & 0xfff) * 4; sk.odd = (int32_t)odd; sk.debt = (int32_t)debt; sk.n = 1;
-    LOG("main: Shin'en frame skip: the timer at [main+%#llx], its type at +%#x (SetFrameSkip main+%#llx; odd %d, cpuGpu %d)", (unsigned long long)glob, sk.field, (unsigned long long)set, sk.odd, sk.debt);
+    LOGQ(perf, "main: Shin'en frame skip: the timer at [main+%#llx], its type at +%#x (SetFrameSkip main+%#llx; odd %d, cpuGpu %d)", (unsigned long long)glob, sk.field, (unsigned long long)set, sk.odd, sk.debt);
 }
 static int limit_raw(void);
 static void sk_tick(int target, const char *src) {
@@ -371,11 +373,11 @@ static void sk_tick(int target, const char *src) {
     if (!sk.ours) sk.game = cur;
     if (want >= 0 && cur != want) {
         dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, want, __ATOMIC_RELAXED); sk.ours = 1; sk.mine = want;
-        if (sk.nlog < 16) { sk.nlog++; LOG("main: Shin'en frame skip type %d → %d at %d fps (%s: 60 steps a second, %s; %s)", cur, want, c, want == sk.odd ? "odd" : "cpuGpu",
+        if (sk.nlog < 16) { sk.nlog++; LOGQ(perf, "main: Shin'en frame skip type %d → %d at %d fps (%s: 60 steps a second, %s; %s)", cur, want, c, want == sk.odd ? "odd" : "cpuGpu",
                                            want == sk.odd ? "every second frame drawn" : "frames drawn as time allows", c != target ? "the frame limit" : src); }
     } else if (want < 0 && sk.ours) {
         dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, sk.game, __ATOMIC_RELAXED); sk.ours = 0;
-        if (sk.nlog < 16) { sk.nlog++; LOG("main: Shin'en frame skip back to the game's own type %d (%s)", sk.game, src); }
+        if (sk.nlog < 16) { sk.nlog++; LOGQ(perf, "main: Shin'en frame skip back to the game's own type %d (%s)", sk.game, src); }
     }
 }
 
@@ -423,11 +425,11 @@ static void unity_vsync_tick(int target, const char *src) {
     if (!a || !rd(a, &cur, sizeof cur) || cur == want || cur < 1 || cur > 4) return;   // already set, or 0: the game paces by targetFrameRate instead
     if (a != uq.at) { uq.at = a; uq.orig = cur; }
     uint32_t *p = (uint32_t *)(uintptr_t)a; dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, want, __ATOMIC_RELAXED);
-    if (uq.nlog < 8) { uq.nlog++; LOG("main: Unity QualitySettings.vSyncCount %u → %u vsyncs (%d fps; %s)", cur, want, target, src); }
+    if (uq.nlog < 8) { uq.nlog++; LOGQ(perf, "main: Unity QualitySettings.vSyncCount %u → %u vsyncs (%d fps; %s)", cur, want, target, src); }
 }
 static void unity_vsync_restore(const char *src) {
     uint32_t cur; if (!uq.at || !rd(uq.at, &cur, sizeof cur)) return;
-    if (cur != uq.orig) { uint32_t *p = (uint32_t *)(uintptr_t)uq.at; dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, uq.orig, __ATOMIC_RELAXED); LOG("main: Unity QualitySettings.vSyncCount back to the game's %u (%s)", uq.orig, src); }
+    if (cur != uq.orig) { uint32_t *p = (uint32_t *)(uintptr_t)uq.at; dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, uq.orig, __ATOMIC_RELAXED); LOGQ(perf, "main: Unity QualitySettings.vSyncCount back to the game's %u (%s)", uq.orig, src); }
     uq.at = 0; uq.nlog = 0;
 }
 // The running main's engine limiters, found once: by the first present (dm_fps_lock_tick) or by the graphics layer's present cap, which may ask first (dm_fps_lock_engine, from the acquire)
@@ -454,7 +456,7 @@ static void lock_find(void) {
         }
         if (g_mod[i].unity_qs_ptr && g_mod[i].unity_qs_size) {
             uq.base = g_mod[i].base; uq.ptr = g_mod[i].unity_qs_ptr; uq.idx = g_mod[i].unity_qs_idx; uq.arr = g_mod[i].unity_qs_arr; uq.size = g_mod[i].unity_qs_size; uq.vsync = g_mod[i].unity_qs_vsync;
-            LOG("main: Unity QualitySettings at [main+%#llx], vSyncCount at [+%#x] + [+%#x] * %#x + %#x", (unsigned long long)uq.ptr, uq.arr, uq.idx, uq.size, uq.vsync);
+            LOGQ(perf, "main: Unity QualitySettings at [main+%#llx], vSyncCount at [+%#x] + [+%#x] * %#x + %#x", (unsigned long long)uq.ptr, uq.arr, uq.idx, uq.size, uq.vsync);
         }
         for (int k = 0; k < NSTEPS; k++) if (k_steps[k].build[0] && !strcmp(g_mod[i].build_id, k_steps[k].build)) {   // a step count: field = the count, scale = the mode field
             const steps_row_t *S = &k_steps[k]; lock_t *L = &steps[k];
@@ -494,7 +496,7 @@ int dm_fps_half_on(void) { return half_find() && dm_fps_target() == 30; }
 void dm_fps_target_set(int t, const char *src) {
     if (!target_ok(t)) { LOG("[RED] frame rate cap %d (%s): must be 0, 15, 20, 30, 40, 45 or 60; unchanged", t, src); return; }
     dm_fps_target(); g_target_src = src; atomic_store(&g_target, t); atomic_fetch_add(&g_target_gen, 1);
-    LOG("frame rate cap %d%s (%s)", t, t ? " fps" : " (the game's own)", src);
+    LOGQ(perf, "frame rate cap %d%s (%s)", t, t ? " fps" : " (the game's own)", src);
     // A frame step (loader.c dm_fps_state_apply) reads its cap from the state page at every frame: 0, 30 and 60 go there too (with the frame limit folded in, dm_fps_step_fold)
     if (dm_fps_state) {
         if (t == 0 || t == 30 || t == 60) dm_fps_step_fold();
@@ -578,14 +580,14 @@ static _Atomic int g_decouple = -1;
 static const char *g_decouple_src;
 __attribute__((visibility("default"))) void nxhost_fps_decouple_set(int on) {
     atomic_store(&g_decouple, on != 0); g_decouple_src = "the launcher's in-game panel";
-    LOG("main: frame rate decoupling %s (%s)", on ? "on" : "off", g_decouple_src);
+    LOGQ(perf, "main: frame rate decoupling %s (%s)", on ? "on" : "off", g_decouple_src);
 }
 static int sead_rate_on(void) {
     int v = atomic_load(&g_decouple);
     if (v >= 0) return v;
     const char *e = getenv("DM_FPS_DECOUPLE"); int was = -1;
     v = !e || atoi(e) != 0;
-    if (atomic_compare_exchange_strong(&g_decouple, &was, v)) { g_decouple_src = e ? "DM_FPS_DECOUPLE" : "default"; if (!v) LOG("main: frame rate decoupling off (DM_FPS_DECOUPLE=0)"); }
+    if (atomic_compare_exchange_strong(&g_decouple, &was, v)) { g_decouple_src = e ? "DM_FPS_DECOUPLE" : "default"; if (!v) LOGQ(perf, "main: frame rate decoupling off (DM_FPS_DECOUPLE=0)"); }
     return atomic_load(&g_decouple);
 }
 int dm_fps_decouple_on(void) { return sead_rate_on(); }   // the same setting for a game's own speed gate, read at every frame (android/mtf_speed.c: Mario Tennis Fever's draw flag)
@@ -604,11 +606,11 @@ static void sead_rate_at(uint64_t *r, int param, struct timespec now) {
     int32_t rate = sead_rate_pick(dt, &g_sr.debt);
     r[n] = (uint32_t)(rate * interval);   // sdiv wD, wN, wM: rate * interval / interval
     g_sr.rate = rate; g_sr.frames++; g_sr.game_s += 1.0 / rate; g_sr.wall_s += dt * (frames > 1 ? frames : 1);
-    if (!nlog++) LOG("main: frame rate decoupled from the present interval: sead's controller (%#llx) hands the game the measured rate (now %d fps, interval %d) instead of 60 / interval (DM_FPS_DECOUPLE)",
+    if (!nlog++) LOGQ(perf, "main: frame rate decoupled from the present interval: sead's controller (%#llx) hands the game the measured rate (now %d fps, interval %d) instead of 60 / interval (DM_FPS_DECOUPLE)",
                      (unsigned long long)g_sr.ctl, rate, interval);
     double since = (double)(now.tv_sec - g_sr.last_log.tv_sec) + (now.tv_nsec - g_sr.last_log.tv_nsec) / 1e9;
     if (since >= 10) {   // the check of full speed: game time = wall time, whatever the frame rate
-        LOG("main: sead rate: %.2f s of game time in %.2f s (%.1f%%), %u frames, %.1f fps, rate now %d", g_sr.game_s, g_sr.wall_s, g_sr.wall_s > 0 ? 100 * g_sr.game_s / g_sr.wall_s : 0,
+        LOGQ(perf, "main: sead rate: %.2f s of game time in %.2f s (%.1f%%), %u frames, %.1f fps, rate now %d", g_sr.game_s, g_sr.wall_s, g_sr.wall_s > 0 ? 100 * g_sr.game_s / g_sr.wall_s : 0,
             g_sr.frames, g_sr.wall_s > 0 ? g_sr.frames / g_sr.wall_s : 0, rate);
         g_sr.game_s = g_sr.wall_s = 0; g_sr.frames = 0; g_sr.last_log = now;
     }
@@ -666,8 +668,8 @@ static void sead_pin(uint64_t ctl, int on) {
     int32_t *p = (int32_t *)(uintptr_t)(ctl + 4);
     if (on && en) {
         if (v[1] != 1) { g_pin_orig = v[1]; dm_guest_write_prepare(p, 4); __atomic_store_n(p, 1, __ATOMIC_RELAXED);
-                         if (nlog++ < 4) LOG("main: frame-rate controller held at interval 1 (its longest was %d): the GPU or the frame limiter paces the game (DM_FPS_PIN)", g_pin_orig); }
-    } else if (g_pin_orig && v[1] == 1) { dm_guest_write_prepare(p, 4); __atomic_store_n(p, g_pin_orig, __ATOMIC_RELAXED); LOG("main: frame-rate controller's longest interval back to %d", g_pin_orig); g_pin_orig = 0; }
+                         if (nlog++ < 4) LOGQ(perf, "main: frame-rate controller held at interval 1 (its longest was %d): the GPU or the frame limiter paces the game (DM_FPS_PIN)", g_pin_orig); }
+    } else if (g_pin_orig && v[1] == 1) { dm_guest_write_prepare(p, 4); __atomic_store_n(p, g_pin_orig, __ATOMIC_RELAXED); LOGQ(perf, "main: frame-rate controller's longest interval back to %d", g_pin_orig); g_pin_orig = 0; }
 }
 
 static void sead_ctl_tune(uint64_t ctl, int target, const char *src) {
@@ -694,7 +696,7 @@ static void sead_ctl_tune(uint64_t ctl, int target, const char *src) {
         if (want < game_patience) want = game_patience;
         if (want != late && (want - late > 4 || late - want > 4 || want == game_patience)) {   // a few frames either way is not worth a write
             int32_t *p = (int32_t *)(uintptr_t)(ctl + 0xc); dm_guest_write_prepare(p, 4); __atomic_store_n(p, want, __ATOMIC_RELAXED);
-            if (nlog++ < 6) LOG("main: frame-rate controller patience %d → %d late frames (%.1f s at %.1f fps; DM_FPS_PATIENCE; %s)", late, want, patience_s, 1 / frame_s, src);
+            if (nlog++ < 6) LOGQ(perf, "main: frame-rate controller patience %d → %d late frames (%.1f s at %.1f fps; DM_FPS_PATIENCE; %s)", late, want, patience_s, 1 / frame_s, src);
         }
     }
     if (retry_s <= 0) return;
@@ -705,7 +707,7 @@ static void sead_ctl_tune(uint64_t ctl, int target, const char *src) {
     int32_t step = interval - 1 > floor_ ? interval - 1 : floor_;
     dm_guest_write_prepare(lo, 4); __atomic_store_n(lo, step, __ATOMIC_RELAXED);
     dm_guest_write_prepare(cd, 4); __atomic_store_n(cd, 0, __ATOMIC_RELAXED);
-    if (nretry++ < 20) LOG("main: frame-rate controller at interval %d for %d s: trying interval %d (was next %d; DM_FPS_RETRY)", interval, retry_s, step, lower);
+    if (nretry++ < 20) LOGQ(perf, "main: frame-rate controller at interval %d for %d s: trying interval %d (was next %d; DM_FPS_RETRY)", interval, retry_s, step, lower);
     slow_since = now;
 }
 
@@ -718,15 +720,111 @@ static void sead_ctl_tune(uint64_t ctl, int target, const char *src) {
 // else the profile's fps_limit (Android only); 0 = none. Only Android waits (fps_limit_wait)
 static _Atomic int g_fps_limit = -1; static const char *g_fps_limit_src;
 void dm_fps_step_fold(void);
-__attribute__((visibility("default"))) void nxhost_fps_limit_set(int fps) { atomic_store(&g_fps_limit, fps > 0 ? fps : 0); g_fps_limit_src = "the launcher's in-game panel"; LOG("main: frame limit %d fps%s", fps, fps > 0 ? "" : " (none)"); dm_fps_step_fold(); }
+static struct fpw_rows profile_rows;
+static uint64_t profile_main, profile_data;
+static int profile_pair;
+static struct fpw_step_filter profile_filter;
+
+static int profile_configured(void) {
+    return PLAT_ANDROID && FPW_PROFILE_CAPS()[0];
+}
+
+static int profile_rate_supported(int fps) {
+    const char *p = FPW_PROFILE_CAPS();
+    while (*p) {
+        char *next;
+        if (strtol(p, &next, 10) == fps) return 1;
+        p = *next == ' ' ? next + 1 : next;
+    }
+    return 0;
+}
+
+int dm_fps_profile_rate(void) {
+    if (!profile_configured()) return 0;
+    const char *choice = getenv("DM_FPS_LIMIT");
+    if (!choice) return DM_GAME_FPS_LIMIT;
+    char *end;
+    long rate = strtol(choice, &end, 10);
+    return !*end && rate > 0 && rate <= 99 && profile_rate_supported((int)rate) ? (int)rate : 0;
+}
+
+int dm_fps_profile_prepare(const char *build, uint64_t data_off, uint64_t image_size) {
+    if (fpw_parse(FPW_PROFILE_MEMORY(), build, &profile_rows) <= 0) return 0;
+    for (unsigned i = 0; i < profile_rows.n; i++) {
+        const struct fpw_row *r = &profile_rows.row[i];
+        unsigned width = r->kind == 13 || !r->direct ? 8 : r->kind == 12 ? 2 * r->copies : 4 * r->copies;
+        uint64_t end = r->aux ? FPW_AUX_PAGE : image_size;
+        if (r->offset > end || width > end - r->offset ||
+            (!r->aux && r->offset < data_off)) return 0;
+        if (r->kind == 13) profile_pair = 1;
+    }
+    return fpw_rate_ok(&profile_rows, dm_fps_profile_rate());
+}
+
+static void profile_write32(uint64_t addr, uint32_t value) {
+    uint32_t *p = (uint32_t *)(uintptr_t)addr;
+    dm_guest_write_prepare(p, sizeof *p);
+    __atomic_store_n(p, value, __ATOMIC_RELAXED);
+}
+static void profile_write16(uint64_t addr, uint16_t value) {
+    uint16_t *p = (uint16_t *)(uintptr_t)addr;
+    dm_guest_write_prepare(p, sizeof *p);
+    __atomic_store_n(p, value, __ATOMIC_RELAXED);
+}
+static void profile_write64(uint64_t addr, uint64_t value) {
+    uint64_t *p = (uint64_t *)(uintptr_t)addr;
+    dm_guest_write_prepare(p, sizeof *p);
+    __atomic_store_n(p, value, __ATOMIC_RELAXED);
+}
+
+static void profile_tick(int fps) {
+    static uint64_t last;
+    static int last_rate;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+    double elapsed = last ? (double)(now - last) / 1e9 : 0;
+    last = now;
+    double pair_elapsed = elapsed;
+    if (profile_pair && !fpw_step_filter_push(&profile_filter, elapsed, &pair_elapsed)) pair_elapsed = 0;
+    fpw_apply_context_storage(&profile_rows, profile_main, profile_data, fps, elapsed, pair_elapsed,
+                              rd, profile_write32, profile_write16, profile_write64);
+    if (fps != last_rate) {
+        LOG("FPS profile: timing set for %d FPS", fps);
+        last_rate = fps;
+    }
+}
+
+void dm_fps_profile_start(uint8_t *main, uint8_t *data) {
+    int rate = dm_fps_profile_rate();
+    profile_main = (uintptr_t)main;
+    profile_data = (uintptr_t)data;
+    atomic_store(&g_fps_limit, rate);
+    profile_tick(rate);
+}
+
+__attribute__((visibility("default"))) void nxhost_fps_limit_set(int fps) {
+    if (profile_configured() &&
+        (!profile_main || !profile_rate_supported(fps) || !fpw_rate_ok(&profile_rows, fps))) return;
+    atomic_store(&g_fps_limit, fps > 0 ? fps : 0);
+    g_fps_limit_src = "the launcher's in-game panel";
+    LOGQ(perf, "main: frame limit %d fps%s", fps, fps > 0 ? "" : " (none)");
+    dm_fps_step_fold();
+}
 static int fps_limit_start(void) {
     const char *e = getenv("DM_FPS_LIMIT"); int l = e ? atoi(e) : PLAT_ANDROID ? DM_GAME_FPS_LIMIT : 0;
     if (l < 0) l = 0;
     int was = -1;
-    if (atomic_compare_exchange_strong(&g_fps_limit, &was, l)) { g_fps_limit_src = e ? "DM_FPS_LIMIT" : "game profile fps_limit"; if (l) LOG("main: frame limit %d fps (%s)", l, g_fps_limit_src); }
+    if (atomic_compare_exchange_strong(&g_fps_limit, &was, l)) { g_fps_limit_src = e ? "DM_FPS_LIMIT" : "game profile fps_limit"; if (l) LOGQ(perf, "main: frame limit %d fps (%s)", l, g_fps_limit_src); }
     return atomic_load(&g_fps_limit);
 }
-static int limit_raw(void) { int l = atomic_load(&g_fps_limit); if (l < 0) l = fps_limit_start(); return l > 0 ? l : 0; }
+static int limit_raw(void) {
+    int l = atomic_load(&g_fps_limit);
+    if (profile_configured())
+        return profile_main ? fpw_effective_cap(&profile_rows, profile_main, profile_data, l, rd) : 0;
+    if (l < 0) l = fps_limit_start();
+    return l > 0 ? l : 0;
+}
 // A game with a frame step (the rewriter's stubs, a state page: loader.c) steps its game time by the vsyncs the host hands it each frame (hle_nvn.c fstep_tick). The limiter
 // alone held such a game's frames to the limit while the game went on stepping by its own interval: Ocarina of Time (0400486024DEC000) kept interval 1 (1/60 s a frame) at
 // the profile's 30 fps limit and ran at half speed, and at 25 fps uncapped at 0.4. So for such a game the limit is the frame step's cap, in whole vsyncs: 60, 30 or 20 fps
@@ -748,8 +846,8 @@ void dm_fps_step_fold(void) {
     if (f != was || l) {
         static int n; if (n++ < 16) {
             int raw = limit_raw();
-            if (l) LOG("main: frame limit %d fps held by the frame step at %d fps (%d vsync%s a frame%s; frame rate cap %d)", raw, l, 60 / l, l == 60 ? "" : "s", raw != l ? ", the whole-vsync rate below the limit" : "", t);
-            else LOG("main: frame step cap %g (%s)", f, f ? "fps" : "the game's own");
+            if (l) LOGQ(perf, "main: frame limit %d fps held by the frame step at %d fps (%d vsync%s a frame%s; frame rate cap %d)", raw, l, 60 / l, l == 60 ? "" : "s", raw != l ? ", the whole-vsync rate below the limit" : "", t);
+            else LOGQ(perf, "main: frame step cap %g (%s)", f, f ? "fps" : "the game's own");
         }
     }
 }
@@ -766,14 +864,23 @@ int nxhost_fps_decoupled(void) {
     pthread_once(&g_found, lock_find);
     return PLAT_ANDROID && gate_obs_present(OBS_SEAD_RATE) && sead_rate_on();   // live: the in-game panel may turn it off
 }
+// The limiter's schedule: the time to wait until (0: none) and the next deadline in *next. A deadline more than one period ahead is a lower limit's (the in-game panel raised
+// it, 30 to 60): a new schedule starts. Before, that frame did not wait and each later one moved the deadline a period on while the frames came faster, so it never waited
+// again: Metroid Dread host-paced at 120 Hz ran 118 fps after 30 to 60
+static uint64_t limit_wait_until(uint64_t *next, uint64_t now, uint64_t period) {
+    uint64_t w = 0;
+    if (*next > now + period) *next = 0;
+    if (*next > now) { w = *next; now = *next; }
+    *next = (*next > now || (*next && now - *next < period / 2) ? *next : now) + period;   // keep the phase through small lateness, restart after a long frame
+    return w;
+}
 static void fps_limit_wait(void) {
     if (!PLAT_ANDROID) return;   // only the Android launcher sets a frame limit
     int lim = limit_raw();
     static uint64_t next;
     if (!lim || dm_fps_limit_step()) { next = 0; return; }   // none, or the frame step holds it (dm_fps_limit_step)
-    uint64_t now = plat_abs_time(), period = 1000000000ull / (uint64_t)lim;   // the platform's monotonic clock and sleep (plat.h): clock_nanosleep is Linux only
-    if (next > now && next - now <= period) { plat_wait_until(next); now = next; }
-    next = (next > now || (next && now - next < period / 2) ? next : now) + period;   // keep the phase through small lateness, restart after a long frame
+    uint64_t w = limit_wait_until(&next, plat_abs_time(), 1000000000ull / (uint64_t)lim);   // the platform's monotonic clock and sleep (plat.h): clock_nanosleep is Linux only
+    if (w) plat_wait_until(w);
 }
 
 // A step count row (STEPS_I32, a profile's fps_steps): the cap, and the frame limit's whole-vsync rate if lower (dm_fps_limit_step), as the framework's steps a frame. n steps of
@@ -786,12 +893,12 @@ static void fps_limit_wait(void) {
 // mode is 0 (2 steps on a frame its work overran: a drop to 30 fps at the first long frame, Mario Kart World's free roam), the host writes mode 1, one step every frame. A long
 // frame then plays slower (one 1/60 s step for a longer frame) instead of halving the frame rate. The game's own other modes stay (2: its 30 fps form for three or four players)
 static _Atomic int g_hold60 = -1;
-__attribute__((visibility("default"))) void nxhost_fps_hold60_set(int on) { atomic_store(&g_hold60, on != 0); LOG("main: hold 60 fps %s (the launcher's in-game panel)", on ? "on" : "off"); }
+__attribute__((visibility("default"))) void nxhost_fps_hold60_set(int on) { atomic_store(&g_hold60, on != 0); LOGQ(perf, "main: hold 60 fps %s (the launcher's in-game panel)", on ? "on" : "off"); }
 static int hold60_on(void) {
     int v = atomic_load(&g_hold60);
     if (v >= 0) return v;
     const char *e = getenv("DM_FPS_HOLD60"); int was = -1; v = e && atoi(e) > 0;
-    if (atomic_compare_exchange_strong(&g_hold60, &was, v) && v) LOG("main: hold 60 fps on (DM_FPS_HOLD60=1): one framework step a frame where the game's own mode would drop to 30 fps");
+    if (atomic_compare_exchange_strong(&g_hold60, &was, v) && v) LOGQ(perf, "main: hold 60 fps on (DM_FPS_HOLD60=1): one framework step a frame where the game's own mode would drop to 30 fps");
     return atomic_load(&g_hold60);
 }
 // The host's frame step (hle_nvn.c fstep_hold, a game with FRAME_STEP stubs: Ocarina of Time) takes Hold 60 fps as fps_hold off: frames are not held longer than the cap's
@@ -811,11 +918,11 @@ static void steps_tick(const lock_t *L, int r, int target, const char *src) {
         if (want == STEPS_HOLD && cnt != n) { dm_guest_write_prepare(count, sizeof *count); __atomic_store_n(count, n, __ATOMIC_RELAXED); }   // the count before the mode that keeps it
         if (cur != want) {
             dm_guest_write_prepare(mode, sizeof *mode); __atomic_store_n(mode, want, __ATOMIC_RELAXED); g_st[r].ours = 1; g_st[r].mine = want;
-            if (g_st[r].nlog < 16) { g_st[r].nlog++; LOG("main: %s %d a frame at %d fps: its mode %d → %d (%s%s%s)", L->what, n, c ? c : 60, cur, want, src, want == 1 ? ", hold 60 fps" : "", c != limit_step(target) ? "; held by the frame limit" : ""); }
+            if (g_st[r].nlog < 16) { g_st[r].nlog++; LOGQ(perf, "main: %s %d a frame at %d fps: its mode %d → %d (%s%s%s)", L->what, n, c ? c : 60, cur, want, src, want == 1 ? ", hold 60 fps" : "", c != limit_step(target) ? "; held by the frame limit" : ""); }
         }
     } else if (g_st[r].ours) {
         dm_guest_write_prepare(mode, sizeof *mode); __atomic_store_n(mode, g_st[r].game, __ATOMIC_RELAXED); g_st[r].ours = 0;
-        if (g_st[r].nlog < 16) { g_st[r].nlog++; LOG("main: %s back to the game's own mode %d (%s)", L->what, g_st[r].game, src); }
+        if (g_st[r].nlog < 16) { g_st[r].nlog++; LOGQ(perf, "main: %s back to the game's own mode %d (%s)", L->what, g_st[r].game, src); }
     }
 }
 
@@ -825,23 +932,97 @@ static void half_tick(void) {
     if (!p) return;
     int t = dm_fps_target(); uint8_t m = g_half.mask, cur = __atomic_load_n(p, __ATOMIC_RELAXED);
     if (t && !holds(t)) {
-        if (g_half.refused != t) { g_half.refused = t; LOG("main: frame rate cap %d fps (%s) is not one this game can hold (its engine draws every step or every other one: 60 or 30): the game's own frame rate instead", t, g_target_src ? g_target_src : "?"); }
+        if (g_half.refused != t) { g_half.refused = t; LOGQ(perf, "main: frame rate cap %d fps (%s) is not one this game can hold (its engine draws every step or every other one: 60 or 30): the game's own frame rate instead", t, g_target_src ? g_target_src : "?"); }
         dm_fps_target_set(0, "a cap this game cannot hold"); t = 0;
     }
     if (t == 30 && !(cur & m)) {
         dm_guest_write_prepare(p, 1); __atomic_fetch_or(p, m, __ATOMIC_RELAXED); g_half.ours = 1;
-        if (g_half.nlog < 16) { g_half.nlog++; LOG("main: the engine draws every other step at 30 fps, 60 steps a second: its flag set (%s)", g_target_src ? g_target_src : "?"); }
+        if (g_half.nlog < 16) { g_half.nlog++; LOGQ(perf, "main: the engine draws every other step at 30 fps, 60 steps a second: its flag set (%s)", g_target_src ? g_target_src : "?"); }
     } else if (t != 30 && (cur & m) && g_half.ours) {
         dm_guest_write_prepare(p, 1); __atomic_fetch_and(p, (uint8_t)~m, __ATOMIC_RELAXED); g_half.ours = 0;
-        if (g_half.nlog < 16) { g_half.nlog++; LOG("main: the engine draws every step again: its flag cleared (%s)", g_target_src ? g_target_src : "?"); }
+        if (g_half.nlog < 16) { g_half.nlog++; LOGQ(perf, "main: the engine draws every step again: its flag cleared (%s)", g_target_src ? g_target_src : "?"); }
     } else if (!(cur & m)) g_half.ours = 0;   // the game cleared it itself
 }
 
+static uint32_t *locker_rate, *locker_period;
+void dm_fpslocker_rate_start(uint32_t *rate, uint32_t *period) {
+    locker_rate = rate;
+    locker_period = period;
+}
+static void rate_pair_tick(void) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static int refused, announced;
+    pthread_mutex_lock(&lock);
+    if (!refused) {
+        uint32_t rate = __atomic_load_n(locker_rate, __ATOMIC_RELAXED);
+        uint32_t period = __atomic_load_n(locker_period, __ATOMIC_RELAXED);
+        if (!((rate == 30 && period == 33333) || (rate == 60 && period == 16667))) {
+            LOG("[RED] FPS locker: unexpected timing pair %u fps, %u us; writes disabled", rate, period);
+            refused = 1;
+        } else {
+            int target = dm_fps_target(), limit = limit_raw();
+            unsigned want = (target && target < 60) || (limit && limit < 60) ? 30 : 60;
+            if (rate != want) {
+                dm_guest_write_prepare(locker_period, 4);
+                dm_guest_write_prepare(locker_rate, 4);
+                __atomic_store_n(locker_period, want == 30 ? 33333 : 16667, __ATOMIC_RELAXED);
+                __atomic_store_n(locker_rate, want, __ATOMIC_RELAXED);
+            }
+            if (!announced) { LOG("FPS locker: native %u fps mode", want); announced = 1; }
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+// Initialized by the loader before the game starts. Each present publishes the
+// smoothed step in sixtieths and in seconds to the module's private clock page.
+static uint64_t *frame_clock;
+static int locker_interval;
+int dm_fpslocker_interval(int requested) { return locker_interval || profile_main ? 1 : requested; }
+static void publish_clock(float seconds) {
+    float pair[] = { seconds * 60.f, seconds };
+    uint64_t bits;
+    memcpy(&bits, pair, sizeof bits);
+    __atomic_store_n(frame_clock, bits, __ATOMIC_RELAXED);
+}
+void dm_fpslocker_start(void *page, int interval) {
+    frame_clock = page;
+    publish_clock(1.f / 60.f);
+    locker_interval = interval;
+}
+static void frame_clock_tick(void) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static double samples[5];
+    static unsigned count, next;
+    static uint64_t previous;
+    pthread_mutex_lock(&lock);
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+    uint64_t delta = now - previous;
+    previous = now;
+    if (delta < 1000000 || delta > 250000000) {
+        count = next = 0;
+    } else {
+        samples[next] = delta * 1e-9;
+        next = (next + 1) % 5;
+        if (count < 5) ++count;
+        double sum = 0;
+        for (unsigned i = 0; i < count; ++i) sum += samples[i];
+        double seconds = sum / count;
+        publish_clock(seconds < 1.0 / 15 ? seconds : 1.0 / 15);
+    }
+    pthread_mutex_unlock(&lock);
+}
 void dm_fps_lock_tick(void) {
+    if (profile_main) profile_tick(limit_raw());
     fps_limit_wait();
+    if (frame_clock) frame_clock_tick();
+    if (locker_rate) rate_pair_tick();
     atomic_fetch_add_explicit(&g_presents, 1, memory_order_relaxed);   // sead_rate's frame count
     dynamic_resolution_tick();   // separate from the FPS cap
     half_tick();   // before the rows: its module may not be main, and it needs none of them
+    if (profile_main) return;
     static int state = -2, nlog[NROWS], target, gen = -1, start_cap; static const char *src; static uint8_t over[NROWS];
     static uint32_t orig[NROWS][2]; static uint8_t have_orig[NROWS][2];   // what a row held before the host first wrote it: put back when the cap goes to 0 while the game runs
     if (state == -1) return;
@@ -857,25 +1038,25 @@ void dm_fps_lock_tick(void) {
     if (g != gen) {   // the start, or a cap set while the game runs
         int first = gen < 0, t = dm_fps_target(); gen = g; src = g_target_src;
         if (!t) {
-            if (first) { for (int r = 0; r < nrow; r++) LOG("main: %s left as the game sets it (%s)", rows[r]->what, src); if (nier) LOG("main: NieR frame interval left as the game sets it (%s)", src);
-                         if (fb.n) LOG("main: Frostbite simulation rate left as the game sets it (%s)", src); if (uq.base) LOG("main: Unity vSyncCount left as the game sets it (%s)", src); }
+            if (first) { for (int r = 0; r < nrow; r++) LOGQ(perf, "main: %s left as the game sets it (%s)", rows[r]->what, src); if (nier) LOGQ(perf, "main: NieR frame interval left as the game sets it (%s)", src);
+                         if (fb.n) LOGQ(perf, "main: Frostbite simulation rate left as the game sets it (%s)", src); if (uq.base) LOGQ(perf, "main: Unity vSyncCount left as the game sets it (%s)", src); }
             else if (uq.base) unity_vsync_restore(src);
             if (!first) for (int r = 0; r < nrow; r++) {   // back to the game's own: the values the game had before the host wrote them (NieR and Frostbite keep the last cap until the game sets them again)
                 uint64_t obj = row_obj(rows[r]); if (!obj) continue;
                 if (rows[r]->kind == EXTRA_VSYNCS_U8) {   // the two bytes the game had (least 0, most 1 in play)
                     if (have_orig[r][0]) { uint16_t *p = (uint16_t *)(uintptr_t)(obj + rows[r]->field); dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, (uint16_t)orig[r][0], __ATOMIC_RELAXED);
-                                           LOG("main: %s back to the game's least %u most %u (%s)", rows[r]->what, orig[r][0] & 0xff, (orig[r][0] >> 8) & 0xff, src); }
+                                           LOGQ(perf, "main: %s back to the game's least %u most %u (%s)", rows[r]->what, orig[r][0] & 0xff, (orig[r][0] >> 8) & 0xff, src); }
                     continue;
                 }
                 for (int c = 0; c < rows[r]->copies && c < 2; c++) if (have_orig[r][c] && rows[r]->kind != FPS_F64) {
                     uint32_t *p = (uint32_t *)(uintptr_t)(obj + rows[r]->field + 4 * (uint64_t)c); dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, orig[r][c], __ATOMIC_RELAXED);
                     int k = rows[r]->kind; float fv; memcpy(&fv, &orig[r][c], sizeof fv);
-                    if (k == FPS_F32 || k == MS_F32 || k == SECS_F32) LOG("main: %s back to the game's %g (%s)", rows[r]->what, fv, src);
-                    else LOG("main: %s back to the game's %u (%s)", rows[r]->what, orig[r][c], src);
+                    if (k == FPS_F32 || k == MS_F32 || k == SECS_F32) LOGQ(perf, "main: %s back to the game's %g (%s)", rows[r]->what, fv, src);
+                    else LOGQ(perf, "main: %s back to the game's %u (%s)", rows[r]->what, orig[r][c], src);
                 }
             }
         }
-        else for (int r = 0; r < nrow; r++) if (!rate_ok(rows[r]->kind, t) && rows[r]->kind != STEPS_I32) LOG("main: %s cannot hold %d fps (whole vsyncs only): left as the game sets it (%s)", rows[r]->what, t, src);
+        else for (int r = 0; r < nrow; r++) if (!rate_ok(rows[r]->kind, t) && rows[r]->kind != STEPS_I32) LOGQ(perf, "main: %s cannot hold %d fps (whole vsyncs only): left as the game sets it (%s)", rows[r]->what, t, src);
         target = t; start_cap = first && t;
         if (!first) for (int r = 0; r < NROWS; r++) nlog[r] = over[r] = 0;
     }
@@ -895,7 +1076,7 @@ void dm_fps_lock_tick(void) {
         if (known) {
             start_cap = 0;
             if (!holds(target)) {
-                LOG("main: frame rate cap %d fps (%s) is not one this game can hold: the game's own frame rate instead", target, src);
+                LOGQ(perf, "main: frame rate cap %d fps (%s) is not one this game can hold: the game's own frame rate instead", target, src);
                 dm_fps_target_set(0, "a start cap this game cannot hold"); return;
             }
         }
@@ -918,7 +1099,7 @@ void dm_fps_lock_tick(void) {
             if (rd(a, &cur, sizeof cur) && cur != want && (cur == 1 || cur == 2)) {
                 uint32_t *dst = (uint32_t *)(uintptr_t)a;
                 dm_guest_write_prepare(dst, sizeof *dst); __atomic_store_n(dst, want, __ATOMIC_RELAXED);
-                if (nlog_nier++ < 8) LOG("main: NieR frame interval %u → %u (%d fps; %s)", cur, want, target, src);
+                if (nlog_nier++ < 8) LOGQ(perf, "main: NieR frame interval %u → %u (%d fps; %s)", cur, want, target, src);
             }
         }
     }
@@ -936,7 +1117,7 @@ void dm_fps_lock_tick(void) {
                 if (cur == want || !(cur >= 10 && cur <= 120)) continue;   // already set, or not set yet
                 double *p = (double *)(uintptr_t)a;
                 dm_guest_write_prepare(p, sizeof *p); __atomic_store_n((uint64_t *)p, *(uint64_t *)&want, __ATOMIC_RELAXED);
-                if (nlog[r] < 8) { nlog[r]++; LOG("main: %s%s %g → %d fps (%s)", L->what, L->copies > 1 ? (c ? " (reported rate)" : " (target)") : "", cur, target, src); }
+                if (nlog[r] < 8) { nlog[r]++; LOGQ(perf, "main: %s%s %g → %d fps (%s)", L->what, L->copies > 1 ? (c ? " (reported rate)" : " (target)") : "", cur, target, src); }
             }
             continue;
         }
@@ -945,7 +1126,7 @@ void dm_fps_lock_tick(void) {
             if (want == 0xffff || !rd(a, &cur, sizeof cur) || cur == want) continue;
             if (!have_orig[r][0]) { orig[r][0] = cur; have_orig[r][0] = 1; }
             uint16_t *p = (uint16_t *)(uintptr_t)a; dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, want, __ATOMIC_RELAXED);
-            if (nlog[r] < 8) { nlog[r]++; LOG("main: %s least %u most %u → least %u most %u (%d fps; %s)", L->what, cur & 0xff, cur >> 8, want & 0xff, want >> 8, target, src); }
+            if (nlog[r] < 8) { nlog[r]++; LOGQ(perf, "main: %s least %u most %u → least %u most %u (%d fps; %s)", L->what, cur & 0xff, cur >> 8, want & 0xff, want >> 8, target, src); }
             continue;
         }
         for (int c = 0; c < L->copies; c++) {
@@ -974,7 +1155,7 @@ void dm_fps_lock_tick(void) {
                 if (value == want || value < (fps ? 10u : 1u) || value > (fps ? 120u : 4u)) continue;
                 if (L->kind == MIN_VSYNCS_I32) {   // never above the controller's own maximum (row_holds)
                     int mx = floor_max(L); if (!mx) continue;   // not set yet
-                    if (want > (uint32_t)mx) { if (!over[r]) { over[r] = 1; LOG("main: %s left at %u: %d fps needs %u vsyncs, above the controller's maximum %d (%s)", L->what, cur, target, want, mx, src); } continue; }
+                    if (want > (uint32_t)mx) { if (!over[r]) { over[r] = 1; LOGQ(perf, "main: %s left at %u: %d fps needs %u vsyncs, above the controller's maximum %d (%s)", L->what, cur, target, want, mx, src); } continue; }
                 }
                 snprintf(was, sizeof was, "%u", cur);
             }
@@ -987,7 +1168,7 @@ void dm_fps_lock_tick(void) {
                 else if (L->kind == TICKS_U32) snprintf(now, sizeof now, "%u (%d fps)", want, target);
                 else if (L->kind == MODE_U32) snprintf(now, sizeof now, "1 (%d fps)", target);
                 else snprintf(now, sizeof now, "%u%s", L->kind == FPS_F32 ? (unsigned)target : want, L->kind == FPS_F32 || L->kind == FPS_I32 ? " fps" : " vsyncs");
-                LOG("main: %s%s %s → %s (%s)", L->what, L->copies > 1 ? (c ? " (render thread)" : " (game thread)") : "", was, now, src); }
+                LOGQ(perf, "main: %s%s %s → %s (%s)", L->what, L->copies > 1 ? (c ? " (render thread)" : " (game thread)") : "", was, now, src); }
         }
     }
 }
@@ -1010,17 +1191,15 @@ void dm_ctl_peek(uint64_t a, int n) {
         LOG("DM_CTL: peek %#llx: %g %g %g %g (%08x %08x %08x %08x)", (unsigned long long)(a + 4 * (uint64_t)i), f[0], f[1], f[2], f[3], w[0], w[1], w[2], w[3]);
     }
 }
-// "poke <guest address | main+offset> <value>": one 32-bit word of guest memory set (a float when the value has a '.', else an integer, 0x for hex), and what it held logged:
-// for trying a global the game reads every frame, such as the variable behind an Unreal FAutoConsoleVariableRef (the register call's x2), without a rebuild
-void dm_ctl_poke(const char *where, const char *value) {
-    uint64_t a = 0;
-    if (!strncmp(where, "main+", 5)) { for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) a = (uint64_t)(uintptr_t)g_mod[i].base + strtoull(where + 5, NULL, 16); }
-    else a = strtoull(where, NULL, 16);
-    uint32_t old, w; if (!a || !rd(a, &old, sizeof old)) { LOG("DM_CTL: poke %s: not readable", where); return; }
-    if (strchr(value, '.')) { float f = strtof(value, NULL); memcpy(&w, &f, 4); } else w = (uint32_t)strtoll(value, NULL, 0);
-    dm_guest_write_prepare((void *)(uintptr_t)a, 4); memcpy((void *)(uintptr_t)a, &w, 4);
-    float fo, fn; memcpy(&fo, &old, 4); memcpy(&fn, &w, 4);
-    LOG("DM_CTL: poke %s (%#llx): %#x (%g) -> %#x (%g)", where, (unsigned long long)a, old, fo, w, fn);
+// "poke <guest address> <hex word> [hex word ...]": 32-bit words into guest memory, checked readable first (diagnostic: restore a value live and watch the picture)
+void dm_ctl_poke(uint64_t a, const char *words) {
+    for (int i = 0; i < 64; i++) {
+        char *e; uint32_t w = (uint32_t)strtoul(words, &e, 16); if (e == words) break; words = e;
+        uint32_t old; uint64_t at = a + 4 * (uint64_t)i;
+        if (!rd(at, &old, 4)) { LOG("DM_CTL: poke %#llx: not readable", (unsigned long long)at); return; }
+        dm_guest_write_prepare((void *)(uintptr_t)at, 4); *(volatile uint32_t *)(uintptr_t)at = w;
+        LOG("DM_CTL: poke %#llx: %08x -> %08x", (unsigned long long)at, old, w);
+    }
 }
 // "memdump <guest address> <bytes> <path>": guest memory to a file, read safely (stops at the first unreadable page)
 void dm_ctl_memdump(uint64_t a, uint64_t n, const char *path) {

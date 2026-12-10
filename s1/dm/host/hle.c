@@ -3,7 +3,11 @@
 #include <dlfcn.h>
 #include <time.h>
 #ifdef __ANDROID__  // PEANUTS: direct guest Vulkan imports
+#ifdef NX_VK_MALI   // Cherry flavors: the Mali build's Switch 1 replay
+#include "../gfx/vk_android_mali/vk_android.h"
+#else
 #include "../gfx/vk_android/vk_android.h"
+#endif
 #endif
 
 // ---------- Unimplemented imports: named stubs (the statically assembled stub table in entry.S, the k-th = movz x9,#k; b unimpl_entry) ----------

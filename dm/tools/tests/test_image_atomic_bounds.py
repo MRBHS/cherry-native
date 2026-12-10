@@ -108,7 +108,7 @@ def check_coordinate_guard(ops, expected):
     defs, blocks, predecessors, branches, pointers = {}, {}, {}, [], []
     current = None
     for op, args in ops:
-        if op in (43, 80, 124, 61, 104, 176, 155, 60): defs[args[1]] = (op, args)
+        if op in (43, 80, 124, 61, 104, 176, 155, 60, 128, 169): defs[args[1]] = (op, args)
         if op == 248:
             current = args[0]; blocks[current] = []; predecessors.setdefault(current, set())
         if current is not None: blocks[current].append((op, args))
@@ -122,6 +122,11 @@ def check_coordinate_guard(ops, expected):
     coord_id = pointer[3]
     op, coord = defs[coord_id]
     if len(expected) == 1:  # Native texture-buffer indexing keeps a scalar coordinate.
+        if op == 124:
+            # Moved by the view's element offset (TranslationFlags.MetalBufferImageBias): bitcast(select(x + bias < bias, x, x + bias)), x = bitcast(constant)
+            op, select = defs[coord[2]]; assert op == 169
+            op, add = defs[select[4]]; assert op == 128 and add[2] == select[3]
+            op, coord = defs[defs[select[3]][1][2]]
         assert op == 43 and coord[2] == (expected[0] & 0xffffffff)
     else:
         assert op == 80
@@ -384,7 +389,12 @@ class Compiler(unittest.TestCase):
                         img={'0': dict(type='2darray', fmt='R32Uint')}, local=[1, 1, 1], debug=True)]))
                     result = subprocess.run([os.environ['DMSH_TEST_XLATE'], str(jp), str(work)], capture_output=True, text=True)
                     spv = work / (key + '.spv')
-                    if size in (0, 1, 6):  # U32, S32, descriptor-sized32.
+                    if size == 2 and not reduction:
+                        # SUATOM's U64 max with no result on a 2D array: Metal's one 64-bit texture atomic (InstEmitSurface.cs), on an RG32Uint view. The
+                        # module is for Metal only (dmsh_atomic.py rewrites it for MSL 3.1), so it is not a valid Vulkan module and is not validated as one
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(b'_rg32ui', spv.read_bytes())
+                    elif size in (0, 1, 6):  # U32, S32, descriptor-sized32.
                         self.assertEqual(result.returncode, 0, result.stderr)
                         subprocess.run(['spirv-val', '--target-env', 'vulkan1.1', str(spv)], check=True)
                         msl = work / (key + '.metal')

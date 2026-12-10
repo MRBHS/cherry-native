@@ -278,7 +278,7 @@ public final class ReadinessActivity extends Activity {
         if (x.fix == null) return null;
         switch (x.fix) {
             case "driver": return v -> { setResult(FIX_DRIVER); leave(); };
-            case "access": return v -> settings(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+            case "access": return v -> { if (!dev.nxnative.android.Compat.askStorage(this)) settings(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION); };
             case "app": return v -> settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
             default: return null;   // memory: nothing on the phone changes it
         }
@@ -326,7 +326,7 @@ public final class ReadinessActivity extends Activity {
                         : f.getName() + Tx.s(R.string.ready_cannot_be_used) + e.getMessage(), null);
             }
         }
-        if (GameFile.gone(f.exists(), Environment.isExternalStorageManager() || CopyPlan.inApp(AppStorage.root(c), g.gameDir)))
+        if (GameFile.gone(f.exists(), dev.nxnative.android.Compat.allFiles() || CopyPlan.inApp(AppStorage.root(c), g.gameDir)))
             return new Readiness.Check(Tx.s(R.string.home_game_files), Readiness.Status.FAIL, GameFile.goneText(f.getName()) + " (" + f + Tx.s(R.string.ready_its_card_s_button_picks), null);
         if (Nup.isNup(f)) {
             try {
@@ -345,7 +345,7 @@ public final class ReadinessActivity extends Activity {
 
     /** The report's first lines: the build, the phone, Android, and the game when there is one */
     static String header(Context c, String game) {
-        return Tx.s(R.string.ready_nxnative_readiness_report) + Prefs.buildTag(c) + "\nSigner: " + Prefs.signerId(c) + Tx.s(R.string.ready_sha_256_of_the_signing) + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL + "), Android "
+        return Tx.s(R.string.ready_nxnative_readiness_report) + Prefs.buildTag(c) + "\nSigner: " + Prefs.signerId(c) + Tx.s(R.string.ready_sha_256_of_the_signing) + Build.MANUFACTURER + " " + Build.MODEL + " (" + (Build.VERSION.SDK_INT >= 31 ? Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL : Build.HARDWARE) + "), Android "
                 + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + "), " + Build.SUPPORTED_ABIS[0] + (game == null ? "" : "\nGame: " + game);
     }
 
@@ -396,7 +396,7 @@ public final class ReadinessActivity extends Activity {
         am.getMemoryInfo(m);
         l.add(new Readiness.Check(Tx.s(R.string.ready_memory), Readiness.Status.INFO, String.format(Locale.ROOT, "%.1f GiB as Android reports it (less than the label), %.1f GiB free now%s.",
                 m.totalMem / (double) (1L << 30), m.availMem / (double) (1L << 30), m.lowMemory ? Tx.s(R.string.ready_which_android_counts_as_low) : ""), null));
-        boolean access = Environment.isExternalStorageManager();
+        boolean access = dev.nxnative.android.Compat.allFiles();
         l.add(new Readiness.Check(Tx.s(R.string.ready_all_files_access), access ? Readiness.Status.PASS : Readiness.Status.WARNING,   // games copied into the app (GameCopy) run without it
                 access ? "Granted." : Tx.s(R.string.ready_not_granted_the_app_reads)
                         + Tx.s(R.string.ready_on_the_phone), "access"));
@@ -414,7 +414,7 @@ public final class ReadinessActivity extends Activity {
         else l.add(new Readiness.Check(Tx.s(R.string.ready_battery), Readiness.Status.PASS, Tx.s(R.string.ready_no_restriction), null));
         // The game's process (:game) as Android remembers its ends: the newest, and kills for memory in the last 7 days
         try {
-            List<ApplicationExitInfo> exits = am.getHistoricalProcessExitReasons(c.getPackageName(), 0, 0);
+            List<ApplicationExitInfo> exits = android.os.Build.VERSION.SDK_INT >= 30 ? am.getHistoricalProcessExitReasons(c.getPackageName(), 0, 0) : java.util.Collections.emptyList();
             ApplicationExitInfo lastGame = null; int kills = 0; long lastKill = 0, since = System.currentTimeMillis() - KILL_WINDOW_MS;
             for (ApplicationExitInfo e : exits) {
                 if (e.getProcessName() == null || !e.getProcessName().endsWith(":game")) continue;

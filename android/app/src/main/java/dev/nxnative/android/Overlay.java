@@ -157,7 +157,7 @@ final class Overlay {
 
     private void readThermal() {
         thermal = power != null ? power.getCurrentThermalStatus() : -1;
-        if (power != null && ticks % 4 == 1) headroom = power.getThermalHeadroom(10);   // NaN when asked more than about once a second: every 2 s
+        if (power != null && ticks % 4 == 1) headroom = dev.nxnative.android.Compat.headroom(power, 10);   // NaN when asked more than about once a second: every 2 s
     }
 
     private void readBattery() {

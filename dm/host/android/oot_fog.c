@@ -154,7 +154,7 @@ static void oot_fog_gate(uint64_t *r, int param) {
         if (g_logged < 32 && key != g_logged_key) {   // the first use and every change of the switches
             g_logged++;
             g_logged_key = key;
-            LOG("oot fog: draw distance %.0f%s: scatter fog %.1f..%.1f%s, adhoc fog %.1f..%.1f%s (colour alpha %.2f); start %d %%, scatter density %.3f -> %.3f, atten %.3f -> %.3f",
+            LOGQ(misc, "oot fog: draw distance %.0f%s: scatter fog %.1f..%.1f%s, adhoc fog %.1f..%.1f%s (colour alpha %.2f); start %d %%, scatter density %.3f -> %.3f, atten %.3f -> %.3f",
                 d, d ? "" : " (off: the game's own)", sn, sf, ms ? " -> pulled to the cut" : "", an, af, ma ? " -> pulled to the cut" : "", rd(sky + 0x9cc), from, gd,
                 rd(sky + S_SCATTER_DENSITY), ga, rd(sky + S_SCATTER_ATTEN));
         }

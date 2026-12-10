@@ -10,6 +10,7 @@
 // Exit status: 0 the frame equals the live one (within --max-pixels), 1 it differs, 2 the capture cannot be replayed by this build ([RED] line)
 #if defined(__ANDROID__)
 #include "vka_capture.h"
+#include "vka_tf.h"
 #include "../nvn/nvn_mtl.h"
 #include "../nvn/nvn_dirty.h"
 #include "../nvn/nvn_hmap.h"
@@ -315,6 +316,8 @@ __attribute__((visibility("default"))) int nxhost_replay(int argc, char **argv) 
     }
     for (size_t i = 0; i < rp_nch; i++) {
         cap_chunk *c = &rp_ch[i].c; const uint8_t *d = rp_ch[i].d;
+        if (c->tag == CAP_TFL1 && !vka_tf_restore_layout(rp_ch[i].d, c->raw))
+            RFAIL("invalid transform feedback layout at submit %u", c->submit);
         if (c->tag == CAP_TOBJ) for (size_t o = 0; o + 8 + sizeof(tex_t) <= c->raw; o += 8 + sizeof(tex_t)) { uint32_t idx; memcpy(&idx, d + o, 4); memcpy(&rp_to[idx], d + o + 8, sizeof(tex_t)); }
         if (c->tag == CAP_PROG) for (size_t o = 0; o + sizeof(cap_prog) <= c->raw; o += sizeof(cap_prog)) { cap_prog p; memcpy(&p, d + o, sizeof p);
             rp_prc[p.index] = p; prog_t *pr = &rp_pr[p.index]; pr->magic = MAGIC('P', 'R', 'O', 'G'); pr->nstage = p.nstage; pr->serial = p.serial; }

@@ -191,7 +191,48 @@ int main(void) {
     vktl_in small = {.mem_total = 11 * GIB, .mem_avail = 4 * GIB, .img_bytes = 300 * MIB, .ws_bytes = 200 * MIB, .psi_some10 = 90.0};
     CHECK(vktl_limit(&small, &fix, 1) == VKTL_FLOOR, "pressure never goes under the floor");
     vktl_in wk = {.mem_total = 11 * GIB, .mem_avail = 700 * MIB, .img_bytes = 2 * GIB, .ws_bytes = 512 * MIB, .psi_some10 = 40.0};
-    CHECK(vktl_limit(&wk, &fix, 1) == 2 * GIB - (2 * GIB - 512 * MIB) / VKTL_PSI_STEP, "less available than the reserve: the policy still takes back what is not the working set (%llu MiB)", (unsigned long long)(vktl_limit(&wk, &fix, 1) >> 20));
+    CHECK(vktl_limit(&wk, &fix, 1) == 2 * GIB - (2 * GIB - 512 * MIB) / VKTL_PSI_STEP, "less available than the reserve: the policy still takes back what is not the working set, DM_VK_IMG_DEFICIT off by default (%llu MiB)", (unsigned long long)(vktl_limit(&wk, &fix, 1) >> 20));
+    { vktl_cfg df = fix; df.deficit = 1;   // DM_VK_IMG_DEFICIT=1: the shortfall under the reserve comes off the cache, half at each update
+      CHECK(vktl_limit(&wk, &df, 1) == 2 * GIB - (11 * GIB / 8 - 700 * MIB) / 2, "DM_VK_IMG_DEFICIT=1: half the shortfall comes off the cache, more than the shrink step here (%llu MiB)", (unsigned long long)(vktl_limit(&wk, &df, 1) >> 20));
+      vktl_in od = {.mem_total = 11 * GIB, .mem_avail = 875 * MIB, .img_bytes = 1764 * MIB, .ws_bytes = 926 * MIB, .psi_some10 = 1.0};   // Ocarina of Time's last line before lmkd (Odin 2, 11 GiB)
+      CHECK(vktl_limit(&od, &fix, 1) == 1764 * MIB, "without the shortfall the limit held at the cache's own size (%llu MiB)", (unsigned long long)(vktl_limit(&od, &fix, 1) >> 20));
+      CHECK(vktl_limit(&od, &df, 1) == 1764 * MIB - (11 * GIB / 8 - 875 * MIB) / 2, "with it the cache gives back half of what MemAvailable lacks at each update (%llu MiB)", (unsigned long long)(vktl_limit(&od, &df, 1) >> 20));
+      vktl_in od2 = od; od2.ws_bytes = 1700 * MIB;
+      CHECK(vktl_limit(&od2, &df, 1) == 1700 * MIB, "never under the working set: the limit stops at it (%llu MiB)", (unsigned long long)(vktl_limit(&od2, &df, 1) >> 20));
+      vktl_in od3 = od; od3.img_bytes = 400 * MIB; od3.ws_bytes = 100 * MIB;
+      CHECK(vktl_limit(&od3, &df, 1) == VKTL_FLOOR, "a small cache: the limit is the floor, as before (%llu MiB)", (unsigned long long)(vktl_limit(&od3, &df, 1) >> 20));
+      CHECK(vktl_target(vktl_limit(&od, &df, 1), od.ws_bytes, &df, 1) >= od.ws_bytes, "never under the working set");
+      vktl_cfg dfo = off; dfo.deficit = 1;
+      CHECK(vktl_limit(&od, &dfo, 1) == vktl_limit(&od, &off, 1), "DM_VK_IMG_PSI=0: the shortfall is not counted either");
+      vktl_in pk = {.mem_total = 11 * GIB, .mem_avail = 4 * GIB, .img_bytes = 2 * GIB, .ws_bytes = 1 * GIB, .psi_some10 = 1.0};
+      CHECK(vktl_limit(&pk, &df, 0) == vktl_limit(&pk, &fix, 0), "MemAvailable over the reserve: unchanged"); }
+    // ---- file-backed pools (vktl_fb_counted): the game's own memory, off MemAvailable in the RAM rule once at least the reserve, the deficit rule on by default ----
+    { vktl_in th = {.mem_total = 15255 * MIB, .mem_avail = 2673 * MIB, .img_bytes = 3132 * MIB, .ws_bytes = 1091 * MIB, .psi_some10 = 0.8};   // Ocarina of Time, AYN Thor, 2026-12-06
+      CHECK(vktl_limit(&th, &fix, 0) == 3132 * MIB + 2673 * MIB - 512 * MIB, "no pools known: MemAvailable counts them free and the limit stays 2 GiB over the images (%llu MiB)", (unsigned long long)(vktl_limit(&th, &fix, 0) >> 20));
+      th.fb_bytes = 3014 * MIB;
+      CHECK(vktl_fb_counted(&th, &fix), "3 GiB of texture pools are counted");
+      CHECK(vktl_limit(&th, &fix, 0) == 3132 * MIB - (512 * MIB - 1) / 2, "counted out, MemAvailable is short: half the shortfall comes off the cache (%llu MiB)", (unsigned long long)(vktl_limit(&th, &fix, 0) >> 20));
+      vktl_cfg d0 = fix; d0.deficit = 0;
+      CHECK(vktl_limit(&th, &d0, 0) == 3132 * MIB, "DM_VK_IMG_DEFICIT=0: the limit holds at the cache's own size, no growth (%llu MiB)", (unsigned long long)(vktl_limit(&th, &d0, 0) >> 20));
+      vktl_in back = th; back.mem_avail = 4000 * MIB;
+      CHECK(vktl_limit(&back, &fix, 0) == 3132 * MIB + (4000 - 3014) * MIB - 512 * MIB, "room beside the pools again: the RAM rule on what they leave (%llu MiB)", (unsigned long long)(vktl_limit(&back, &fix, 0) >> 20));
+      vktl_in big = th; big.ws_bytes = 3100 * MIB;
+      CHECK(vktl_limit(&big, &fix, 0) == 3100 * MIB, "never under the working set (%llu MiB)", (unsigned long long)(vktl_limit(&big, &fix, 0) >> 20));
+      vktl_in sh = th; sh.fb_bytes = 20 * MIB; vktl_in none = th; none.fb_bytes = 0;
+      CHECK(!vktl_fb_counted(&sh, &fix) && vktl_limit(&sh, &fix, 0) == vktl_limit(&none, &fix, 0), "shader-code pools alone (every game's default): not counted, the rule as before");
+      vktl_in lo = {.mem_total = 11 * GIB, .mem_avail = 800 * MIB, .img_bytes = 2 * GIB, .ws_bytes = 512 * MIB, .psi_some10 = 1.0, .fb_bytes = 30 * MIB};
+      CHECK(vktl_limit(&lo, &fix, 0) == 2 * GIB + 800 * MIB - 512 * MIB, "MemAvailable low by design and small pools: no deficit, the RAM rule as before (%llu MiB)", (unsigned long long)(vktl_limit(&lo, &fix, 0) >> 20));
+      CHECK(!vktl_fb_counted(&th, &off) && vktl_limit(&th, &off, 0) == vktl_limit(&none, &off, 0), "DM_VK_IMG_PSI=0: not counted, the build before the pressure rule");
+      // the keep set (vktl_keep_set): the pools' deficit stops at the last DM_VK_IMG_KEEP_FRAMES frames' images (aw311 churned at the 8-frame working set)
+      vktl_in kp = th; kp.img_bytes = 3100 * MIB; kp.ws_bytes = 1700 * MIB; kp.recent_bytes = 2900 * MIB;
+      CHECK(vktl_keep_set(&kp, &fix) == 2900 * MIB, "the pools' deficit keeps the recent images");
+      CHECK(vktl_limit(&kp, &fix, 0) == 2900 * MIB, "the limit stops at the recent set, not the working set (%llu MiB)", (unsigned long long)(vktl_limit(&kp, &fix, 0) >> 20));
+      vktl_in kp2 = kp; kp2.recent_bytes = 2000 * MIB;
+      CHECK(vktl_limit(&kp2, &fix, 0) == 3100 * MIB - (512 * MIB - 1) / 2, "a recent set under the step: half the shortfall, as before (%llu MiB)", (unsigned long long)(vktl_limit(&kp2, &fix, 0) >> 20));
+      vktl_cfg d1 = fix; d1.deficit = 1; vktl_in nf = kp; nf.fb_bytes = 0;
+      CHECK(vktl_keep_set(&kp, &d1) == 1700 * MIB && vktl_keep_set(&nf, &fix) == 1700 * MIB, "DM_VK_IMG_DEFICIT=1 by hand, or no pools counted: the working set, as before");
+      CHECK(vktl_keep_frames(&kp, &fix, 300) == 300 && vktl_keep_frames(&kp, &d1, 300) == 0 && vktl_keep_frames(&nf, &fix, 300) == 0, "the per-image keep only while the pools' deficit is on");
+      CHECK(vktl_skip_keep(300, 5000, 4800) && !vktl_skip_keep(300, 5000, 4600) && !vktl_skip_keep(0, 5000, 4999) && !vktl_skip_keep(300, 5000, 0), "an image used in the last 300 frames is not a candidate"); }
     vktl_in p4 = w; p4.psi_some10 = -1;
     CHECK(vktl_limit(&p4, &fix, 0) == 2 * GIB + 4 * GIB - 512 * MIB && vktl_limit(&p4, &fix, 1) == vktl_limit(&p4, &off, 0), "pressure not known: the RAM rule, and no term");
     // v0.3.1's own shape (limit_031), the regression's: a 5 percent hold at what it holds, an eighth of everything past 15
@@ -211,6 +252,34 @@ int main(void) {
     CHECK(vktl_target(1536 * MIB, 0, &off, 0) == 1536 * MIB - 1536 * MIB / 16 && vktl_target(1536 * MIB, 0, &off, 1) == 1536 * MIB - 1536 * MIB / 16, "DM_VK_IMG_PSI=0 keeps the margin under pressure too: no policy, no margin change");
 
     // ---- candidates ----
+    { vktl_cfg gc = vktl_cfg_default();   // the gate GPU-written images go through (vktl_gpu_gate), with Ocarina of Time's readings on an Odin 2
+        CHECK(vktl_gpu_gate(&gc, 1, 26.9, 1364 * MIB, 0), "pressed past the shrink mark: open");
+        CHECK(!vktl_gpu_gate(&gc, 0, 26.9, 1364 * MIB, 0), "not pressed: shut");
+        CHECK(!vktl_gpu_gate(&gc, 1, 12.8, 681 * MIB, 0), "under the shrink mark with the RAM gate off: shut (the kill)");
+        CHECK(vktl_gpu_gate(&gc, 0, 3.3, 681 * MIB, 1152 * MIB), "MemAvailable under DM_VK_IMG_GPU_AVAIL_MB: open without pressure");
+        CHECK(!vktl_gpu_gate(&gc, 0, 3.3, 1335 * MIB, 1152 * MIB), "MemAvailable over it: shut");
+        CHECK(!vktl_gpu_gate(&gc, 0, 3.3, 0, 1152 * MIB), "MemAvailable not known: shut");
+        gc.psi = 0;
+        CHECK(!vktl_gpu_gate(&gc, 1, 30.0, 681 * MIB, 0) && vktl_gpu_gate(&gc, 0, -1, 681 * MIB, 1152 * MIB), "DM_VK_IMG_PSI=0: only the RAM gate"); }
+    {   // which GPU-written images may go under pressure (vktl_gpu_redrawn): only those the game draws again before reading them
+        CHECK(vktl_gpu_redrawn(5000, 5000, 4999, VKTL_KEEP_FRAMES), "a target drawn every frame it is read: may go");
+        CHECK(!vktl_gpu_redrawn(9000, 4000, 0, VKTL_KEEP_FRAMES), "Ocarina's floor map, drawn once at the area load and read since: stays");
+        CHECK(!vktl_gpu_redrawn(4000, 4000, 0, VKTL_KEEP_FRAMES), "drawn once, not read yet: stays");
+        CHECK(!vktl_gpu_redrawn(9000, 4000, 3999, VKTL_KEEP_FRAMES), "drawn in frames close together, then read long after: stays");
+        CHECK(!vktl_gpu_redrawn(4000, 4000, 1000, VKTL_KEEP_FRAMES), "drawn again only long after the write before: stays"); }
+    {   // which parked GPU-written images are kept (vktl_park_keep): only those read after their last write's frames
+        CHECK(vktl_park_keep(9000, 4000, VKTL_KEEP_FRAMES), "Ocarina's floor map, drawn at the area load and read for minutes: kept");
+        CHECK(!vktl_park_keep(4001, 4000, VKTL_KEEP_FRAMES), "a target drawn and read in the same frames: not kept");
+        CHECK(!vktl_park_keep(5000, 5000, VKTL_KEEP_FRAMES), "a target drawn every frame it is read: not kept");
+        CHECK(!vktl_park_keep(9000, 0, VKTL_KEEP_FRAMES), "never written: not kept"); }
+    {   // when a parked image goes (vktl_park_expired), and which storage reuse lets a kept one go (vktl_ranges_overlap)
+        CHECK(!vktl_park_expired(1029, 1000, 30, 0), "a target parked 29 frames ago: still parked");
+        CHECK(vktl_park_expired(1030, 1000, 30, 0), "a target parked 30 frames ago: goes");
+        CHECK(!vktl_park_expired(90000, 1000, 30, 1), "a map drawn once, parked long ago: stays");
+        CHECK(vktl_park_expired(1001, 1000, 0, 1), "parking turned off: every parked image goes, a drawn-once one too");
+        CHECK(vktl_ranges_overlap(0x1000, 0x1000, 0x1fff, 0x10), "a new texture over the last byte: overlaps");
+        CHECK(!vktl_ranges_overlap(0x1000, 0x1000, 0x2000, 0x1000), "a new texture right after it: no overlap");
+        CHECK(!vktl_ranges_overlap(0x1000, 0, 0x1000, 0x1000), "an empty range overlaps nothing"); }
     CHECK(!vktl_evictable(100, 100, 0, 0, 0, 0, 0), "used this frame: kept");
     CHECK(!vktl_evictable(100, 99, 0, 0, 0, 0, 0), "used the previous frame: kept");
     CHECK(vktl_evictable(100, 98, 0, 0, 0, 0, 0), "two frames unused: a candidate");
@@ -320,32 +389,84 @@ int main(void) {
             "a prune is due over the limit, or while a spread one is above its target"); }
       CHECK(!vktl_budget_spent(0, 8, ~0ull) && !vktl_budget_spent(5, 0, 9) && !vktl_budget_spent(5, 7, 9) && vktl_budget_spent(5, 8, 5) && !vktl_budget_spent(5, 8, 4),
             "the budget: none at 0, the first eviction always, the clock every 8"); }
-    // ---- RAM saver (DM_VK_RAM_SAVER): the reserve is NOT raised (a permanent eighth starved the cache on low-MemAvailable phones); a ceiling of a quarter of MemTotal, never under the working set or the floor ----
+    // ---- RAM saver: process budgets, with the usual reserve and a separate recent set ----
     { vktl_cfg sv = vktl_cfg_default(); sv.saver = 1;
       CHECK(vktl_reserve(11 * GIB, &sv, 0) == vktl_reserve(11 * GIB, &fix, 0) && vktl_reserve(24 * GIB, &sv, 0) == vktl_reserve(24 * GIB, &fix, 0), "the saver leaves the reserve as it is, at rest");
       CHECK(vktl_reserve(11 * GIB, &sv, 1) == 11 * GIB / 8, "and the pressure rule still raises it to an eighth while the system stalls");
       CHECK(vktl_reserve(2 * GIB, &sv, 0) == 512 * MIB && vktl_reserve(11 * GIB, &pin, 0) == 800 * MIB, "never under the 32nd's floor; DM_VK_IMG_RESERVE_MB still wins");
       sv.mb = 800; CHECK(vktl_reserve(11 * GIB, &sv, 0) == 800 * MIB, "a pinned reserve wins over the saver"); sv.mb = 0;
-      vktl_in big = {.mem_total = 11 * GIB, .mem_avail = 6 * GIB, .img_bytes = 1 * GIB, .ws_bytes = 1 * GIB};
-      CHECK(vktl_limit(&big, &fix, 0) == 1 * GIB + 6 * GIB - 512 * MIB, "without the saver the RAM rule gives %llu MiB", (unsigned long long)(vktl_limit(&big, &fix, 0) >> 20));
-      CHECK(vktl_limit(&big, &sv, 0) == 11 * GIB / 4, "the saver caps it at a quarter of MemTotal (%llu MiB)", (unsigned long long)(vktl_limit(&big, &sv, 0) >> 20));
-      vktl_in w = big; w.ws_bytes = 4 * GIB; w.img_bytes = 4 * GIB; w.mem_avail = 8 * GIB;
-      CHECK(vktl_limit(&w, &sv, 0) == 4 * GIB, "a working set over the quarter is the ceiling (%llu MiB)", (unsigned long long)(vktl_limit(&w, &sv, 0) >> 20));
-      vktl_in sm = {.mem_total = 1 * GIB, .mem_avail = 900 * MIB, .img_bytes = 600 * MIB}; CHECK(vktl_limit(&sm, &sv, 0) >= VKTL_FLOOR, "never under the floor");
-      vktl_in nk = {.heap_size = 12 * GIB}; CHECK(vktl_limit(&nk, &sv, 0) == 6 * GIB && vktl_saver_cap(&sv, 0, 0) == 0 && vktl_saver_cap(&fix, 11 * GIB, 0) == 0, "no cap without MemTotal or without the switch");
-      vktl_in tight = {.mem_total = 11 * GIB, .mem_avail = 2 * GIB, .img_bytes = 1 * GIB, .ws_bytes = 1 * GIB};
-      CHECK(vktl_limit(&tight, &sv, 0) == 1 * GIB + 2 * GIB - 512 * MIB, "when RAM is the smaller figure it still decides (%llu MiB)", (unsigned long long)(vktl_limit(&tight, &sv, 0) >> 20));
-      // Strong (DM_VK_RAM_SAVER=2): a sixth of MemTotal, the same floors
       vktl_cfg st = sv; st.saver = 2;
-      CHECK(vktl_limit(&big, &st, 0) == 11 * GIB / 6, "strong caps it at a sixth of MemTotal (%llu MiB)", (unsigned long long)(vktl_limit(&big, &st, 0) >> 20));
-      CHECK(vktl_limit(&w, &st, 0) == 4 * GIB, "strong: a working set over the sixth is still the ceiling (%llu MiB)", (unsigned long long)(vktl_limit(&w, &st, 0) >> 20));
-      CHECK(vktl_limit(&sm, &st, 0) >= VKTL_FLOOR && vktl_saver_cap(&st, 2 * GIB, 0) == 512 * MIB, "strong: never under the floor");
       CHECK(vktl_reserve(11 * GIB, &st, 0) == vktl_reserve(11 * GIB, &fix, 0), "strong leaves the reserve as it is too");
-      vktl_cfg neg = sv; neg.saver = -1;
-      CHECK(vktl_saver_cap(&neg, 11 * GIB, 0) == 0, "negative saver value disables the cap");
+      uint64_t b12 = vktl_saver_budget(&sv, 0, 11203 * MIB), b8 = vktl_saver_budget(&st, 0, 7400 * MIB);   // (MemTotal of a 12 GB phone, the S24+ below, and of an 8 GB one)
+      CHECK(b12 / MIB == 7842 && b8 / MIB == 5180, "0 takes 70%% of MemTotal: about 8 GB on a 12 GB phone, 5 GB on an 8 GB one, at either level");
+      CHECK(vktl_saver_budget(&sv, 0, 0) == 0 && vktl_saver_budget(&fix, 0, 11203 * MIB) == 0, "no budget with MemTotal unknown or the saver off");
+
+      vktl_in big = {.mem_total = 15 * GIB, .mem_avail = 2 * GIB, .img_bytes = 2400 * MIB, .ws_bytes = 1100 * MIB,
+                     .recent_bytes = 1350 * MIB, .cache_allocated = 2400 * MIB};
+      big.process_total = vktl_saver_total(3800 * MIB, 3000 * MIB, 1, big.cache_allocated);
+      uint64_t natural = vktl_limit(&big, &fix, 0);
+      big.saver_budget = vktl_saver_budget(&sv, 6656, big.mem_total);   // (a 6656 MiB budget pinned: the arithmetic below is written for it)
+      uint64_t cap = vktl_saver_cap(&big);
+      CHECK(cap == 2256 * MIB && natural > cap && vktl_saver_limit(natural, cap) == cap, "the budget less non-cache memory binds below the normal limit");
+      CHECK(vktl_saver_limit(1500 * MIB, cap) == 1500 * MIB, "a tighter normal limit still applies");
+      vktl_in evicted = big;
+      evicted.img_bytes -= 64 * MIB;
+      CHECK(vktl_saver_cap(&evicted) == cap, "an eviction that leaves free blocks does not raise memory outside the cache");
+      CHECK(vktl_saver_live_limit(cap, 64 * MIB, vktl_saver_keep(&evicted)) == cap - 64 * MIB, "free space reduces the cap on live images");
+      evicted.cache_allocated -= 64 * MIB; evicted.process_total -= 64 * MIB;
+      CHECK(vktl_saver_cap(&evicted) == cap, "draining the blocks releases both cache and process bytes");
+      big.saver_budget = vktl_saver_budget(&st, 5120, big.mem_total);
+      CHECK(vktl_saver_cap(&big) == big.recent_bytes, "a smaller budget keeps the recent set");
+      CHECK(vktl_saver_live_limit(big.recent_bytes, 64 * MIB, vktl_saver_keep(&big)) == big.recent_bytes, "free space never lowers the live cap below the recent set");
+      big.saver_budget = vktl_saver_budget(&st, 6000, big.mem_total);
+      CHECK(vktl_saver_cap(&big) == 1600 * MIB, "the live budget switch overrides the share of MemTotal");
+      big.saver_budget = vktl_saver_budget(&fix, 6000, big.mem_total);
+      CHECK(vktl_saver_cap(&big) == 0 && vktl_saver_limit(natural, vktl_saver_cap(&big)) == natural, "with the saver off the normal limit applies even with an override");
+      CHECK(vktl_saver_limit(natural, vktl_saver_live_limit(0, 64 * MIB, vktl_saver_keep(&big))) == natural, "no budget (MemTotal not known): the caller's path leaves the limit, not the keep set");
+      big.saver_budget = vktl_saver_budget(&sv, 6656, big.mem_total);
+      big.process_total = vktl_saver_total(5000 * MIB, 0, 0, big.cache_allocated);
+      CHECK(big.process_total == 7400 * MIB && vktl_saver_cap(&big) == 1656 * MIB, "without GPU usage, none of the cache is subtracted from CPU usage");
+      big.recent_bytes = 900 * MIB;
+      big.process_total = 10000 * MIB;
+      CHECK(vktl_saver_cap(&big) == big.ws_bytes, "when non-cache memory alone exceeds the budget, the working set stays");
+      big.ws_bytes = big.recent_bytes = 100 * MIB;
+      CHECK(vktl_saver_cap(&big) == VKTL_FLOOR, "the cap never falls below the floor");
+      big.process_total = 1000 * MIB;
+      CHECK(vktl_saver_cap(&big) == big.saver_budget, "a GPU estimate smaller than the cache cannot give the cache more than the budget");
       // The case that failed on the phone: 15 GiB, 2 GiB available, 966 MiB of images: the limit must not fall to images + 196 MiB (the old permanent eighth)
       vktl_in lowavail = {.mem_total = 15 * GIB, .mem_avail = 2 * GIB, .img_bytes = 966 * MIB, .ws_bytes = 900 * MIB};
-      CHECK(vktl_limit(&lowavail, &sv, 0) == 966 * MIB + 2 * GIB - 512 * MIB, "low MemAvailable: the saver's limit grows as without it (%llu MiB)", (unsigned long long)(vktl_limit(&lowavail, &sv, 0) >> 20)); }
+      CHECK(vktl_limit(&lowavail, &sv, 0) == 966 * MIB + 2 * GIB - 512 * MIB, "low MemAvailable: the measured limit still has its usual headroom"); }
+    { int frames = vktl_saver_keep_frames(VKTL_SAVER_KEEP_FRAMES);
+      CHECK(frames == 300 && vktl_saver_keep_frames(90) == 90, "both levels default to 300 frames and accept a shorter window");
+      CHECK(vktl_saver_keep_frames(0) == VKTL_WS_FRAMES + 1 && vktl_saver_keep_frames(VKTL_WS_FRAMES) == VKTL_WS_FRAMES + 1,
+            "the saver window is always longer than the working set");
+      CHECK(vktl_saver_candidate(frames, 500, 199, MIB, 0, 0, 0, 0), "an old uploadable image is a saver candidate");
+      CHECK(!vktl_saver_candidate(frames, 500, 200, MIB, 0, 0, 0, 0), "an image used within the keep frames stays");
+      CHECK(!vktl_saver_candidate(frames, 500, 199, MIB, 1, 0, 0, 0), "a held image stays");
+      CHECK(!vktl_saver_candidate(frames, 500, 199, MIB, 0, 1, 0, 0), "a GPU-written image stays");
+      CHECK(!vktl_saver_candidate(frames, 500, 199, MIB, 0, 0, 1, 0), "a video image stays even when playback is stopped");
+      CHECK(!vktl_saver_candidate(frames, 500, 199, 0, 0, 0, 0, 0), "the saver requires counted image bytes");
+      CHECK(!vktl_saver_candidate(frames, 500, 199, MIB, 0, 0, 0, 1), "an image that came back stays past the keep frames");
+      CHECK(!vktl_saver_candidate(frames, 5000, 5000 - VKTL_SHIELD_WINDOW, MIB, 0, 0, 0, 1), "an image that came back stays while used within the window");
+      CHECK(vktl_saver_candidate(frames, 5000, 5000 - VKTL_SHIELD_WINDOW - 1, MIB, 0, 0, 0, 1), "an image that came back goes once unused for longer than the window");
+      CHECK(!vktl_saver_candidate(VKTL_SHIELD_WINDOW * 2, 9000, 9000 - VKTL_SHIELD_WINDOW - 1, MIB, 0, 0, 0, 1), "a longer keep window still applies to an image that came back");
+      static vktl_gone gone[VKTL_GONE_N];
+      int dummy = 0; uint64_t key = vktl_gone_key(&dummy, 1024, 512, 0x31), other = vktl_gone_key(&dummy, 512, 1024, 0x31);
+      CHECK(key != other && key && other, "the gone key tells size apart");
+      CHECK(!vktl_gone_take(gone, key, 1000, VKTL_SHIELD_WINDOW), "a texture the saver never evicted does not recur");
+      vktl_gone_note(gone, key, 1000);
+      CHECK(!vktl_gone_take(gone, key, 1000 + VKTL_SHIELD_WINDOW + 1, VKTL_SHIELD_WINDOW), "a texture back after the window does not recur");
+      CHECK(!vktl_gone_take(gone, key, 1001, VKTL_SHIELD_WINDOW), "a note is used up by its take");
+      vktl_gone_note(gone, key, 1000);
+      CHECK(vktl_gone_take(gone, key, 1000 + VKTL_SHIELD_WINDOW, VKTL_SHIELD_WINDOW), "a texture back within the window recurs");
+      CHECK(!vktl_saver_prune_due(650 * MIB, 600 * MIB, 600 * MIB, 0, 650 * MIB), "a dry saver pass holds off while the cache stays over the cap");
+      CHECK(vktl_saver_prune_due(651 * MIB, 600 * MIB, 600 * MIB, 0, 650 * MIB), "cache growth can retry the dry pass");
+      CHECK(vktl_saver_prune_due(650 * MIB, 600 * MIB, 600 * MIB, 0, 0), "a limit update can retry the dry pass"); }
+    { vktl_kgsl kgsl = {0};
+      CHECK(!vktl_kgsl_update(&kgsl, 0, MIB), "a failed first KGSL sample leaves Vulkan eligible");
+      CHECK(vktl_kgsl_update(&kgsl, 1, GIB) && kgsl.bytes == GIB, "a successful KGSL sample becomes the source");
+      CHECK(vktl_kgsl_update(&kgsl, 0, 2 * GIB) && kgsl.bytes == GIB, "an incomplete KGSL read keeps the last successful sample");
+      CHECK(vktl_kgsl_update(&kgsl, 1, 0) && vktl_kgsl_update(&kgsl, 0, MIB) && kgsl.bytes == 0, "a valid zero is still a KGSL sample"); }
     if (!fails) printf("t_android_texlimit: ok\n");
     return fails != 0;
 }

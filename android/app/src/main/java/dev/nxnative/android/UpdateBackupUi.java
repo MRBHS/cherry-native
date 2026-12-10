@@ -47,7 +47,7 @@ final class UpdateBackupUi {
     static List<UpdateBackup.Item> items(Context c) {
         List<UpdateBackup.Item> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        boolean access = Environment.isExternalStorageManager();
+        boolean access = dev.nxnative.android.Compat.allFiles();
         List<Users.User> users = Users.list(c);
         for (Game g : Game.load(c)) {
             File save = Folders.save(c, g);
@@ -87,7 +87,7 @@ final class UpdateBackupUi {
                         .setNegativeButton(Tx.s(R.string.common_cancel), (d, w) -> cancel.run())
                         .setNeutralButton(Tx.s(R.string.settings_update_without_backup), (d, w) -> run(a, items, install, cancel))   // the other saves are still backed up
                         .setCancelable(false);
-                boolean access = Environment.isExternalStorageManager();
+                boolean access = dev.nxnative.android.Compat.allFiles();
                 if (!access) b.setPositiveButton(Tx.s(R.string.common_open_settings), (d, w) -> { askLater.run(); openAccessSettings(a); });
                 b.show();
             });
@@ -96,6 +96,7 @@ final class UpdateBackupUi {
 
     /** All files access for this app (as Home's access card opens it) */
     private static void openAccessSettings(Activity a) {
+        if (dev.nxnative.android.Compat.askStorage(a)) return;   // Android 10: the storage permission
         try {
             a.startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + a.getPackageName())));
         } catch (RuntimeException e) {

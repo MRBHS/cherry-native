@@ -36,9 +36,6 @@ mem_alias	0x200000000
 mem_stack	0x10000000
 app_pool	0x240000000
 sys_resource	0x3000000
-# Android, devices of 12 GB or less by default (DM_VK_LOW_RAM=1 on larger dual-screen devices): pools >= 64 MiB placed in 16 MiB parts and texture cache ceiling 1280 MiB; low_ram_app_pool_mb is omitted because main sizes SetHeapSize as TotalMemorySize - 2.80 GiB and requires the 9216 MiB total for its 6.20 GiB heap
-low_ram_place_part_mb	64
-low_ram_img_cache_max_mb	1280
 
 # ---- Language ----
 # The languages the game ships (Mals/ has a message archive for each: JPja USen EUen EUfr USfr EUde EUit EUes USes EUnl USpt EUru KRko CNzh TWzh EUpl; no Thai, no European Portuguese). The host gives the game
@@ -65,6 +62,10 @@ skip_layers	47eb514f6d5e9faf
 fps_target	60
 
 # ---- Graphics ----
+# Large block-compressed textures from the game's files kept without their finest level (Android; dm/games/README.md tex_soft; Game settings › Texture detail shows it as
+# the default, Softer, and Full turns it off): on the AYN Thor (2026-12-09, aw395, 12-minute routes) image-making frames of 100 ms or more 26 -> 18, all frames of 100 ms or
+# more 77 -> 63, 3,645 images evicted instead of ~6,000 (smaller images: fewer made, more kept); peak GPU memory ~400 MB higher
+tex_soft	on
 op_mode	handheld
 # The window crop the scene is upscaled into follows the operation mode and the Switch 2 graphics scale, not a window getter (README, Render size): the display state
 # (main+0x6502e0) takes the scale from oe::GetCurrentGraphicsScale (main+0xe376d8) and picks the crop from a size table (main+0x112c5e0, as Mario Kart World):
@@ -96,20 +97,18 @@ scene_output	1280x720	1280x720	measured
 res_preset	quality	1920x1080	default	Quality
 res_preset	medium	1920x1080	fixed:720	Balanced
 res_preset	performance	1280x720	fixed:540	Performance
-res_preset	fixed360	1920x1080	fixed:360	360p scene to 1080p
-res_preset	fixed480	1920x1080	fixed:480	480p scene to 1080p
-res_preset	fixed540	1920x1080	fixed:540	540p scene to 1080p
-res_preset	fixed1080	1920x1080	fixed:1080	1080p scene to 1080p
-res_preset	direct720	1280x720	fixed:720	720p scene to 720p
 res_preset_from	balanced	medium
 res_preset_from	max-performance	performance
 # Recommended settings (dm/games/README.md "Recommended settings"), from the phone measurements in README.md "Recommended settings on Qualcomm phones" (2026-11-12, Adreno 840,
 # Kokiri Forest): the phone's own Qualcomm driver draws this game 1.5-2x faster than Turnip; Performance and Full vegetation off take 3.7 and 1.6 ms off a 42.7 ms GPU frame.
 # Gate (STOPGAP, cause inside the driver open; README.md "Recommended settings on Qualcomm phones", Forgejo #182): Qualcomm's 2023 driver 0x802a4035 (Adreno 740, AYN Thor)
 # crashed in a burst of pipeline compiles, so the system driver is recommended only from driver.version 0x80320000 (0x80320040 and 0x8034a02c ran well), keyed on the reported version
-recommend	driver.id=8,driver.version>=0x80320000	driver=system
-# Evolved fidelity default (see README.md, Evolved fidelity profile): fixed 720p scene at a 1080p output, every vegetation layer and a 30 fps cap.
-recommend	any	res_preset=medium	vegetation=on	fps_cap=30
+# The game starts in its fastest picture on every phone (2026-11-12): Performance and Full vegetation off are the settings that change its frame time (README.md "Recommended settings on
+# Qualcomm phones"); a player who never chose Resolution gets Performance (Prefs.resolutionChoice takes the recommended preset), an explicit choice stays. Not changed: the Upscaler
+# (Native 48.7 ms, Bilinear no change, so SGSR stays), Max resolution and Texture pool x2 (more work and memory, off), Unlocked frame rate (no fps gain). No Hold 60 fps: fps_steps is not set.
+# Full vegetation starts on everywhere since 2026-12-05 (the player's pick: the whole picture is worth its ~1.6 ms); turning it off in Game settings still saves that time
+# AYN Thor with Turnip, measured in field combat and town traversal. See README.md "Asterwake on Adreno 740".
+# The Hyrule Field long-route read-ahead and pool-release comparisons are in README.md "Asterwake on Adreno 740".
 # Advanced › 3D scene (testers): fixed scales, labelled by scale (the launcher adds the size at the Advanced window where it has an output row). Names kept from before the
 # presets: a stored choice keeps working (ResPresets.current maps it to a preset where one matches)
 scene_scale	720p	0.6133	fixed	Fixed 0.6133
@@ -117,35 +116,10 @@ scene_scale	720p-min	0.6133	floor	At least 0.6133 (dynamic)
 scene_scale	540p	0.46875	fixed	Fixed 0.46875
 scene_scale	480p	0.4166667	fixed	Fixed 0.4167
 scene_scale	360p	0.3125	fixed	Fixed 0.3125
-# EVOLVED: 272 — the Resolution factor (Game settings › Resolution, GameDisplay): the scene is the Mode's window times the factor, through the game's own palette up to 1.0x
-# (one overlay per factor, scene_res/fixed_<factor>, made by the pack step as the rows above), and DM_RES_SCALE above 1.0x (the host's render-target scale). fixed_067 is the
-# 0.67x a migrated Balanced / 480p choice keeps (offered only to whoever has it)
-scene_scale	fixed_025	0.25	fixed	0.25x
 scene_scale	fixed_050	0.5	fixed	0.5x
 scene_scale	fixed_067	0.666667	fixed	0.67x
 scene_scale	fixed_075	0.75	fixed	0.75x
 scene_scale	fixed_100	1.0	fixed	1.0x
-# EVOLVED: 273 — Dock: the console mode at scale 2 cropped 1706x960, the smaller of the table's 1920x1080 and the console ResolutionParam size (2560x1440) times the
-# scale-2 factor (2/3). The Dock overlays also raise that size to 2880x1620 (x 2/3 = 1920x1080: dm/tools/scene_res.py dock_base), so Dock is 1920x1080 for real
-dock_base	2560x1440	2880x1620
-scene_scale	fixed_025_dock	0.25	fixed	0.25x (Dock)
-scene_scale	fixed_050_dock	0.5	fixed	0.5x (Dock)
-scene_scale	fixed_067_dock	0.666667	fixed	0.67x (Dock)
-scene_scale	fixed_075_dock	0.75	fixed	0.75x (Dock)
-scene_scale	fixed_100_dock	1.0	fixed	1.0x (Dock)
-# EVOLVED: 272 — the Mode selector (GameDisplay): <mode> <DM_OPMODE> <DM_GRAPHICS_SCALE> <window>. Handheld scale 2 is the 1280x720 crop (main+0x112c5e0's table, as
-# graphics_scale above); Dock is the console mode at scale 2, the game's 1920x1080 crop with a console base. From the next start (DM_OPMODE is read once)
-# EVOLVED: 273 — VRS coverage. vrs_passes: the #607 path's passes (DM_VK_VRS_PATH=khr607): the HDR scene pass (B10G11R11 colour, VkFormat 122, with its D32 depth, 126)
-# and the B10G11R11 passes without depth (translucency, particles, fog, lighting accumulation). vrs_wide: the per-pipeline path's Wide coverage, the pixel shaders by
-# their source in shader_map.tsv: lighting and deferred lighting (agl_technique_lght, _lght_lpp), post effects with the volumetric fog (agl_technique_pfx), particles
-# (/Effect/) and the models' materials with foliage and translucency (Model.Product); never UI and text (Layout2Shader) or shadows (agl_technique_shdw); depth-only and
-# multisampled pipelines never take a rate (vka_pso.c)
-vrs_passes	c0:122 d:126
-vrs_passes	c0:122
-vrs_wide	agl_technique_lght	agl_technique_pfx	/Effect/	Model.Product
-vrs_wide_exclude	agl_technique_shdw	Layout2Shader
-display_mode	handheld	0	2	1280x720
-display_mode	dock	1	2	1920x1080
 # Game settings > Aspect ratio (dm/games/README.md "Aspect ratio without a variant"): the picture shapes the 3D cameras follow (dm/host/android/oot_wide.c, patches.py OBS rows). The picture
 # is fitted at that shape (DM_VK_PICTURE_ASPECT) and the cameras take the same ratio; 16:9 stays the default. HUD, menus and movies keep their 16:9 layout (README.md "Aspect ratio")
 aspect	21:9
@@ -157,6 +131,12 @@ render_cond	on
 # Qualcomm Vulkan: keep consecutive counted depth queries in separate render passes. Off by default since 2026-11-13: on an Adreno 840
 # (Qualcomm 0x8034a02c) it cost 88 ms instead of 36-38 ms of GPU time a frame (5 fps instead of 25); opt in with DM_VK_OQ_SPLIT_PASS=1 (README, cave geometry).
 occlusion_split_pass	off
+# The ground mist's pixel shaders (the one with the clustered lights, and its variant without): their ray march divides the summed position by the summed
+# optical depth, which is 0 where the mist's density constant is 0 (the Kokiri Forest exit), and writes a NaN colour with alpha 0. Adreno keeps the NaN in
+# the scene colour and the later passes spread it into a white cloud (Qualcomm's driver and Turnip). Their NaN / infinite colour outputs are written as 0
+# (vka_spv_fout_finite). The only 2 of the library's 42,848 entries with that ray march. Upstream Banana Native pull request #662 (2026-11-24).
+fs_nan_zero	5ad65c0eefd09c7f
+fs_nan_zero	04574e4e5bcc2948
 pool_skip_retired	on
 tex_release	2
 gpu_timestamps	segment
@@ -238,15 +218,41 @@ mesh_vegetation_cut	eebdb9347d09b344	604134a5262ff670
 mesh_vegetation_cut	d98076e4148db34f	fed302d791a4ba43
 mesh_vegetation_cut	839241636fce850a	4c7d6be5a7717c8d
 
+# The turf task's cells tested against the pass's depth (DM_VK_MESH_OCCLUSION, off by default). Only a task module with its occlusion edit (binding 384) uses it; without
+# the edit the module ignores the pyramid and every cell is kept
+mesh_occlusion	99280b7b8aae78df
+# The Foliage program's task (@0x2f1000, meshes ea764d91 / a76e4699): byte for byte the Turf task's module, so the same occlusion edit applies; its colour mesh a76e4699
+# was the costliest step of the frame in Zora's Domain (13 ms) for a few visible leaves on the cave walls (2026-12-01)
+mesh_occlusion	b43c34b2a11c2142
+
 # Optional add-ons (v131072, rewritten main required)
 option	DM_OOT_MAX_RESOLUTION	Max resolution	Keeps the 3D scene at full size: sharper, more GPU work. Best with Resolution › Quality	restart	implies=DM_OOT_TEXTURE_POOL_X2	needs=OOT_PATCHES
 option	DM_OOT_TEXTURE_POOL_X2	Texture pool ×2	Twice the game's starting graphics memory. Max resolution needs it	restart	needs=OOT_PATCHES
 option	DM_OOT_FPS_UNLOCK	Unlocked frame rate	Game logic follows real time, so speed holds when fps changes. Does not raise fps	restart	needs=OOT_PATCHES
-# EVOLVED: 275 item 1c — "Keep cave walls (Qualcomm)" (DM_VK_OQ_SPLIT_PASS) left the interface: it split the passes (GPU 20 → 32 ms). Manual env only
+option	DM_VK_OQ_SPLIT_PASS	Keep cave walls (Qualcomm)	Fixes walls and rocks that vanish on Death Mountain Trail with Qualcomm's driver. Cheap in the cave, but about 7 fps slower in the castle: switch it on in the in-game panel there and off elsewhere. No effect on Turnip	live
 
-# EVOLVED: 279 item 8 — Game settings › Ground plants and stones (DM_DETAIL; dm/host/detail.h), ported from EddizEge/AnkaNative b2c0f4c (MIT): the foliage scenes'
-# layer switches edited in a RomFS overlay made at start from the player's own files. No draw cut, no shader or render target changed. Never IsEnableTurf (the
-# grass); the cuttable bushes are actors and not touched. Anka measured on an Adreno 830 (Turnip): Lowest -10.8 to -12.7 ms of GPU in Kokiri village
+# ---- Recommended on the Adreno 740 (Snapdragon 8 Gen 2: the AYN Thor and others) ----
+# Until 0.3.51-aw208 the launcher set these in code for the AYN Thor only (ThorProfile.addOotDefaults; the measurements are in its history and docs/env_switches.tsv).
+# Each is now a Game settings option, marked Recommended on this GPU (the Turnip-only options in the recommend row above); the player's own choice stays
+option	DM_VK_RAWLOAD	Faster shader memory reads	Reuses the shader's last memory range lookup. The first launch builds updated pipelines.	restart
+option	DM_OOT_SHORT_YIELD	Short game thread yields	Avoids long Android scheduler delays when the main game thread and frame workers yield.	restart
+option	DM_VK_REPLAY_HOT	Faster graphics recording	Uses faster fence lookups and descriptor tracking to record graphics commands.	restart
+option	DM_VK_PUSH_DELTA	Partial descriptor updates	Writes only changed graphics descriptors when the pipeline layout stays the same.	live
+option	DM_VK_FIRST_EDGES_AFTER_UPLOAD	Defer texture edge checks	Checks the edges of newly uploaded compressed textures after their first copy.	restart
+option	DM_VK_OOT_LIGHT_ATLAS_PREFETCH	Preload lighting atlases	Prepares baked-lighting textures when their sampled slots are registered.	live
+option	DM_VK_OCCLUSION	Skip occlusion counts	Every hidden-object test reads as visible, so Turnip no longer idles the GPU after each one: Hyrule Field 21.9-23.1 fps against 20.3-21.3, Castle Town 24.3 against 23.2-23.5	restart	value=0
+option	DM_VK_PROFILE_EDITS	Shader edits	This profile's checked shader edits: Castle Town ran 19.4 fps with them, 7.7 without, on the Thor	restart
+option	DM_VK_MESH_PAYLOAD_DIRECT	Direct mesh payload reads	Mesh shader reads the translator can resolve go straight to the payload	restart
+option	DM_QOS_MAP	Favor game threads	The game's main threads run ahead of its loading threads: worst frame 82-89 ms against 110-121 in Castle Town	restart
+option	DM_VK_IMG_PARK	Reuse freed textures	An image let go waits 30 frames for the same texture again: Hyrule Field 20.0-20.2 fps against 17.8-19.0	restart value=30
+option	DM_VK_PREWARM	One prewarm thread after the hold	One background thread makes the remaining recorded pipelines once the game runs (Turnip)	restart
+option	DM_VK_PSO_SLOTS	One background compile at a time	Pipelines compile one at a time while the game runs (Turnip lost the device with more)	restart
+option	DM_VK_RC_GPU	GPU occlusion culling	The GPU skips hidden draws itself: Castle Town 21.8-22.2 fps against 19.4-19.5 (Turnip)	restart
+option	DM_MEM_KEEP_MB	Limit background read-ahead	Limits file-backed pool read-ahead to 8 MiB/s for steadier frame timing (Turnip)	restart value=8
+option	DM_VK_UNPLACE_ASYNC	Release memory pools in background	Returns freed graphics memory on a worker to reduce hitches (Turnip)	restart
+# Any driver on this GPU: each option's own measurement is in its description above (AYN Thor; README.md "Asterwake on Adreno 740")
+display_mode	handheld	0	2	1280x720
+display_mode	dock	1	2	1920x1080
 detail_level	full	shown	Full (as the game draws it)
 detail_level	reduced	shown	Reduced (no moss or stones)
 detail_level	lowest	shown	Lowest (no small plants)

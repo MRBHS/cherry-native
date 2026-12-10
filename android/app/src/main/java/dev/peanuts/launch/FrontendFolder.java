@@ -92,7 +92,7 @@ public final class FrontendFolder {
 
     /** The app is in front again (FolderKinds.FRONTEND's resumed, from LibrarySettings.resume): a run that waited for All files access runs now that it may be there */
     public static void resumed(Context c) {
-        if ((needsAccess || !PeanutsPrefs.frontendClear(c).isEmpty()) && Environment.isExternalStorageManager()) changed(c);
+        if ((needsAccess || !PeanutsPrefs.frontendClear(c).isEmpty()) && dev.nxnative.android.Compat.allFiles()) changed(c);
     }
 
     /**
@@ -149,7 +149,7 @@ public final class FrontendFolder {
         String dir = PeanutsPrefs.frontendDir(c);
         if (dir == null) return;
         File d = new File(dir);
-        if (!Environment.isExternalStorageManager()) {
+        if (!dev.nxnative.android.Compat.allFiles()) {
             needsAccess = true;
             problem = "Waiting for All files access. Allow it, and the games are added.";
             return;
@@ -197,7 +197,7 @@ public final class FrontendFolder {
     /** The folders turned off or swapped for another lose this app's entries; a folder that cannot be cleared yet waits for a later run */
     private static void clearOld(Context c) {
         List<String> left = PeanutsPrefs.frontendClear(c);
-        if (left.isEmpty() || !Environment.isExternalStorageManager()) return;
+        if (left.isEmpty() || !dev.nxnative.android.Compat.allFiles()) return;
         List<String> still = new ArrayList<>();
         for (String p : left) if (!clear(c, new File(p))) still.add(p);
         if (still.size() != left.size()) PeanutsPrefs.frontendClear(c, still);

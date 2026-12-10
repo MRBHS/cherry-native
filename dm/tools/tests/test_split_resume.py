@@ -131,6 +131,31 @@ class Resume(unittest.TestCase):
         self.assertEqual(len(reds), 1); self.assertIn('collections.OrderedDict', reds[0])
         self.assertEqual(sorted(os.listdir(self.d)), ['digest'])
 
+    def test_a_large_write_is_streamed_and_not_read_back(self):
+        # Metroid Prime 4's DuplicateData.pak gives a 1.3 GB result: pickled into memory and read back for the check, it held three copies and Android ended the
+        # split at 4.6 GB. Written straight to its file, unchecked while larger than CHECK_MAX; it still resumes
+        c = self.cache('D'); c.EVERY = 0
+        with mock.patch.object(ss.ScanCache, 'CHECK_MAX', 0), mock.patch.object(ss.pickle, 'dumps', side_effect=AssertionError('pickled in memory')), \
+             mock.patch.object(ss, 'ResultUnpickler', side_effect=AssertionError('read back')):
+            self.run_pooled(c)
+        self.assertFalse(c.checked)
+        r, _, calls = self.run_pooled(self.cache('D'))
+        self.assertEqual((calls, [x[0] for x in r]), (0, [j[1] for j in self.jobs]))
+
+    def test_the_same_bytes_are_held_once(self):
+        # every file's result held its own copy of a shader other files found too (Metroid Prime 4's packs: 2.0 GB held, 0.95 GB once); scanned and resumed alike
+        same = lambda job: (job[1], {'k' + job[1]: ('w', 'vs', bytes(bytearray(b'ctl')), bytes(bytearray(b'code')), ())}, set(), {})
+        for c in (ss.ScanCache(None), self.cache('D'), self.cache('D')):
+            with mock.patch.object(ss, 'scan_file', side_effect=same), contextlib.redirect_stdout(io.StringIO()):
+                r = ss.pooled(ss.InProcess(lambda: None, ()), self.jobs, 100, 0, 16, c)
+            vals = [v for x in r for v in x[1].values()]
+            self.assertEqual((len({id(v[2]) for v in vals}), len({id(v[3]) for v in vals})), (1, 1))
+
+    def test_running_out_of_memory_is_not_an_unreadable_file(self):
+        # a MemoryError (Android's allocator refusing) left the file out as unreadable and the scan went on short of shaders; it stops the split instead
+        with mock.patch.object(ss, 'scan_file_in', side_effect=MemoryError), mock.patch.object(ss, 'GENERIC', True), self.assertRaises(MemoryError):
+            ss.scan_file(('/rom/a.pak', 'a.pak'))
+
     def test_profile_tables_the_scan_does_not_read_are_not_hashed(self):
         names = {os.path.basename(p) for p in ss.digest_sources()}
         self.assertIn('game.tsv', names)

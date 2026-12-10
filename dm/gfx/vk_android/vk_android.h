@@ -16,7 +16,8 @@ __attribute__((visibility("default"))) int nxhost_vk_selftest(struct ANativeWind
 // out[4] images per game frame, out[5] the GPU's busy time a game frame in ms, averaged over recent frames (-1: no GPU timestamps; only computed when n > 5).
 // n is out's length (at most 6 are written). 1 = fresh numbers, 0 = no present for 2.5 s (the rates are 0 then)
 __attribute__((visibility("default"))) int nxhost_fps(float *out, int n);
-__attribute__((visibility("default"))) int nxhost_measure_status(char *buf, int n);   // EVOLVED: 271 (vka_perf.c): the "pace route" fields for the overlay
+// Ticket of the last game frame accepted by the swapchain. Generated and dropped frames do not advance it.
+__attribute__((visibility("default"))) uint64_t nxhost_game_present(void);
 // Frame generation (Lossless Scaling's LSFG, vka_framegen.c): on / off, images per game frame (2..4), a target output rate (0 = the fixed multiplier), the optical flow's
 // resolution in % of the game's (0 = auto: 100 %), taken from the next frame. The status: 0 off, 1 generating, 2 on and not generating, -1 unavailable; buf gets the reason
 __attribute__((visibility("default"))) void nxhost_framegen_set(int on, int multiplier, int target_rate, int flow_pct);
@@ -24,7 +25,6 @@ __attribute__((visibility("default"))) void nxhost_framegen_set(int on, int mult
 // DLL, performance (the status says so). Taken from the next frame (the chain is made again)
 __attribute__((visibility("default"))) void nxhost_framegen_quality(int quality);
 __attribute__((visibility("default"))) int nxhost_framegen_status(char *buf, int n);
-__attribute__((visibility("default"))) void nxhost_framegen_engine(int mv);   // vka_fgprof.c: the launcher's engine choice while the game runs (1 Native FG, 0 LSFG)
 // Where the letterboxed picture sits in the window's free space, never scaled or cropped: x 0 = left, 1 = right; y 0 = top, 1 = bottom (as the user sees it); 0.5 = centred,
 // the default. Taken from the next present; values outside 0..1 are clamped
 __attribute__((visibility("default"))) void nxhost_picture_place(float x, float y);

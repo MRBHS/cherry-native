@@ -47,8 +47,8 @@ t_transform_feedback: t_transform_feedback.m $(MTL_T_DEP)
 .PHONY: check_t_transform_feedback
 check_t_transform_feedback: t_transform_feedback
 	DM_TEST_TRANSFORM_FEEDBACK=$(CURDIR)/t_transform_feedback MTL_DEBUG_LAYER=1 python3 -m unittest test_transform_feedback.py
-t_gfx_suspend: t_gfx_suspend.c ../nvn/hle_nvn.c ../../host/crash.c ../../host/hle_bigstack.c $(GFX) $(GFX_H)
-	clang $(CFLAGS) -fobjc-arc -o $@ t_gfx_suspend.c ../../host/crash.c ../../host/hle_bigstack.c $(GFX) $(FW)
+t_gfx_suspend: t_gfx_suspend.c ../nvn/hle_nvn.c ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(GFX) $(GFX_H)
+	clang $(CFLAGS) -fobjc-arc -o $@ t_gfx_suspend.c ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(GFX) $(FW)
 t_nvn: t_nvn.c ../nvn/hle_nvn.c ../../host/crash.c ../../host/hle_bigstack.c $(GFX) $(GFX_H)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_nvn.c ../../host/crash.c ../../host/hle_bigstack.c $(GFX) $(FW)
 t_dirty_slots: t_dirty_slots.c ../nvn/nvn_dirty.c ../../host/crash.c ../nvn/nvn_dirty.h $(GAME_H)
@@ -95,7 +95,7 @@ t_pace: t_pace.c ../nvn/nvn_pace.h
 t_timestamp: t_timestamp.c ../nvn/nvn_timestamp.h
 	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -o $@ $<
 t_fstep: t_fstep.c ../nvn/nvn_fstep.h
-	clang -O1 -Wall -o $@ t_fstep.c -lm   # EVOLVED: 273 — ceil() is libm on Linux (libSystem on Apple)
+	clang -O1 -Wall -o $@ t_fstep.c
 t_thermal: t_thermal.c $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_thermal.c $(MTL_T_SRC) ../nvn/nvn_mtl.m $(FW)
 t_thermal_tsan: t_thermal.c $(MTL_T_DEP)
@@ -438,19 +438,3 @@ t_logic: t_logic.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_logic.m $(MTL_T_SRC) $(FW)
 check_t_logic: t_logic
 	@set -e; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; python3 test_dmsh_logic.py --fixture "$$work"; MTL_DEBUG_LAYER=1 ./t_logic "$$work"
-# EVOLVED: 273 — §7 test (Linux clang)
-t_partup: t_partup.c ../vk_android/vka_partup.h
-	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_partup.c -lm
-# EVOLVED: 273 — §7 test (Linux clang)
-t_rtdead: t_rtdead.c ../vk_android/vka_rtdead.h
-	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_rtdead.c -lm
-t_arenatrim: t_arenatrim.c ../vk_android/vka_arenatrim.h
-	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_arenatrim.c -lm
-t_visneed: t_visneed.c ../vk_android/vka_visneed.h
-	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_visneed.c -lm
-t_ubbatch: t_ubbatch.c ../vk_android/vka_ubbatch.h
-	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_ubbatch.c -lm
-t_arr3d: t_arr3d.c ../vk_android/vka_arr3d.h
-	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_arr3d.c -lm
-t_memarb: t_memarb.c ../vk_android/vka_memarb.h
-	clang -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_memarb.c -lm

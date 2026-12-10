@@ -68,6 +68,3 @@ aspect	1:1
 # ---- Shader split (shader_split.py) ----
 shader_groups	/shader/=shader /model/=model /effect/=effect /layout/=layout /ssg_system/=system
 shader_note	Mario Tennis Fever shaders
-
-# ---- Recommended (Banana Native's row, DEF-B B2; README.md, Recommended settings): the ADPF reports against the shortest period with any GPU clock floor; the player's own switch wins ----
-recommend	any	keep_gpu=on

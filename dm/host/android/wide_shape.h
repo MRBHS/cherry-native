@@ -47,7 +47,7 @@ static inline double ws_aspect_read(ws_cfg_t *c, const char *tag) {
         pthread_mutex_lock(&c->lock);
         if (!atomic_load_explicit(&c->ready, memory_order_relaxed)) {
             c->aspect = ws_parse_aspect(getenv("DM_VK_PICTURE_ASPECT"));
-            if (c->aspect) LOG("%s wide: cameras follow the %.4f picture (%s; restart to change)", tag, c->aspect, c->aspect > WS_K169 ? "Hor+" : "Vert+");
+            if (c->aspect) LOGQ(misc, "%s wide: cameras follow the %.4f picture (%s; restart to change)", tag, c->aspect, c->aspect > WS_K169 ? "Hor+" : "Vert+");
             atomic_store_explicit(&c->ready, 1, memory_order_release);
         }
         pthread_mutex_unlock(&c->lock);

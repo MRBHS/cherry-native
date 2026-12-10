@@ -1,5 +1,5 @@
-# Provisional game profile of Chained Echoes (Switch, base game v0 + update v1310720 + the Ashes of Elrant DLC), Unity 2020.3.36f1 IL2CPP, SDK 14.3.0, NVN. Written by Peanuts Native from a survey of
-# the game files with dm/games/profile_guess.py; booted on Android only, in Peanuts Native (an AYN Thor, the opening), where the pool was measured. Every key marked "guess" follows a rule
+# Provisional game profile of Chained Echoes (Switch, base game v0 + update v1310720 + the Ashes of Elrant DLC), Unity 2020.3.36f1 IL2CPP, SDK 14.3.0, NVN. Written by a fork from a survey of
+# the game files with dm/games/profile_guess.py; booted on Android only, in a fork (an AYN Thor, the opening), where the pool was measured. Every key marked "guess" follows a rule
 # or a sibling profile and is not measured. README.md beside this file.
 # Format: see dm/games/README.md
 
@@ -32,7 +32,7 @@ zip_store	.bundle:.resource:.ress:.assets:.dat:.metallib
 # ---- Memory ----
 # The NPDM declares 16 MB of system resource, so there is virtual address memory: nninitStartup hands pool - used to StandardAllocator as one address region (it returns to
 # main+0x322910) and Unity reserves its own regions beside it; main also imports nn::os::SetMemoryHeapSize. The block is profile_guess.py's 5 GB one (256 MB in front + 4.375 GB alias
-# region + 256 MB stack region + 128 MB heap region), not measured against another. The pool was measured in Peanuts Native on an AYN Thor (2026-11-16): with 1 GB the pool was full
+# region + 256 MB stack region + 128 MB heap region), not measured against another. The pool was measured in a fork on an AYN Thor (2026-11-16): with 1 GB the pool was full
 # 4.6 s after the start (eight refused MapPhysicalMemory at 0.93 GB mapped) and the game crashed at main+0x813a3c before its first picture; with 2 GB (Advance Wars 1+2: Re-Boot Camp's)
 # the title, a new game and the first two scenes ran with 1.75 GB mapped at most, the alias region used up to +3.51 GB of 4.38 GB, and no refusal. Upstream nxnative's profile of
 # update 1.1.1 has the hardware pool (3.2 GB), run on the Mac only (alias region up to +3.5 GB of 64 GB): here StandardAllocator's region would be 1.2 GB larger, and

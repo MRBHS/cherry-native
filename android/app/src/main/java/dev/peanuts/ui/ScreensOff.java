@@ -41,7 +41,7 @@ public final class ScreensOff {
         cover(own, a, true);
         shown.add(own);
         DisplayManager dm = (DisplayManager) a.getSystemService(Context.DISPLAY_SERVICE);
-        int ownId = a.getDisplay() != null ? a.getDisplay().getDisplayId() : Display.DEFAULT_DISPLAY;
+        int ownId = dev.nxnative.android.Compat.display(a) != null ? dev.nxnative.android.Compat.display(a).getDisplayId() : Display.DEFAULT_DISPLAY;
         Map<Integer, Display> all = new LinkedHashMap<>();   // the Thor lists its second screen only under the presentation category (Companion.secondDisplay)
         for (Display d : dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) all.put(d.getDisplayId(), d);
         for (Display d : dm.getDisplays()) all.put(d.getDisplayId(), d);

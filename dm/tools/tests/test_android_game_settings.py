@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
 
 # A row's title, one line at the normal font scale on a 1080-wide phone (about 22 characters with a switch at its end)
-MAX_TITLE = 22
+MAX_TITLE = 25   # the game page's controller row shares Settings' "Controller: in-game panel"
 
 
 def titles(src):
@@ -27,24 +27,42 @@ class GameSettingsPage(unittest.TestCase):
     def test_every_setting_reachable(self):
         for call in ('presets(a, g, again)', 'resolution(a, g, again)', 'scene(a, g, again)', 'upscaler(a, g, again)', 'sharpness(a, g, again)', 'dlssMode(a, g, again)',
                      'clarity(a, g, again)', 'dlssSharp(a, g, again)', 'display(a, g, again)', 'aspect(a, g, again)', 'cap(a, g, again)', 'drs(a, g, again)',
-                     'driver(a, g, again)', 'gpuTiming(a, g, again)', 'language(a, g, again)', 'xbox(a, g, again)', 'PadMapUi.forGame(a, g, again)', 'env(a, g, again)',
+                     'driver(a, g, again)', 'gpuTiming(a, g, again)', 'language(a, g, again)', 'consoleMode(a, g, again)', 'xbox(a, g, again)', 'PadMapUi.forGame(a, g, again)', 'env(a, g, again)',
                      'Prefs.resetGame(a, id)', 'Prefs.backToRecommended(a, id)'):
             self.assertIn(call, self.gs, f'{call}: its row is gone')
-        for setter in ('fullVegetation', 'skipLayers', 'hold60', 'decouple', 'instancedDraws', 'classicPasses', 'keepGpuUp', 'psoAsync', 'ramSaver', 'pinThreads'):
+        for setter in ('fullVegetation', 'skipLayers', 'hold60', 'decouple', 'instancedDraws', 'classicPasses', 'keepGpuUp', 'psoAsync', 'ramSaver', 'pauseOnReturn', 'pinThreads'):
             self.assertIn(f'Prefs.{setter}(a, id, on)', self.gs, f'{setter}: its switch is gone')
         self.assertIn('Prefs.rumbleOwn(a, id, ', self.gs)
-        self.assertIn('Prefs.pauseOnReturnOwn(a, id, ', self.gs)   # Settings' default first, then the game's own
         self.assertIn('Prefs.gameOption(a, id, opt.env, checked)', self.gs, "the profile's options")
 
-    def test_keep_gpu_clock_up(self):   # PR 472's ADPF rule as a player switch: off by default (heat), on passes DM_VK_ADPF_SPAN_ANY=1, in Speed, cleared by Reset to defaults
+    def test_keep_gpu_clock_up(self):   # honors the player's setting and the profile, with off as the default for games without a recommendation
         prefs = (SRC / 'Prefs.java').read_text(encoding='utf-8')
-        self.assertIn('static boolean keepGpuUp(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_adpf_span_any", titleId), Recommend.bool(rec(c, titleId, Recommend.KEEP_GPU), false)); }', prefs, 'off by default')
+        self.assertIn('getBoolean(gameKey("vk_adpf_span_any", titleId), Recommend.bool(rec(c, titleId, Recommend.KEEP_GPU_UP), false))', prefs)
         self.assertRegex(prefs, r'GAME_SETTINGS = \{[^}]*"vk_adpf_span_any"', 'Reset to defaults clears it')
         act = (SRC / 'GameActivity.java').read_text(encoding='utf-8')
         self.assertIn('if (Prefs.keepGpuUp(this, id)) env.add("DM_VK_ADPF_SPAN_ANY=1");', act, 'only the switch on passes the env line')
         self.assertNotIn('DM_VK_ADPF_SPAN=', act, 'the launcher never sets the share itself')
-        self.assertRegex(self.gs, r'speed\.add\(track\(recRows, Recommend\.KEEP_GPU, new Ui\.Setting\(a, "[^"]+", "Keep GPU clock up", null\)\.toggle\(a, Prefs\.keepGpuUp\(a, id\)', 'a Speed row on the Performance tab')
+        self.assertRegex(self.gs, r'speed\.add\(track\(recRows, Recommend\.KEEP_GPU_UP, new Ui\.Setting\(a, "[^"]+", "Keep GPU clock up", null\)\s*\.toggle\(a, Prefs\.keepGpuUp\(a, id\)', 'a Speed row with a recommendation on the Performance tab')
         self.assertIn('the phone runs warmer', self.gs, 'the row says the cost')
+
+    def test_ram_saver_and_texture_detail(self):   # RAM saver is one switch; Texture detail (soft textures) is its own Picture row; old Strong moves to both, once
+        prefs = (SRC / 'Prefs.java').read_text(encoding='utf-8')
+        self.assertIn('return of(c).getBoolean(gameKey("ram_saver2", titleId), false);', prefs, 'the old RAM saver is not carried over')
+        self.assertIn('if (strong && !ownTexDetail(c, titleId)) texDetail(c, titleId, 2);', prefs, 'Strong starts Texture detail at Softest')
+        self.assertRegex(prefs, r'GAME_SETTINGS = \{[^}]*"ram_saver_strong", "ram_saver2"', 'Reset to defaults clears the old and new keys')
+        act = (SRC / 'GameActivity.java').read_text(encoding='utf-8')
+        self.assertIn('if (Prefs.ramSaver(this, id)) env.add("DM_VK_RAM_SAVER=1");', act)
+        self.assertNotIn('env.add("DM_VK_TEX_SOFT', act, 'Texture detail is the Advanced rows: they come with the Advanced lines, once')
+        self.assertIn('texDetail(c, titleId, null);   // (kept in its Advanced rows', prefs, 'Reset to defaults resets Texture detail')
+        self.assertNotIn('DM_VK_RAM_SAVER=2', act, 'Strong is gone')
+        self.assertIn('picture.add(new Ui.Setting(a, "🧶", "Texture detail", v -> texDetail(a, g, again))', self.gs, 'a Picture row for every game')
+        self.assertIn('return p != null && p.texSoft ? 1 : 0;', prefs, 'the default is Full unless the profile says tex_soft on')
+
+    def test_step_slider_default_locks(self):   # Default ticked: the slider can't move (a move was dropped at OK); unticked: OK keeps where the slider is
+        ss = (SRC / 'StepSlider.java').read_text(encoding='utf-8')
+        self.assertIn('sb.setEnabled(!on);', ss, 'Default ticked locks the slider')
+        self.assertIn('if (on && di >= 0) sb.setProgress(di);', ss, 'Default ticked shows the default step')
+        self.assertIn('set.accept(d != null && d.isChecked() ? null : sb.getProgress());', ss, 'OK saves the slider position')
 
     def test_short_titles(self):
         t = titles(self.gs)
@@ -104,6 +122,16 @@ class GameSettingsPage(unittest.TestCase):
         for env, icon in (('DM_OOT_MAX_RESOLUTION', '🔭'), ('DM_OOT_TEXTURE_POOL_X2', '🧠'), ('DM_OOT_FPS_UNLOCK', '⏩')): self.assertIn(icon, self.gs, env)
         self.assertNotIn('"Default · "', (SRC / 'PadMapUi.java').read_text(encoding='utf-8'), 'Button mapping never reads Default · Default')
 
+    def test_upscaler_for_every_game(self):   # a game with Resolution presets (Ocarina of Time) has the Upscaler too, not only testers (Prefs.simpleRes hides the resolution rows alone)
+        code = lambda s: re.sub(r'//.*', '', s)
+        rows = self.gs.split('renderRows(a, g, prof, picture, again);')[1].split('v -> display(a, g, again)')[0]
+        self.assertIn('Recommend.UPSCALER', rows)
+        self.assertNotRegex(code(rows), r'\bsimple\b', 'Game settings: the Upscaler rows hang on simpleRes again')
+        sp = (SRC / 'SidePanel.java').read_text(encoding='utf-8')
+        for call in ('GameUpscaler.rows(act, game(), box);', 'GameUpscaler.screenRows(act, game(), box);'):
+            gate = code(sp.split(call)[0].rstrip().rsplit('\n', 1)[1])
+            self.assertNotRegex(gate, r'\bsimple|simpleRes', f'the in-game panel: {call} hangs on simpleRes again')
+
     def test_option_descriptions_for_players(self):   # game.tsv option rows: plain sentences for the player, no developer wording
         rows = [l.split('\t') for p in sorted((REPO / 'dm/games').glob('*/game.tsv')) for l in p.read_text(encoding='utf-8').splitlines() if l.startswith('option\t')]
         self.assertGreater(len(rows), 2)
@@ -111,9 +139,6 @@ class GameSettingsPage(unittest.TestCase):
             d = r[3]
             self.assertGreater(len(d), 40, r[2]); self.assertLess(len(d), 260, r[2])
             for word in ('guest memory', 'allocation', 'update step', 'capped at', ';', '|'): self.assertNotIn(word, d, f'{r[2]}: {word}')
-
-if __name__ == '__main__':
-    unittest.main()
 
 
 def setUpModule():

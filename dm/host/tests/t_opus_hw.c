@@ -2,10 +2,21 @@
 // InitializeOpusDecoderImpl does (Ocarina of Time's sdk+0x327750: the work buffer at +0 and +8, its size at +0x10, rate and channels at +0x18). No game module is needed.
 // Checked: ResetHardwareOpusDecoder and FinalizeHardwareOpusDecoder of the older interface reach the software decoder's own state, not its work buffer (0.3.12 reset the work
 // buffer as a decoder: Ocarina of Time's sound streams decoded to silence), and a manager's decoder (SDK 21) still enqueues, decodes, dequeues, resets and finalizes.
+// Also: a decoder the software class built in the game's object (the OpusDecoder vtable at hw - 8, nothing in objmap) is decoded, reset and finalized in place by the C hooks,
+// and an object without that vtable, or whose word before it is not readable, is not taken for one.
 #include "../hle_codec.c"
 #include <assert.h>
+#include <sys/mman.h>
+#include <unistd.h>
 uint64_t g_t0_ns;
 uint64_t now_ns(void) { static uint64_t t; return t += 3000000000ull; }   // each call 3 s on: the 10 s window lines come within a test
+
+// The test runs on the host stack and has no loaded guest modules.
+__asm__(".text\n.p2align 2\n.globl " PLAT_ASM_SYM(dm_bigstack_enter) "\n"
+        PLAT_ASM_SYM(dm_bigstack_enter) ":\n    br x16\n");
+module_t *g_mod;
+int g_nmod;
+void *module_sym(module_t *m, const char *name) { (void)m; (void)name; return NULL; }
 
 static int checks, fails;
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL: %s\n", msg); } } while (0)
@@ -33,8 +44,10 @@ static int s_decode(void *st, size_t *used, int *samples, int16_t *out, size_t o
     const soft_state *s = st; assert(s->size && s->work0 == s->work8);
     *used = in_size; *samples = 960; for (size_t i = 0; i < 960u * (size_t)s->ch && (i + 1) * 2 <= out_size; i++) out[i] = 1000; return 0;
 }
+static void *soft_vtbl[4], *soft_ms_vtbl[4];   // the software classes' vtable symbols; an object's vtable pointer is the symbol + 0x10
 void *guest_sym(const char *name) {
     static const struct { const char *n; void *f; } t[] = {
+        {OPUS_VTBL, soft_vtbl}, {OPUS_MS_VTBL, soft_ms_vtbl},
         {"_ZN2nn5codec28GetOpusDecoderWorkBufferSizeEii", s_wsize},
         {"_ZN2nn5codec21InitializeOpusDecoderEPNS0_15OpusDecoderTypeEiiPvm", s_init},
         {"_ZN2nn5codec19FinalizeOpusDecoderEPNS0_15OpusDecoderTypeE", s_fini},
@@ -85,6 +98,30 @@ int main(void) {
     h_codec_HwOpusFini(gd);
     CHECK(finis == f0 + 1 && !opus_mdec_find(gd, 0), "manager: Finalize finalizes its decoder and forgets it");
     h_codec_HwOpusMgrFini(gm);
+
+    // A decoder the software class built in the game's object (Just Dance 2022: HardwareOpusDecoder::Initialize, then DecodeOpusInterleavedWithHardware(this + 0x08)): the
+    // vtable pointer, then the software OpusDecoderType the class initialized, and nothing in objmap
+    static struct { void *vptr; uint8_t dec[0x28]; } cls; static uint8_t cls_work[0x200];
+    cls.vptr = (uint8_t *)soft_vtbl + 0x10;
+    s_init(cls.dec, 48000, 2, cls_work, sizeof cls_work);
+    samples = 0;
+    CHECK(h_codec_HwOpusDecode(cls.dec, &used, &samples, pcm, sizeof pcm, pkt, sizeof pkt) == 0 && samples == 960 && pcm[0] == 1000 && !objmap_get(cls.dec),
+          "class-built decoder: decoded in place, nothing added to objmap");
+    CHECK(h_codec_HwOpusRate(cls.dec) == 48000 && h_codec_HwOpusCh(cls.dec) == 2, "class-built decoder: rate and channels read from the game's object");
+    h_codec_HwOpusReset(cls.dec);
+    CHECK(last_reset == cls.dec, "class-built decoder: reset in place");
+    f0 = finis;
+    h_codec_HwOpusFini(cls.dec);
+    CHECK(finis == f0 + 1 && last_fini == cls.dec, "class-built decoder: finalized in place (the game's object, not freed)");
+    // Not a decoder of the class asked for: the other class's vtable, an unreadable word before the object, a null or low address
+    cls.vptr = (uint8_t *)soft_ms_vtbl + 0x10;
+    CHECK(!opus_class_member(cls.dec, OPUS_VTBL) && opus_class_member(cls.dec, OPUS_MS_VTBL), "the vtable pointer decides the class");
+    size_t ps = (size_t)sysconf(_SC_PAGESIZE);
+    uint8_t *pages = mmap(NULL, 2 * ps, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    assert(pages != MAP_FAILED && !mprotect(pages, ps, PROT_NONE));
+    CHECK(!opus_class_member(pages + ps, OPUS_VTBL), "an object at the start of a mapping is checked without a fault");
+    munmap(pages, 2 * ps);
+    CHECK(!opus_class_member(NULL, OPUS_VTBL) && !opus_class_member((const void *)0x100, OPUS_VTBL), "null and low addresses are not decoders");
 
     CHECK(atomic_load(&g_op_live) == 0, "the live decoder count of the log lines returns to 0 after both interfaces finalized");
     CHECK(atomic_load(&g_op_peak) <= 32767 && atomic_load(&g_op_fail) == 0, "the window figures hold no failure and no peak past 16 bits");

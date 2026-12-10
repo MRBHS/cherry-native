@@ -1,6 +1,6 @@
 # Pokémon Shining Pearl (`010018E011D92000`)
 
-Update 1.3.0 (v393216) over the base game. Unity 2019.4.27f1 IL2CPP, SDK 11.4.3, NVN. Pokémon Brilliant Diamond's twin ([0100000011D90000](../0100000011D90000/README.md)): the same engine and the same `subsdk0` (NintendoSDK_movie) and `sdk` builds; only `main` is a build of its own (`38f59cbd…`, Brilliant Diamond's is `94ceae32…`). Everything in Brilliant Diamond's note about the engine, its memory, files and shaders holds here; this note gives only what differs or was checked again. The profile is Brilliant Diamond's with Shining Pearl's title, name, build row, marker file and shader tables. Made by Peanuts Native (igawa6/peanuts-native) on Linux for Android, where it reached play on an AYN Thor; not built for the Mac or iOS, and not run with this tree's build.
+Update 1.3.0 (v393216) over the base game. Unity 2019.4.27f1 IL2CPP, SDK 11.4.3, NVN. Pokémon Brilliant Diamond's twin ([0100000011D90000](../0100000011D90000/README.md)): the same engine and the same `subsdk0` (NintendoSDK_movie) and `sdk` builds; only `main` is a build of its own (`38f59cbd…`, Brilliant Diamond's is `94ceae32…`). Everything in Brilliant Diamond's note about the engine, its memory, files and shaders holds here; this note gives only what differs or was checked again. The profile is Brilliant Diamond's with Shining Pearl's title, name, build row, marker file and shader tables. Made by a fork on Linux for Android, where it reached play on an AYN Thor; not built for the Mac or iOS, and not run with this tree's build.
 
 ## What it needs
 
@@ -17,4 +17,4 @@ No `patches.py`.
 
 ## Open
 
-- Only a first run to play on the AYN Thor (Peanuts Native): the 60 fps row, memory and the later routes are not checked separately from Brilliant Diamond's.
+- Only a first run to play on the AYN Thor (a fork): the 60 fps row, memory and the later routes are not checked separately from Brilliant Diamond's.

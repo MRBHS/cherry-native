@@ -1,0 +1,129 @@
+; Guest loads moved down to their first use (vka_memu_sink.h), written by hand (no game code): a lookup helper in the translator's raw vector load form (the entry it
+; chose last in a Private word, a physical pointer, word 0 returned and words 1 to 3 left in a Private array of three on both return paths) and a body that calls it
+; four times in its first block: units A and B (call, chain into the array, load) used in the reverse order after a workgroup store, unit C used past a barrier,
+; unit D used only in the next block. t_android_memu checks that B goes to just before its use, A past B to just before its own, C to just before the barrier
+; and D to just before the block's branch
+               OpCapability Shader
+               OpCapability Int64
+               OpCapability PhysicalStorageBufferAddresses
+               OpExtension "SPV_KHR_physical_storage_buffer"
+               OpMemoryModel PhysicalStorageBuffer64 GLSL450
+               OpEntryPoint GLCompute %main "main" %vec %last %buf %shared
+               OpExecutionMode %main LocalSize 32 1 1
+               OpDecorate %buf_arr ArrayStride 4
+               OpDecorate %buf_blk Block
+               OpMemberDecorate %buf_blk 0 Offset 0
+               OpDecorate %buf DescriptorSet 0
+               OpDecorate %buf Binding 0
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+        %int = OpTypeInt 32 1
+      %ulong = OpTypeInt 64 0
+       %bool = OpTypeBool
+     %v2uint = OpTypeVector %uint 2
+     %v4uint = OpTypeVector %uint 4
+      %fn_uu = OpTypeFunction %uint %uint %uint
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+     %uint_2 = OpConstant %uint 2
+     %uint_3 = OpConstant %uint 3
+   %uint_264 = OpConstant %uint 264
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+      %int_2 = OpConstant %int 2
+     %vec_ty = OpTypeArray %uint %uint_3
+ %p_priv_vec = OpTypePointer Private %vec_ty
+   %p_priv_u = OpTypePointer Private %uint
+     %wg_arr = OpTypeArray %uint %uint_2
+   %p_wg_arr = OpTypePointer Workgroup %wg_arr
+     %p_wg_u = OpTypePointer Workgroup %uint
+    %buf_arr = OpTypeRuntimeArray %uint
+    %buf_blk = OpTypeStruct %buf_arr
+  %p_buf_blk = OpTypePointer StorageBuffer %buf_blk
+    %p_buf_u = OpTypePointer StorageBuffer %uint
+   %p_psb_v4 = OpTypePointer PhysicalStorageBuffer %v4uint
+        %vec = OpVariable %p_priv_vec Private
+       %last = OpVariable %p_priv_u Private %uint_0
+        %buf = OpVariable %p_buf_blk StorageBuffer
+     %shared = OpVariable %p_wg_arr Workgroup
+
+       %look = OpFunction %uint None %fn_uu
+         %lo = OpFunctionParameter %uint
+         %hi = OpFunctionParameter %uint
+         %h0 = OpLabel
+         %lv = OpLoad %uint %last
+        %hit = OpIEqual %bool %lv %hi
+               OpSelectionMerge %h2 None
+               OpBranchConditional %hit %h1 %h2
+         %h1 = OpLabel
+         %a2 = OpCompositeConstruct %v2uint %lo %hi
+        %a64 = OpBitcast %ulong %a2
+          %p = OpConvertUToPtr %p_psb_v4 %a64
+          %v = OpLoad %v4uint %p Aligned 16
+         %e1 = OpCompositeExtract %uint %v 1
+         %q0 = OpAccessChain %p_priv_u %vec %int_0
+               OpStore %q0 %e1
+         %e2 = OpCompositeExtract %uint %v 2
+         %q1 = OpAccessChain %p_priv_u %vec %int_1
+               OpStore %q1 %e2
+         %e3 = OpCompositeExtract %uint %v 3
+         %q2 = OpAccessChain %p_priv_u %vec %int_2
+               OpStore %q2 %e3
+         %e0 = OpCompositeExtract %uint %v 0
+               OpReturnValue %e0
+         %h2 = OpLabel
+               OpStore %last %hi
+         %z0 = OpAccessChain %p_priv_u %vec %int_0
+               OpStore %z0 %uint_0
+         %z1 = OpAccessChain %p_priv_u %vec %int_1
+               OpStore %z1 %uint_0
+         %z2 = OpAccessChain %p_priv_u %vec %int_2
+               OpStore %z2 %uint_0
+               OpReturnValue %uint_0
+               OpFunctionEnd
+
+       %body = OpFunction %void None %fn
+         %b0 = OpLabel
+        %blo = OpAccessChain %p_buf_u %buf %int_0 %uint_0
+         %xl = OpLoad %uint %blo
+        %bhi = OpAccessChain %p_buf_u %buf %int_0 %uint_1
+         %xh = OpLoad %uint %bhi
+         %ra = OpFunctionCall %uint %look %xl %xh
+         %ca = OpAccessChain %p_priv_u %vec %int_0
+         %wa = OpLoad %uint %ca
+         %rb = OpFunctionCall %uint %look %xh %xl
+         %cb = OpAccessChain %p_priv_u %vec %int_1
+         %wb = OpLoad %uint %cb
+          %t = OpIAdd %uint %xl %uint_1
+         %ws = OpAccessChain %p_wg_u %shared %uint_0
+               OpStore %ws %t
+         %ub = OpIAdd %uint %rb %wb
+         %ua = OpIAdd %uint %ra %wa
+         %rc = OpFunctionCall %uint %look %t %xh
+         %cc = OpAccessChain %p_priv_u %vec %int_1
+         %wc = OpLoad %uint %cc
+         %t2 = OpIMul %uint %t %uint_3
+               OpControlBarrier %uint_2 %uint_2 %uint_264
+         %uc = OpIAdd %uint %rc %wc
+         %rd = OpFunctionCall %uint %look %t2 %xh
+         %cd = OpAccessChain %p_priv_u %vec %int_2
+         %wd = OpLoad %uint %cd
+         %t3 = OpIAdd %uint %t2 %uint_1
+               OpBranch %b1
+         %b1 = OpLabel
+         %ud = OpIAdd %uint %rd %wd
+         %s1 = OpIAdd %uint %ua %ub
+         %s2 = OpIAdd %uint %uc %ud
+         %s3 = OpIAdd %uint %s1 %s2
+         %s4 = OpIAdd %uint %s3 %t3
+        %out = OpAccessChain %p_buf_u %buf %int_0 %uint_2
+               OpStore %out %s4
+               OpReturn
+               OpFunctionEnd
+
+       %main = OpFunction %void None %fn
+         %m0 = OpLabel
+         %mc = OpFunctionCall %void %body
+               OpReturn
+               OpFunctionEnd

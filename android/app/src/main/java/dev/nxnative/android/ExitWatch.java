@@ -146,7 +146,7 @@ final class ExitWatch {
         if (am == null || pid <= 0 || start <= 0) return null;
         try {
             ApplicationExitInfo first = null;
-            for (ApplicationExitInfo e : am.getHistoricalProcessExitReasons(c.getPackageName(), pid, 0)) {
+            if (android.os.Build.VERSION.SDK_INT >= 30) for (ApplicationExitInfo e : am.getHistoricalProcessExitReasons(c.getPackageName(), pid, 0)) {
                 if (e.getTimestamp() < start) break;   // Android returns the newest exit first
                 if (process.equals(e.getProcessName())) first = e;
             }

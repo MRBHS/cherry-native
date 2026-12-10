@@ -8,7 +8,7 @@
 # dm/host/plat/movie_avc_android.c). The rest of their entry points come from dm/gfx/nvn/android_stub.c, which logs [RED] lines (what the Vulkan replay does not do yet,
 # Vulkan and OpenGL games on Metal).
 cmake_minimum_required(VERSION 3.22)
-project(nxhost C ASM)
+project(nxhost C CXX ASM)
 
 if(NOT ANDROID OR NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
   message(FATAL_ERROR "libnxhost is built for Android arm64-v8a only: use the NDK toolchain file with -DANDROID_ABI=arm64-v8a")
@@ -23,10 +23,23 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 get_filename_component(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 # Source paths in the libraries (__FILE__ in log lines, debug info) relative to the repository, not the build machine's folders
 add_compile_options(-ffile-prefix-map=${ROOT}/=)
+set(SCAN_SOURCE ${ROOT}/dm/tools/rewrite_scan.c)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SCAN_SOURCE}")
+file(SHA256 "${SCAN_SOURCE}" SCAN_SHA256)
+add_library(rewrite_scan SHARED ${SCAN_SOURCE})
+target_compile_definitions(rewrite_scan PRIVATE REWRITE_SOURCE_SHA256="${SCAN_SHA256}")
+target_compile_options(rewrite_scan PRIVATE -O3 -Wall -Wextra)
+
 set(HOST ${ROOT}/dm/host)
 set(GFX ${ROOT}/dm/gfx)
 set(TP ${ROOT}/dm/third_party)
+# The shader split loads the decoder in its own Android service process.
+add_subdirectory(${TP}/ooz ${CMAKE_CURRENT_BINARY_DIR}/ooz)
+
 set(GEN ${CMAKE_CURRENT_BINARY_DIR}/gen)
+file(GLOB companion_api CONFIGURE_DEPENDS "${TP}/*/aw_companion.h")
+get_filename_component(companion_src "${companion_api}" DIRECTORY)
+add_subdirectory("${companion_src}" ${CMAKE_CURRENT_BINARY_DIR}/companion)
 
 # Mach-O assembly → ELF assembly (macho_asm_to_elf.py), so the Apple sources stay as they are
 set(ASM_IN ${HOST}/entry.S ${GFX}/nvn/nvn_entry.S ${GFX}/nvn/nvn_thunks.S)
@@ -70,13 +83,12 @@ endif()
 # Audio (AAudio, in hle_audio.c), AAC and H.264 (AMediaCodec), input, motion, rumble and the JNI bindings: dm/host/android
 file(GLOB HOST_ANDROID_C CONFIGURE_DEPENDS ${HOST}/android/*.c)
 list(APPEND HOST_C ${HOST_ANDROID_C})
-# EVOLVED: 274 §2 — the Peanuts launcher's host services (dev.peanuts.Bridge): the frame-time ring and graph settings, the battery and console mode
-list(APPEND HOST_C ${HOST}/../peanuts/peanuts_frametime.c ${HOST}/../peanuts/peanuts_graph.c ${HOST}/../peanuts/peanuts_services.c)
 # dm/gfx without Metal: the NVN front (hle_nvn.c and its C helpers), nn::vi, nvdrv, the CPU texture code; android_stub.c answers for nvn_mtl.m, hle_vk.m, hle_gl.m and the other .m files
 file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX}/vk_android/*.c)   # vk_android: the NVN → Vulkan replay
 # Lossless Scaling frame generation (dm/gfx/vk_android/lsfg, ported from Eden): GPL-3.0-or-later, so a libnxhost.so built with it (the default) is GPL-3.0-or-later as a whole
 # (android/README.md, android/NOTICE.md). -DNX_LSFG=OFF (Gradle -PnxLsfg=false) leaves it out: the rest of nxnative is MIT, and vka_framegen.c then reports "not in this build"
 option(NX_LSFG "Lossless Scaling frame generation (GPL-3.0-or-later)" ON)
+option(NX_VK_MALI "Cherry Mali flavor: pool shadow buffers for drivers without placed maps (vka_mem.c)" OFF)
 if(NX_LSFG)
   file(GLOB LSFG_C CONFIGURE_DEPENDS ${GFX}/vk_android/lsfg/*.c)
   list(APPEND GFX_C ${LSFG_C})
@@ -105,22 +117,59 @@ target_include_directories(dav1d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/dav1d_confi
 target_compile_options(dav1d PRIVATE -O2 -w -fvisibility=hidden)
 target_compile_definitions(dav1d PRIVATE _GNU_SOURCE)
 
-# One host: target <tgt> with the profile of <game> compiled in. The game profile header, as dm/host/Makefile makes it (game.py header), goes into gen/<game>
+# A named host compiles its title profile. The generic host loads the selected pack at runtime. The game profile header, as dm/host/Makefile makes it (game.py header), goes into gen/<game>
 function(nxhost_add tgt game)
   set(GAME_H ${GEN}/${game}/game_profile.h)
-  add_custom_command(OUTPUT ${GAME_H}
-    COMMAND ${Python3_EXECUTABLE} ${ROOT}/dm/games/game.py header ${game} ${GAME_H}
-    DEPENDS ${ROOT}/dm/games/${game}/game.tsv ${ROOT}/dm/games/game.py
-    COMMENT "game profile ${game}")
-  # The profile's prewarm seed list (vk_prewarm.bin, when it has one) as bytes for the Vulkan replay (vka_pso.c pw_load; dm/gfx/vk_android/vka_pwlist.h). A target that runs at
-  # every build (a seed file added after CMake configured would not be seen by a DEPENDS list); game.py writes the header only when it changes
-  set(SEED_H ${GEN}/${game}/vk_prewarm_seed.h)
-  add_custom_target(${tgt}_seed COMMAND ${Python3_EXECUTABLE} ${ROOT}/dm/games/game.py seed ${game} ${SEED_H} BYPRODUCTS ${SEED_H} COMMENT "prewarm seed ${game}")
-  add_library(${tgt} SHARED ${HOST_C} ${GFX_C} ${ASM_OUT} ${GAME_H} ${SEED_H})
-  add_dependencies(${tgt} ${tgt}_seed)
+  set(sources ${HOST_C})
+  if(game STREQUAL "generic")
+    # Game-specific Android files register observation gates in their constructors.
+    # Only the common platform interface belongs in the shared host.
+    list(REMOVE_ITEM sources ${HOST_ANDROID_C})
+    list(APPEND sources ${HOST}/android/aac_android.c ${HOST}/android/input_android.c
+                        ${HOST}/android/input_map.c ${HOST}/android/jni_android.c)
+  endif()
+  add_library(${tgt} SHARED ${sources} ${GFX_C} ${ASM_OUT} ${GAME_H})
+  if(game STREQUAL "generic")
+    set(defaults ${CMAKE_CURRENT_SOURCE_DIR}/generic)
+    add_custom_command(OUTPUT ${GAME_H}
+      COMMAND ${Python3_EXECUTABLE} ${ROOT}/dm/games/game.py generic-header ${defaults} ${GAME_H}
+      DEPENDS ${defaults}/game.tsv ${ROOT}/dm/games/game.py)
+    target_sources(${tgt} PRIVATE ${defaults}/generic_profile.c)
+    target_compile_definitions(${tgt} PRIVATE DM_GENERIC_HOST=1)
+    target_include_directories(${tgt} PRIVATE ${defaults})
+  else()
+    add_custom_command(OUTPUT ${GAME_H}
+      COMMAND ${Python3_EXECUTABLE} ${ROOT}/dm/games/game.py header ${game} ${GAME_H}
+      DEPENDS ${ROOT}/dm/games/${game}/game.tsv ${ROOT}/dm/games/game.py
+      COMMENT "game profile ${game}")
+    # The profile's prewarm seed list (vk_prewarm.bin, when it has one) as bytes for the Vulkan replay (vka_pso.c pw_load; dm/gfx/vk_android/vka_pwlist.h). A target that runs at
+    # every build (a seed file added after CMake configured would not be seen by a DEPENDS list); game.py writes the header only when it changes
+    set(SEED_H ${GEN}/${game}/vk_prewarm_seed.h)
+    add_custom_target(${tgt}_seed COMMAND ${Python3_EXECUTABLE} ${ROOT}/dm/games/game.py seed ${game} ${SEED_H} BYPRODUCTS ${SEED_H} COMMENT "prewarm seed ${game}")
+    set(EDIT_FILE ${ROOT}/dm/games/${game}/shader_edits.bin)
+    if(EXISTS "${EDIT_FILE}")
+      set(EDIT_ASM ${GEN}/${game}/profile_edits.S)
+      set(EDIT_SYM nx_shader_edits)
+      configure_file("${CMAKE_CURRENT_SOURCE_DIR}/profile_edits.S.in" "${EDIT_ASM}" @ONLY)
+      set_source_files_properties("${EDIT_ASM}" PROPERTIES OBJECT_DEPENDS "${EDIT_FILE}")
+      target_sources(${tgt} PRIVATE "${EDIT_ASM}")
+      target_compile_definitions(${tgt} PRIVATE NX_PROFILE_EDITS=1)
+      # Edits the player can turn off (DM_VK_PROFILE_EDITS_OPTIONAL=0), in a table of their own
+      set(EDIT_FILE ${ROOT}/dm/games/${game}/shader_edits_optional.bin)
+      if(EXISTS "${EDIT_FILE}")
+        set(EDIT_ASM ${GEN}/${game}/profile_edits_optional.S)
+        set(EDIT_SYM nx_shader_edits_optional)
+        configure_file("${CMAKE_CURRENT_SOURCE_DIR}/profile_edits.S.in" "${EDIT_ASM}" @ONLY)
+        set_source_files_properties("${EDIT_ASM}" PROPERTIES OBJECT_DEPENDS "${EDIT_FILE}")
+        target_sources(${tgt} PRIVATE "${EDIT_ASM}")
+        target_compile_definitions(${tgt} PRIVATE NX_PROFILE_EDITS_OPTIONAL=1)
+      endif()
+    endif()
+    add_dependencies(${tgt} ${tgt}_seed)
+  endif()
   target_include_directories(${tgt} PRIVATE ${GEN}/${game} ${GFX}/nvn/include ${TP}/vulkan-headers/include ${TP}/libvpx ${TP}/libvpx/config ${TP}/dav1d/include ${TP}/stb_vorbis ${HOST} ${NX_COOP_VENDOR_DIR})
   # DM_NUP_ZSTD: compressed files of a NUP container are decompressed with zstddec (dm/host/nup_image.h)
-  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG>)
+  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG> $<$<BOOL:${NX_VK_MALI}>:NX_VK_MALI>)
   # As the Mac host (-O1 -g -Wall -Wno-unused-function). Hidden visibility: the assembly reaches C symbols with adrp, which a shared library allows only for symbols it binds itself
   # -Wno-format: the host prints uint64_t with %ll* (unsigned long long on Darwin, unsigned long on Linux: the same 64 bits)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
@@ -129,10 +178,11 @@ function(nxhost_add tgt game)
   set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
   target_link_options(${tgt} PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
-  target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec aaudio mediandk android log m dl z)   # libvulkan.so is opened at run time (vka_dev.c)
+  target_link_libraries(${tgt} PRIVATE aw_companion vpx dav1d zstddec aaudio mediandk android log m dl z)   # libvulkan.so is opened at run time (vka_dev.c)
 endfunction()
 
 if(NX_GAMES)
+  nxhost_add(nxhost_generic generic)
   foreach(g ${NX_GAME_LIST})
     if(NOT g MATCHES "^[0-9A-F]+$" OR NOT EXISTS ${ROOT}/dm/games/${g}/game.tsv)
       message(FATAL_ERROR "NX_GAMES: ${g} is not a profile in dm/games")
@@ -146,7 +196,6 @@ endif()
 # Custom GPU drivers (DM_VK_DRIVER, android/README.md "Custom GPU drivers"): libadrenotools and liblinkernsbypass (BSD-2-Clause, dm/third_party/libadrenotools), as Eden loads Turnip.
 # libnxadreno.so is the loader; libhook_impl.so and libmain_hook.so are the hooks it loads into a linker namespace of its own (they must keep these names). The host opens
 # libnxadreno.so only when DM_VK_DRIVER names a driver (vka_driver.c): linkernsbypass's constructor patches dlopen's page, so the system driver path loads none of this
-enable_language(CXX)
 set(ADT ${TP}/libadrenotools)
 add_library(nx_linkernsbypass STATIC ${ADT}/lib/linkernsbypass/android_linker_ns.cpp ${ADT}/lib/linkernsbypass/elf_soname_patcher.cpp)
 target_include_directories(nx_linkernsbypass PUBLIC ${ADT}/lib/linkernsbypass)

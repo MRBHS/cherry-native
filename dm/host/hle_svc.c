@@ -42,12 +42,69 @@ static uint8_t *g_stack; static size_t g_stack_cap;
 int dm_guest_as_contains(uintptr_t a) { uintptr_t b = (uintptr_t)g_as; return g_as && a >= b && a - b < g_reserve; }
 
 // Guest RAM the graphics layer may back with GPU memory (dm/gfx/vk_android, placed Vulkan memory at the guest addresses): the regions whose pages are opened and given back here,
-// each page range before it is opened, and the give-back (1 = done there). No-ops on the Apple builds
+// each page range before it is opened, and the give-back. The replay runs the host's page replacement while it excludes overlapping placements.
 __attribute__((weak)) void dm_gfx_guest_region(void *base, size_t size, const char *name) { (void)base; (void)size; (void)name; }
-__attribute__((weak)) void dm_gfx_guest_open(void *lo, size_t n) { (void)lo; (void)n; }
-__attribute__((weak)) int dm_gfx_guest_release(uintptr_t lo, uintptr_t hi) { (void)lo; (void)hi; return 0; }
+__attribute__((weak)) int dm_gfx_guest_open(void *lo, size_t n) { return mprotect(lo, n, PROT_READ | PROT_WRITE); }
+__attribute__((weak)) int dm_gfx_guest_release(uintptr_t lo, uintptr_t hi, int (*replace)(uintptr_t, uintptr_t)) { return replace(lo, hi); }
 static void *alias_windows_thread(void *arg);
 static void *regions_thread(void *arg);
+#if PLAT_ANDROID || defined(DM_TEST_ALIAS_HISTORY)
+// Only the physical-memory SVCs write this history, under g_map_lock.
+// A crash can interrupt a writer or read as a slot is reused. Atomics and
+// the sequence checks let it skip that slot without blocking.
+enum { ALIAS_HISTORY_SIZE = 64 };
+typedef struct { uintptr_t lo, hi; uint64_t start_ns, end_ns; int commit; } alias_change;
+static struct {
+    _Atomic uint64_t seq, start_ns, end_ns;
+    _Atomic uintptr_t lo, hi;
+    _Atomic int commit;
+} g_alias_history[ALIAS_HISTORY_SIZE];
+static _Atomic uint64_t g_alias_history_seq;
+static uint64_t alias_history_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+static unsigned alias_history_begin(uintptr_t lo, uintptr_t hi, int commit) {
+    uint64_t seq = atomic_load(&g_alias_history_seq) + 1;
+    unsigned i = seq % ALIAS_HISTORY_SIZE;
+    atomic_store(&g_alias_history[i].seq, 0);
+    atomic_store(&g_alias_history[i].lo, lo);
+    atomic_store(&g_alias_history[i].hi, hi);
+    atomic_store(&g_alias_history[i].commit, commit);
+    atomic_store(&g_alias_history[i].start_ns, alias_history_now());
+    atomic_store(&g_alias_history[i].end_ns, 0);
+    atomic_store(&g_alias_history[i].seq, seq);
+    atomic_store(&g_alias_history_seq, seq);
+    return i;
+}
+static void alias_history_end(unsigned i) {
+    atomic_store(&g_alias_history[i].end_ns, alias_history_now());
+}
+static int alias_history_read(uint64_t seq, alias_change *c) {
+    unsigned i = seq % ALIAS_HISTORY_SIZE;
+    if (!seq || atomic_load(&g_alias_history[i].seq) != seq) return 0;
+    *c = (alias_change){atomic_load(&g_alias_history[i].lo), atomic_load(&g_alias_history[i].hi),
+                        atomic_load(&g_alias_history[i].start_ns), atomic_load(&g_alias_history[i].end_ns),
+                        atomic_load(&g_alias_history[i].commit)};
+    return atomic_load(&g_alias_history[i].seq) == seq;
+}
+static void alias_fault_explain(void *addr) {
+    uintptr_t a = (uintptr_t)addr;
+    if (a < (uintptr_t)g_alias || a - (uintptr_t)g_alias >= g_alias_cap) return;
+    uint64_t seq = atomic_load(&g_alias_history_seq);
+    unsigned shown = 0;
+    for (unsigned i = 0; i < ALIAS_HISTORY_SIZE && seq && shown < 8; i++, seq--) {
+        alias_change c;
+        if (!alias_history_read(seq, &c) || a < c.lo || a >= c.hi) continue;
+        fprintf(stderr, "[dm] fault alias: %s %#lx-%#lx, host monotonic ns %llu to %llu (0 = in progress)\n",
+                c.commit ? "commit RW" : "decommit NONE", (unsigned long)c.lo, (unsigned long)c.hi,
+                (unsigned long long)c.start_ns, (unsigned long long)c.end_ns);
+        shown++;
+    }
+    if (!shown) fprintf(stderr, "[dm] fault alias: no matching range in last %u physical mapping changes\n", ALIAS_HISTORY_SIZE);
+}
+#endif
 static void mem_init_once(void) {
     size_t pg = (size_t)getpagesize();
     if (RESERVE < 0x10000000 || DM_GAME_MEM_ALIAS > RESERVE - 0x10000000 ||
@@ -56,8 +113,11 @@ static void mem_init_once(void) {
         die("guest address-space profile has invalid native boundaries");
     // DM_ALIAS_SIZE=<bytes>: an alias region of that size instead of the profile's, the heap and stacks as they are; the block grows with it. A Switch-sized one (64 GB) holds what
     // a game reserves unchanged, for measuring its address regions on the Mac (the NSP script's heap check); an iPhone has no room for more than the profile's
-    size_t alias = DM_GAME_MEM_ALIAS; const char *as = getenv("DM_ALIAS_SIZE");
+    size_t alias = DM_GAME_MEM_ALIAS;
+#ifndef DM_GENERIC_HOST
+    const char *as = getenv("DM_ALIAS_SIZE");
     if (as && *as) { alias = (size_t)strtoull(as, NULL, 0); if (alias < 0x10000000 || (alias & (pg - 1))) die("DM_ALIAS_SIZE %s: at least 256 MB, in whole host pages", as); }
+#endif
     g_reserve = RESERVE - DM_GAME_MEM_ALIAS + alias;
     // On Android at a fixed address on a 64 GiB boundary, at least 2 MiB-aligned, so the regions start where placed Vulkan memory can be mapped (plat_android.c, dm/gfx/vk_android)
     g_as = plat_mem_reserve(g_reserve);
@@ -73,6 +133,9 @@ static void mem_init_once(void) {
     g_heap  = g_stack + g_stack_cap; g_heap_cap  = g_reserve - (size_t)(g_heap - g_as);
     if (!(g_alias_bits = calloc((g_alias_cap >> 18) + 1, sizeof *g_alias_bits))) die("alias region page bitmap calloc");
     if (!(g_alias_exposed = calloc(g_alias_cap / pg / 64 + 1, sizeof *g_alias_exposed))) die("alias exposure bitmap calloc");
+#if PLAT_ANDROID || defined(DM_TEST_ALIAS_HISTORY)
+    dm_fault_explain_register(alias_fault_explain);
+#endif
     LOG("guest AS %p +%#llx  heap %p alias %p stack %p", g_as, (unsigned long long)g_reserve, g_heap, g_alias, g_stack);
     dm_gfx_guest_region(g_heap, g_heap_cap, "heap"); dm_gfx_guest_region(g_alias, g_alias_cap, "alias");
     const char *aw = getenv("DM_ALIAS_WINDOWS");
@@ -113,7 +176,7 @@ static uint64_t reported_total(void) {
     uint64_t low = mb > 0 ? (uint64_t)mb << 20 : (uint64_t)lr << 20, exp = 0;
     t = low && low < APP_POOL ? low : APP_POOL;
     if (atomic_compare_exchange_strong(&g_rep_total, &exp, t) && (mb > 0 || DM_GAME_LOW_RAM_APP_POOL_MB))   // a profile without the key and no switch: no line
-        LOG("[mem] reported total %.2f GB, application pool %.2f GB (%s)", t / 1073741824.0, APP_POOL / 1073741824.0,
+        LOGQ(mem, "[mem] reported total %.2f GB, application pool %.2f GB (%s)", t / 1073741824.0, APP_POOL / 1073741824.0,
             mb > 0 ? "DM_APP_POOL_MB" : lr > 0 ? "the profile's low_ram_app_pool_mb: the low-RAM keys apply" : "the low-RAM keys do not apply");
     return atomic_load(&g_rep_total);
 }
@@ -146,30 +209,6 @@ static uint8_t g_seen[256];
 static struct { uint64_t base, size, src; uint32_t state; } g_map[MAX_MAP];
 static int g_nmap;
 static pthread_mutex_t g_map_lock = PTHREAD_MUTEX_INITIALIZER;
-// In-flight stack placements handed out by dm_stack_alloc before the caller's svcMapMemory adds them to g_map:
-// prevents concurrent CreateThread / fiber setup from picking the same slot and hitting [RED] MapMemory refused.
-// Cleared on svcMapMemory (success or refusal) and used only as a pass-1 avoidance hint so a stale entry never causes OOM.
-#define STACK_PENDING_MAX 64
-static struct { pthread_t tid; uint64_t base, size; int used; } g_stack_pending[STACK_PENDING_MAX];
-static unsigned g_stack_pending_rr;
-
-static void stack_pending_clear(pthread_t tid, uint64_t dst, uint64_t size) {
-    for (int i = 0; i < STACK_PENDING_MAX; i++) {
-        if (!g_stack_pending[i].used) continue;
-        int same_tid = pthread_equal(g_stack_pending[i].tid, tid);
-        int overlap = size && dst < g_stack_pending[i].base + g_stack_pending[i].size && g_stack_pending[i].base < dst + size;
-        if (same_tid || overlap) g_stack_pending[i].used = 0;
-    }
-}
-static void stack_pending_set(pthread_t tid, uint64_t base, uint64_t size) {
-    int slot = -1;
-    for (int i = 0; i < STACK_PENDING_MAX; i++) {
-        if (g_stack_pending[i].used && pthread_equal(g_stack_pending[i].tid, tid)) { slot = i; break; }
-        if (!g_stack_pending[i].used && slot < 0) slot = i;
-    }
-    if (slot < 0) slot = (int)(g_stack_pending_rr++ % STACK_PENDING_MAX);
-    g_stack_pending[slot] = (typeof(g_stack_pending[0])){tid, base, size, 1};
-}
 // A hole-free read / write of guest heap bytes for the cheat VM (hle_cheats.c): under g_map_lock no concurrent SetHeapSize
 // can mprotect the span away between the bounds check and the copy (both hold this same lock), so a live heap address cannot
 // turn into a fault while the cheat VM touches it. Both return 0 when every byte was inside the currently opened (readable
@@ -198,142 +237,6 @@ static void map_add(uint64_t b, uint64_t n, uint64_t src, uint32_t st) {   // ca
 }
 static void map_del(int i) { g_map[i] = g_map[--g_nmap]; }   // caller holds g_map_lock
 
-// ---- Deterministic stack-region placement (hle_stack_alloc.c) ----
-// Horizon gives a 39-bit process a 2 GB stack region, where the SDK's AddressSpaceAllocator probes up to 512 random addresses via QueryMemory with no fallback.
-// In the host's compact guest block (256 MB default mem_stack, sized for iOS's 5 GB reservation limit), a few 8 MB Unity worker stacks plus dozens of 1 MB stacks fragment
-// random placement until no 8 MB gap remains (issues #1809, #2012; Super Monkey Ball Banana Rumble). Placing stacks deterministically against g_map eliminates random
-// fragmentation without shrinking mem_alias: large stacks (>= 2 MB) pack top-down and smaller stacks pack bottom-up so short-lived thread churn does not fragment large-stack room.
-typedef struct { uint64_t lo, hi; } stack_span_t;
-static int stack_span_cmp(const void *a, const void *b) {
-    const stack_span_t *x = a, *y = b;
-    if (x->lo != y->lo) return x->lo < y->lo ? -1 : 1;
-    return x->hi < y->hi ? -1 : x->hi > y->hi ? 1 : 0;
-}
-static uint64_t stack_align_up(uint64_t lo, uint64_t align, uint64_t off) {
-    uint64_t rem_off = off % align;
-    if (lo <= off) return off;
-    uint64_t rem = (lo - rem_off) % align;
-    if (!rem) return lo;
-    uint64_t add = align - rem;
-    return lo > UINT64_MAX - add ? 0 : lo + add;
-}
-static uint64_t stack_align_down(uint64_t hi, uint64_t align, uint64_t off) {
-    if (hi < off) return 0;
-    return hi - ((hi - (off % align)) % align);
-}
-// Find a slot [cand, cand + size) in [sb, se) disjoint from sorted, merged occupied spans[0..n-1] with guard bytes free on both sides.
-static uint64_t stack_find_gap(const stack_span_t *spans, int n, uint64_t sb, uint64_t se,
-                               uint64_t size, uint64_t align, uint64_t off, uint64_t guard, int top_down) {
-    if (se <= sb || guard > (se - sb) / 2 || se - sb - 2 * guard < size) return 0;
-    uint64_t lo_lim = sb + guard, hi_lim = se - guard;
-    if (off > lo_lim) lo_lim = off;
-    if (lo_lim > hi_lim || hi_lim - lo_lim < size) return 0;
-    if (!top_down) {
-        uint64_t cur = lo_lim;
-        for (int i = 0; i <= n; i++) {
-            uint64_t gap_hi = hi_lim;
-            if (i < n) {
-                uint64_t edge = spans[i].lo > guard ? spans[i].lo - guard : 0;
-                if (edge < gap_hi) gap_hi = edge;
-            }
-            if (cur <= gap_hi && gap_hi - cur >= size) {
-                uint64_t cand = stack_align_up(cur, align, off);
-                if (cand && cand <= gap_hi && gap_hi - cand >= size) return cand;
-            }
-            if (i < n) {
-                uint64_t next = spans[i].hi > UINT64_MAX - guard ? UINT64_MAX : spans[i].hi + guard;
-                if (next > cur) cur = next;
-            }
-        }
-        return 0;
-    }
-    uint64_t cur = hi_lim;
-    for (int i = n - 1; i >= -1; i--) {
-        uint64_t gap_lo = lo_lim;
-        if (i >= 0) {
-            uint64_t edge = spans[i].hi > UINT64_MAX - guard ? UINT64_MAX : spans[i].hi + guard;
-            if (edge > gap_lo) gap_lo = edge;
-        }
-        if (cur >= size && cur - size >= gap_lo) {
-            uint64_t cand = stack_align_down(cur - size, align, off);
-            if (cand >= gap_lo && cand <= cur - size) return cand;
-        }
-        if (i >= 0) {
-            uint64_t next = spans[i].lo > guard ? spans[i].lo - guard : 0;
-            if (next < cur) cur = next;
-        }
-    }
-    return 0;
-}
-static uint64_t stack_try_place(uint64_t sb, uint64_t se, uint64_t sz, uint64_t align, uint64_t off,
-                                uint64_t guard, int with_pending, int *live_out, uint64_t *bytes_out) {
-    static stack_span_t spans[MAX_MAP + STACK_PENDING_MAX];   // caller holds g_map_lock
-    int n = 0, live = 0; uint64_t live_bytes = 0;
-    for (int i = 0; i < g_nmap; i++) {
-        uint64_t lo = g_map[i].base, hi = lo + g_map[i].size;
-        if (hi <= sb || lo >= se) continue;
-        if (lo < sb) lo = sb;
-        if (hi > se) hi = se;
-        spans[n++] = (stack_span_t){lo, hi};
-        live++; live_bytes += hi - lo;
-    }
-    if (live_out) *live_out = live;
-    if (bytes_out) *bytes_out = live_bytes;
-    if (with_pending) {
-        pthread_t self = pthread_self();
-        for (int i = 0; i < STACK_PENDING_MAX; i++) {
-            if (!g_stack_pending[i].used || pthread_equal(g_stack_pending[i].tid, self)) continue;
-            uint64_t lo = g_stack_pending[i].base, hi = lo + g_stack_pending[i].size;
-            if (hi <= sb || lo >= se) continue;
-            if (lo < sb) lo = sb;
-            if (hi > se) hi = se;
-            spans[n++] = (stack_span_t){lo, hi};
-        }
-    }
-    if (n > 1) {
-        qsort(spans, (size_t)n, sizeof spans[0], stack_span_cmp);
-        int m = 0;
-        for (int i = 1; i < n; i++) {
-            if (spans[i].lo <= spans[m].hi) { if (spans[i].hi > spans[m].hi) spans[m].hi = spans[i].hi; }
-            else spans[++m] = spans[i];
-        }
-        n = m + 1;
-    }
-    int top_down = sz >= (2u << 20);
-    size_t pg = (size_t)getpagesize();
-    // Prefer host-page (16 KB) alignment when compatible so UnmapMemory reclaims every host page cleanly without edge-page sharing.
-    if (!off && align < pg && (pg % align) == 0) {
-        uint64_t dst = stack_find_gap(spans, n, sb, se, sz, pg, 0, guard, top_down);
-        if (dst) return dst;
-    }
-    return stack_find_gap(spans, n, sb, se, sz, align, off, guard, top_down);
-}
-int dm_stack_region_matches(uint64_t start, uint64_t end) {
-    mem_init();
-    uint64_t sb = (uintptr_t)g_stack;
-    return g_stack && start == sb && end == sb + g_stack_cap;
-}
-uint64_t dm_stack_alloc(size_t size, size_t align, size_t align_offset, size_t guard_size) {
-    mem_init();
-    if (!size || size > UINT64_MAX - 0xfff || !align || (align & 0xfff) || (align_offset & 0xfff) || guard_size > UINT64_MAX - 0xfff) return 0;
-    uint64_t sz = (size + 0xfffull) & ~0xfffull;
-    uint64_t guard = (guard_size + 0xfffull) & ~0xfffull;
-    uint64_t sb = (uintptr_t)g_stack, se = sb + g_stack_cap;
-    int live = 0; uint64_t live_bytes = 0;
-    pthread_mutex_lock(&g_map_lock);
-    uint64_t dst = stack_try_place(sb, se, sz, align, align_offset, guard, 1, &live, &live_bytes);
-    if (!dst) dst = stack_try_place(sb, se, sz, align, align_offset, guard, 0, &live, &live_bytes);
-    if (dst) stack_pending_set(pthread_self(), dst, sz);
-    pthread_mutex_unlock(&g_map_lock);
-    if (!dst) {
-        static _Atomic int nred;
-        if (atomic_fetch_add(&nred, 1) < 8)
-            LOG("[RED] [mem] stack region full: request %#llx bytes (align %#zx, guard %#llx) in %.1f MB stack region (%d live stacks, %.1f MB mapped)",
-                (unsigned long long)sz, align, (unsigned long long)guard, g_stack_cap / 1048576.0, live, live_bytes / 1048576.0);
-    }
-    return dst;
-}
-
 // One bit per 4 KB page of the alias region (mapped = 1): Map sets bits, Unmap clears them; returns the number of pages whose state really changed (signed: positive for Map, negative for Unmap)
 static int64_t alias_pages(uint64_t off, uint64_t n, int map) {
     int64_t ch = 0;
@@ -350,7 +253,7 @@ static int64_t alias_unmapped(uint64_t off, uint64_t n) {
     int64_t c = 0;
     for (uint64_t p = off >> 12, e = (off + n + 0xFFF) >> 12; p < e; ) {
         uint64_t sh = p & 63, k = 64 - sh < e - p ? 64 - sh : e - p, m = (k == 64 ? ~0ull : (1ull << k) - 1) << sh;
-        c += __builtin_popcountll(~atomic_load(&g_alias_bits[p >> 6]) & m);
+        c += __builtin_popcountll(~atomic_load(&g_alias_bits[p >> 6]) & m);   // NOLINT(clang-analyzer-security.ArrayBound): callers keep off + n inside g_alias_cap (memory_contains, guest_access_end) and the bitmap covers it; the analyzer loses that through the uintptr_t arithmetic, seen with t_audren_service's one-word bitmap
         p += k;
     }
     return c;
@@ -446,8 +349,7 @@ static void maps_red(const char *what, uintptr_t a, size_t n, int err) {
     if (c >= 0) LOG("[RED] %s %#lx+%#zx: ENOMEM with %d memory maps in the process (vm.max_map_count %d)%s", what, (unsigned long)a, n, c, mx,
                     c >= mx - 64 ? ": at the limit, a change that splits a mapping fails" : "");
 }
-static int guest_release(uintptr_t lo, uintptr_t hi) {
-    if (dm_gfx_guest_release(lo, hi)) return 1;
+static int guest_replace_pages(uintptr_t lo, uintptr_t hi) {
     // The block's flags and name (plat_guestmap.h): it merges with its neighbours again (without MAP_NORESERVE it stayed a mapping of its own for the process's life)
     if (mmap((void *)lo, hi - lo, PROT_NONE, PLAT_GUEST_MAP | MAP_FIXED, -1, 0) != MAP_FAILED) { plat_mem_name_guest((void *)lo, hi - lo); return 1; }
     int err = errno;
@@ -455,6 +357,9 @@ static int guest_release(uintptr_t lo, uintptr_t hi) {
     maps_red("guest_release mmap", lo, hi - lo, err);
     if (mprotect((void *)lo, hi - lo, PROT_NONE)) { err = errno; maps_red("guest_release mprotect", lo, hi - lo, err); die("guest_release mprotect %#lx+%#lx errno=%d", (unsigned long)lo, (unsigned long)(hi - lo), err); }
     return 0;
+}
+static int guest_release(uintptr_t lo, uintptr_t hi) {
+    return dm_gfx_guest_release(lo, hi, guest_replace_pages);
 }
 // UnmapMemory moves a MapMemory's contents back to the source and leaves the destination (a thread's stack in the stack region) mapped, readable and resident: a game that
 // starts and ends threads kept every ended thread's stack in RAM (docs/reference/memory.md "Unmapped guest memory stays resident"). The whole host pages inside the range
@@ -519,41 +424,6 @@ int dm_map_source_overlap(uint64_t addr, uint64_t size, uint64_t *s, uint64_t *n
     pthread_mutex_unlock(&g_map_lock);
     return r;
 }
-// Device-shared memory. On Horizon, NVN gives a memory pool's storage to the GPU through nvmap, whose device mapping (svcMapDeviceAddressSpaceAligned, KPageTableBase::LockForMapDeviceAddressSpace)
-// sets KMemoryAttribute_DeviceShared on those pages and counts each mapping. UnmapMemory, UnmapPhysicalMemory and a SetHeapSize that shrinks refuse any page with an attribute set (ResultInvalidCurrentMemory,
-// 0xD401; Atmosphère's KPageTableBase::UnmapPhysicalMemory and SetHeapSize), so the pages stay mapped until the pool is finalized. Without this, the host gave such pages back (guest_release put
-// fresh pages under them) while the pool's zero-copy Metal buffer still held the old ones: the CPU then wrote one copy and the GPU read the other. PR #1616 found that on Monster Jam Steel Titans 2,
-// whose light-grid compute shaders read stale counts from the pool and hung the GPU. hle_nvn.c registers each pool's storage at nvnMemoryPoolInitialize and removes it at nvnMemoryPoolFinalize;
-// a range registered twice (two pools over the same storage) stays shared until both are gone
-typedef struct { uint64_t lo, hi; uint32_t n; } dshare_t;
-static dshare_t *g_dshare; static int g_ndshare, g_cdshare;
-static pthread_mutex_t g_dshare_mu = PTHREAD_MUTEX_INITIALIZER;   // a leaf: taken under g_map_lock by the checks, alone by dm_device_share
-void dm_device_share(const void *p, uint64_t size, int share) {
-    uint64_t lo = (uintptr_t)p, hi = lo + size;
-    if (!size || hi < lo) return;
-    pthread_mutex_lock(&g_dshare_mu);
-    int i = 0; while (i < g_ndshare && (g_dshare[i].lo != lo || g_dshare[i].hi != hi)) i++;
-    if (share) {
-        if (i == g_ndshare) {
-            if (g_ndshare == g_cdshare) { g_cdshare = g_cdshare ? 2 * g_cdshare : 64; if (!(g_dshare = realloc(g_dshare, (size_t)g_cdshare * sizeof *g_dshare))) die("device-shared range table"); }
-            g_dshare[g_ndshare++] = (dshare_t){lo, hi, 0};
-        }
-        g_dshare[i].n++;
-    } else if (i < g_ndshare) { if (!--g_dshare[i].n) g_dshare[i] = g_dshare[--g_ndshare]; }
-    else { static int nred; if (nred++ < 8) LOG("[RED] device-shared memory %#llx+%#llx removed but never registered", (unsigned long long)lo, (unsigned long long)size); }
-    pthread_mutex_unlock(&g_dshare_mu);
-}
-// Whether [addr, addr + size) holds a device-shared page; says which (and what refused it) the first few times
-static int device_shared(uint64_t addr, uint64_t size, const char *what) {
-    uint64_t lo = 0, hi = 0;
-    pthread_mutex_lock(&g_dshare_mu);
-    for (int i = 0; i < g_ndshare && !hi; i++) if (addr < g_dshare[i].hi && g_dshare[i].lo < addr + size) { lo = g_dshare[i].lo; hi = g_dshare[i].hi; }
-    pthread_mutex_unlock(&g_dshare_mu);
-    static _Atomic int nlog;
-    if (hi && atomic_fetch_add(&nlog, 1) < 8) LOG("[mem] %s %#llx+%#llx refused: it holds device-shared memory (an NVN memory pool's storage %#llx..%#llx), ResultInvalidCurrentMemory as on Horizon",
-                                                  what, (unsigned long long)addr, (unsigned long long)size, (unsigned long long)lo, (unsigned long long)hi);
-    return hi != 0;
-}
 // Loader text/patch seals use 16 KiB boundaries, independently of host page size.
 static void module_readonly_run(uint64_t off, uint64_t start, uint64_t end,
                                 uint64_t *lo, uint64_t *hi, uint64_t *perm) {
@@ -568,6 +438,19 @@ static void module_data_query(const module_t *m, uint64_t off, uint64_t *lo, uin
     if (m->back_len) module_readonly_run(off, m->back_off, m->back_off + m->back_len, lo, hi, perm);
     module_readonly_run(off, m->key_page_off, m->key_page_off + m->key_page_size, lo, hi, perm);
 }
+// Exclusive end of a loaded module's accessible run, or zero if access is denied.
+static uint64_t module_access_end(const module_t *m, uint64_t addr, int write) {
+    if (!m || !m->loaded) return 0;
+    uint64_t base = (uintptr_t)m->base, off = addr - base;
+    if (addr < base) return !write && m->patch_off < 0 ? base + m->patch_off + m->patch_len : 0;
+    if (off >= m->size) return 0;
+    if (!write) return base + m->size;
+    uint64_t lo = m->data_off ? m->data_off : (m->ro_off ? m->ro_off : m->text_end);
+    uint64_t hi = m->patch_off > 0 ? (uint64_t)m->patch_off : m->back_len ? m->back_off : m->size;
+    uint64_t perm = 3;
+    module_data_query(m, off, &lo, &hi, &perm);
+    return perm == 3 && off >= lo && off < hi ? base + hi : 0;
+}
 static int map_source_backed(uint64_t src, uint64_t size) {
     if (memory_contains((uintptr_t)g_heap, g_heap_cur, src, size)) return 1;
     int dm_ue_heap_owns(uint64_t a, uint64_t n);   // Unreal's heap on a host malloc zone outside the guest block (hle_uemalloc.c): Unreal allocates its threads' stacks there
@@ -576,13 +459,47 @@ static int map_source_backed(uint64_t src, uint64_t size) {
         return !alias_unmapped(src - (uintptr_t)g_alias, size);
     module_t *m = module_of((void *)(uintptr_t)src);
     // Active NRO data is valid backing too (FFX/X-2's launcher allocates thread stacks from its bss). Deactivation below checks borrowers under this same lock before reload can restore it.
-    if (!m || !m->loaded || !memory_contains((uintptr_t)m->base, m->size, src, size)) return 0;
-    uint64_t lo = m->data_off ? m->data_off : (m->ro_off ? m->ro_off : m->text_end);
-    uint64_t hi = m->patch_off > 0 ? (uint64_t)m->patch_off : m->back_len ? m->back_off : m->size;
-    uint64_t off = src - (uintptr_t)m->base, perm = 3;
-    module_data_query(m, off, &lo, &hi, &perm);
-    return perm == 3 && hi >= lo && memory_contains(lo, hi - lo, off, size);
+    return src + size <= module_access_end(m, src, 1);
 }
+
+static uint64_t guest_access_end(uint64_t addr, uint64_t end, int write, const dm_guest_local_memory *t) {
+    if (dm_guest_heap_readable(addr, 1)) return (uintptr_t)g_heap + g_heap_cur;
+    if (memory_contains((uintptr_t)g_alias, g_alias_cap, addr, 1)) {
+        uint64_t limit = (uintptr_t)g_alias + g_alias_cap;
+        if (limit > end) limit = end;
+        return alias_unmapped(addr - (uintptr_t)g_alias, limit - addr) ? 0 : limit;
+    }
+    int k = map_find(addr, 1);
+    if (k) return g_map[k-1].base + g_map[k-1].size;
+    if (memory_contains(t->tls.base, t->tls.size, addr, 1)) return t->tls.base + t->tls.size;
+    if (memory_contains(t->tlr.base, t->tlr.size, addr, 1)) return t->tlr.base + t->tlr.size;
+    if (memory_contains(t->main_stack.base, t->main_stack.size, t->caller_sp, 1) &&
+        addr >= t->caller_sp && addr < t->main_stack.base + t->main_stack.size)
+        return t->main_stack.base + t->main_stack.size;
+    return module_access_end(module_of((void *)(uintptr_t)addr), addr, write);
+}
+// nowait: -1 when the lock is taken, for a caller that must not wait for it (a companion's copy while every game thread is stopped: a stopped thread inside a memory SVC
+// can hold it until the resume)
+static int copy_checked(uint64_t addr, void *local, size_t len, int write, const dm_guest_local_memory *thread, int nowait) {
+    if (!addr || len > UINT64_MAX - addr) return -1;
+    if (!nowait) pthread_mutex_lock(&g_map_lock);
+    else if (pthread_mutex_trylock(&g_map_lock)) return -1;
+    int rc = -1;
+    if (map_source_busy(addr, len)) goto done;
+    for (uint64_t p = addr, end = addr + len; p < end;) {
+        uint64_t next = guest_access_end(p, end, write, thread);
+        if (next <= p) goto done;
+        p = next;
+    }
+    // Hold the mapping stable from validation through dirty-page preparation and the copy.
+    if (write) dm_guest_write_prepare((void *)(uintptr_t)addr, len);
+    rc = write ? plat_mem_write(addr, local, len) : plat_mem_read(addr, local, len);
+done:
+    pthread_mutex_unlock(&g_map_lock);
+    return rc;
+}
+int dm_guest_copy_checked(uint64_t addr, void *local, size_t len, int write, const dm_guest_local_memory *thread) { return copy_checked(addr, local, len, write, thread, 0); }
+int dm_guest_copy_checked_nowait(uint64_t addr, void *local, size_t len, int write, const dm_guest_local_memory *thread) { return copy_checked(addr, local, len, write, thread, 1); }
 int svc_nro_deactivate(module_t *m) {
     pthread_mutex_lock(&g_map_lock);
     uint64_t base = (uintptr_t)m->base;
@@ -607,32 +524,6 @@ static void map_source_query(uint64_t addr, uint64_t *base, uint64_t *size, uint
         remaining = upper - (lower - lo); lo = lower;
     }
     *base = lo; *size = remaining;
-}
-
-// Clip an unmapped interval to the regions on either side of the queried address.
-static void query_gap_bound(uint64_t addr, uint64_t start, uint64_t end, uint64_t *lo, uint64_t *hi) {
-    if (end <= addr && end > *lo) *lo = end;
-    if (start > addr && start < *hi) *hi = start;
-}
-
-static void query_external_gap(uint64_t addr, uint64_t stack_lo, uint64_t stack_hi, const module_t *inactive,
-                               uint64_t *base, uint64_t *size) {
-    uint64_t lo = 0, hi = plat_va_limit();
-    uint64_t guest = (uintptr_t)g_as;
-    query_gap_bound(addr, guest, guest + g_reserve, &lo, &hi);
-    query_gap_bound(addr, stack_lo, stack_hi, &lo, &hi);
-    for (int i = 0; i < g_nmod; ++i) {
-        const module_t *m = &g_mod[i];
-        if (m == inactive || !m->loaded) continue;
-        uint64_t start = (uintptr_t)m->base;
-        query_gap_bound(addr, start, start + m->size, &lo, &hi);
-        if (m->patch_off < 0 && m->patch_len) {
-            uint64_t patch = start + m->patch_off;
-            query_gap_bound(addr, patch, patch + m->patch_len, &lo, &hi);
-        }
-    }
-    *base = lo;
-    *size = hi - lo;
 }
 
 // Diagnostic DM_ALIAS_WINDOWS=<window MB>: every 30 s, the mapped memory of each window of that size in the alias region (windows aligned to the size in absolute addresses, counted from the page
@@ -694,7 +585,7 @@ static void region_got(uint64_t *r, int param) {
     if (kept) { g_rgn[g_nrgn].off = a - ab; g_rgn[g_nrgn].size = t_rgn_size; g_rgn[g_nrgn].via = t_rgn_via; memcpy(g_rgn[g_nrgn].who, t_rgn_who, sizeof t_rgn_who); g_nrgn++; }
     pthread_mutex_unlock(&g_rgn_lock);
     if (!kept) { static _Atomic int once; if (!atomic_fetch_add(&once, 1)) LOG("[RED] address region table: out of memory at %d regions, later ones are not in it", g_nrgn); }
-    if (t_rgn_size >= 0x10000000) LOG("[mem] address region %.2f GB at alias +%.2f GB, returning to %s", t_rgn_size / 1073741824.0, (a - ab) / 1073741824.0, t_rgn_who);
+    if (t_rgn_size >= 0x10000000) LOGQ(mem, "[mem] address region %.2f GB at alias +%.2f GB, returning to %s", t_rgn_size / 1073741824.0, (a - ab) / 1073741824.0, t_rgn_who);
 }
 static void region_free(uint64_t *r, int param) {
     (void)param;
@@ -726,7 +617,7 @@ static void stdalloc_init(uint64_t *r, int param) {
     uint64_t cap = DM_GAME_STDALLOC_CAP ? DM_GAME_STDALLOC_CAP : alias_room();
     if (!cap || r[2] <= cap) return;
     char who[40]; uint64_t via; guest_caller(r, who, sizeof who, &via);
-    LOG("[mem] StandardAllocator::Initialize(nullptr, %.2f GB) returning to %s: %.2f GB of address space, %s", r[2] / 1073741824.0, who, cap / 1073741824.0,
+    LOGQ(mem, "[mem] StandardAllocator::Initialize(nullptr, %.2f GB) returning to %s: %.2f GB of address space, %s", r[2] / 1073741824.0, who, cap / 1073741824.0,
         DM_GAME_STDALLOC_CAP ? "the profile's stdalloc_cap" : "what the alias region has room for (the profile key stdalloc_cap sets it)");
     r[2] = cap;
 }
@@ -740,7 +631,7 @@ static void ue_region(uint64_t *r, int param) {
     if (param < 1 || param > 28 || param == 18) return;
     uint64_t cap = alias_room();
     if (!cap || r[param] <= cap) return;
-    LOG("[mem] Unreal's engine region: %.2f GB asked, %.2f GB of address space, what the alias region has room for", r[param] / 1073741824.0, cap / 1073741824.0);
+    LOGQ(mem, "[mem] Unreal's engine region: %.2f GB asked, %.2f GB of address space, what the alias region has room for", r[param] / 1073741824.0, cap / 1073741824.0);
     r[param] = r[1] = cap;
 }
 __attribute__((constructor)) static void regions_attach(void) {
@@ -809,7 +700,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         if (size > g_heap_cap) { LOG("SetHeapSize OOM: req %#zx > cap %#zx", size, g_heap_cap); regs[0] = 0xD001; return 0; }
         pthread_mutex_lock(&g_map_lock);
         size_t previous = g_heap_cur, image = image_bytes();
-        if (size < previous && (map_source_busy((uintptr_t)g_heap + size, previous - size) || device_shared((uintptr_t)g_heap + size, previous - size, "SetHeapSize shrinking over"))) {
+        if (size < previous && map_source_busy((uintptr_t)g_heap + size, previous - size)) {
             pthread_mutex_unlock(&g_map_lock); regs[0] = 0xD401; return 0;
         }
         if (image > APP_POOL || size > APP_POOL - image) {   // ResultLimitReached; games retry in 2 MB decrements
@@ -824,11 +715,11 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             pthread_mutex_unlock(&g_map_lock); regs[0] = 0x10801; return 0;
         }
         int rc = 0;
-        if (size > g_heap_cur) { dm_gfx_guest_open(g_heap + g_heap_cur, size - g_heap_cur); rc = mprotect(g_heap + g_heap_cur, size - g_heap_cur, PROT_READ | PROT_WRITE); }
+        if (size > g_heap_cur) rc = dm_gfx_guest_open(g_heap + g_heap_cur, size - g_heap_cur);
         else if (size < g_heap_cur) (void)guest_release((uintptr_t)g_heap + size, (uintptr_t)g_heap + g_heap_cur);
         if (rc) { int err = errno; maps_red("SetHeapSize mprotect", (uintptr_t)g_heap + g_heap_cur, size - g_heap_cur, err); die("SetHeapSize mprotect failed: req=%#zx errno=%d", size, err); }
         if (g_flag.svc) LOG("SetHeapSize %#zx -> base %p mprotect=%d errno=%d", size, g_heap, rc, errno);
-        else if (size > g_heap_cur) LOG("[mem] heap %.2f GB (heap region %.2f GB)", size / 1073741824.0, g_heap_cap / 1073741824.0);
+        else if (size > g_heap_cur) LOGQ(mem, "[mem] heap %.2f GB (heap region %.2f GB)", size / 1073741824.0, g_heap_cap / 1073741824.0);
         g_heap_cur = size;
         pthread_mutex_unlock(&g_map_lock);
         regs[0] = 0; regs[1] = (uint64_t)g_heap; return 0;
@@ -853,7 +744,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             char h[160]; dm_ue_heap_why(src, size, h, sizeof h); snprintf(why, sizeof why, "the source is not backed memory: %s", h);
         }
         else if (g_nmap == MAX_MAP) { result = 0xCE01; snprintf(why, sizeof why, "%d mappings already", MAX_MAP); }
-        if (result) { stack_pending_clear(pthread_self(), 0, 0); pthread_mutex_unlock(&g_map_lock); regs[0] = result; LOG("[RED] MapMemory refused (%#x): %#llx <- %#llx +%#llx: %s", result, (unsigned long long)dst, (unsigned long long)src, (unsigned long long)size, why); return 0; }
+        if (result) { pthread_mutex_unlock(&g_map_lock); regs[0] = result; LOG("[RED] MapMemory refused (%#x): %#llx <- %#llx +%#llx: %s", result, (unsigned long long)dst, (unsigned long long)src, (unsigned long long)size, why); return 0; }
         // Apple pages are 16K, Horizon pages 4K: the accessible region is extended to a 16K boundary (the extra pages opened are unused pages of the same region, semantics unaffected)
         uint64_t mask = (size_t)getpagesize() - 1;
         uint64_t lo = dst & ~mask, hi = (dst + size + mask) & ~mask;
@@ -861,9 +752,8 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         dm_guest_write_prepare((void *)lo, hi - lo);
         memcpy((void *)dst, (void *)src, size);   // move semantics: the source region is not accessed while mapped (Horizon makes it inaccessible)
         map_add(dst, size, src, 0x0B /*MappedMemory*/);
-        stack_pending_clear(pthread_self(), dst, size);
         pthread_mutex_unlock(&g_map_lock);
-        { static _Atomic int nl; if (g_flag.svc || atomic_fetch_add(&nl, 1) < 256) LOG("MapMemory %#llx <- %#llx +%#llx", dst, src, size); }
+        { static _Atomic int nl; if (g_flag.svc || (LOG_ON(mem) && atomic_fetch_add(&nl, 1) < 256)) LOG("MapMemory %#llx <- %#llx +%#llx", dst, src, size); }
         regs[0] = 0; return 0;
     }
     case 0x05: {  // UnmapMemory(dst, src, size): contents are moved back to the source region; a 16K page may be shared with an adjacent mapping, permissions are not revoked
@@ -874,14 +764,12 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         int k = map_find(dst, size);
         if (!k || g_map[k - 1].base != dst || g_map[k - 1].size != size || g_map[k - 1].src != src) {
             pthread_mutex_unlock(&g_map_lock); LOG("UnmapMemory does not match a mapping %#llx+%#llx", dst, size); regs[0] = 0xD401; return 0; }
-        // Device-shared memory (a live NVN pool's storage) is refused as UnmapPhysicalMemory refuses it, before anything is copied back or given back (guest_drop_pages below)
-        if (device_shared(dst, size, "UnmapMemory")) { pthread_mutex_unlock(&g_map_lock); regs[0] = 0xD401; return 0; }
         dm_guest_write_prepare((void *)src, size);
         memcpy((void *)src, (void *)dst, size);
         map_del(k - 1);
         guest_drop_pages(dst, size);
         pthread_mutex_unlock(&g_map_lock);
-        { static _Atomic int nl; if (g_flag.svc || atomic_fetch_add(&nl, 1) < 256) LOG("UnmapMemory %#llx -> %#llx +%#llx (contents copied back)", dst, src, size); }
+        { static _Atomic int nl; if (g_flag.svc || (LOG_ON(mem) && atomic_fetch_add(&nl, 1) < 256)) LOG("UnmapMemory %#llx -> %#llx +%#llx (contents copied back)", dst, src, size); }
         regs[0] = 0; return 0;
     }
     case 0x06: {  // QueryMemory(MemoryInfo* out, PageInfo* pout, addr) → x1 = pageinfo
@@ -891,7 +779,6 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         uint64_t base, size, state, perm;
         uint32_t attr = 0;
         int k;
-        module_t *mm;
         pthread_mutex_lock(&g_map_lock);   // the registry branches read g_map; the other branches are cheap, so the lock simply spans the whole chain
         uint64_t ab = (uintptr_t)g_alias, ae = ab + g_alias_cap, rb = 0, rn = 0;
         int mapped = 0, in_alias = addr >= ab && addr < ae;
@@ -921,16 +808,16 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
                 if (g_map[i].base > addr && g_map[i].base < hi) hi = g_map[i].base;
             }
             base=lo; size=hi-lo; state=0; perm=0; }
-        else if ((mm = module_of(a)) && mm->loaded) {
+        else if (module_of(a)) {
             // Loaded module: report the regions in Horizon's layout -- code [0, ro) Code+RX, read-only [ro, data) Code+R, data and bss [data, patch area) CodeData+RW.
             // The SDK's C++ exception unwinding (nn::ro::detail::GetExceptionInfo) walks back from the PC over "Code+RX" regions to find the module start, forward over Code then CodeData to find its end, then reads MOD0 at the module start for .eh_frame_hdr.
             // Previously "the 4 KiB page around it, Code+RX" was reported: the backward walk ran on into other memory, found no MOD0 and aborted (Engage's IL2CPP throws a C++ exception for every managed exception).
             // The rewriter's patch area is reported as CodeData+RX: modules sit back to back in the host, and an executable patch area reported as Code+RX would merge the previous module into the backward walk
             // Modules with the patch area before the base (patch_off < 0): the patch area is reported alone as CodeData+RX, and data and bss run to the end of the image, or to a back patch area
             // (patch_nso.py TWO), which is reported as CodeData+RX like a patch area after the image
-            uint64_t mb = (uintptr_t)mm->base, off = addr - mb;
+            module_t *mm = module_of(a); uint64_t off = (uint64_t)(a - mm->base), mb = (uint64_t)mm->base;
             uint64_t ro = mm->ro_off ? mm->ro_off : mm->text_end, da = mm->data_off ? mm->data_off : ro, pa = mm->patch_off > 0 ? (uint64_t)mm->patch_off : mm->back_len ? mm->back_off : mm->size;
-            if (addr < mb)     { base = mb + mm->patch_off; size = mm->patch_len; state = 4/*CodeData*/; perm = 5; }
+            if (a < mm->base)  { base = mb + mm->patch_off; size = mm->patch_len; state = 4/*CodeData*/; perm = 5; }
             else if (off < ro) { base = mb;      size = ro;            state = 3/*Code*/;     perm = 5; }
             else if (off < da) { base = mb + ro; size = da - ro;       state = 3/*Code*/;     perm = 1; }
             else if (off < pa) { base = mb + da; size = pa - da;       state = 4/*CodeData*/; perm = 3; }
@@ -941,20 +828,14 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
                 base = mb + lo; size = hi - lo;
             }
         }
-        else if (addr >= plat_va_limit()) {
-            // Horizon describes addresses past the process limit with a reserved block whose end wraps to zero (the host's limit: plat_va_limit)
-            base = plat_va_limit(); size = 0 - base; state = 0x10; perm = 0;
-        } else {
+        else {
             // The address lies in "the current host thread's stack": report the whole stack (state 0xB = stack). When the SDK initializes the main thread record it queries here with the sp at that moment and takes the reported range as the main thread stack;
             // later nn::os::GetCurrentStackInfo asserts that sp is still inside that range and aborts if not. Previously every address outside the guest address space was reported as "the 4 KiB page containing it",
             // so the main thread stack was recorded as one page. Whether the sp at init and a later sp share a page depends on the absolute position of the host stack top, which moves with the total length of environment variables / launch arguments (a different environment occasionally aborts at startup).
             uint64_t top, ssz; plat_thread_stack(&top, &ssz);
-            uint64_t bottom = top - ssz;
-            if (addr < top && addr >= bottom) { base = bottom; size = ssz; state = 0xB/*Stack*/; perm = 3; }
-            // Other host memory: free, up to the next guest reservation, loaded module, front patch area or this stack (query_external_gap), so the SDK's walk from
-            // address zero advances by whole spans instead of one 4 KiB page at a time
-            else { query_external_gap(addr, bottom, top, mm, &base, &size); state = 0/*Free*/; perm = 0; }
-        }
+            if (addr < top && addr >= top - ssz) { base = top - ssz; size = ssz; state = 0xB/*Stack*/; perm = 3; }
+            // Other host memory: report "free, no permissions" (the 4 KiB page around it) as Horizon does for unmapped addresses. It used to report Code+RX, and GetExceptionInfo walking back from main merged on through host memory down to 0
+            else { base=addr & ~0xFFFull; size=0x1000; state=0/*Free*/; perm=0; } }
         map_source_query(addr, &base, &size, &attr, &perm);
         pthread_mutex_unlock(&g_map_lock);
         if (mi) {
@@ -974,7 +855,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         // The SDK extends committed windows across borrowed stack sources
         // (Raging Loop, StandardAllocator). Recommit preserves every live byte;
         // only decommit can invalidate backing required for eventual copyback.
-        if (num == 0x2D && (map_source_busy(a, size) || device_shared(a, size, "UnmapPhysicalMemory"))) { pthread_mutex_unlock(&g_map_lock); regs[0] = 0xD401; return 0; }
+        if (num == 0x2D && map_source_busy(a, size)) { pthread_mutex_unlock(&g_map_lock); regs[0] = 0xD401; return 0; }
         uint64_t off = a - (uintptr_t)g_alias;
         int64_t need = alias_unmapped(off, size) * 4096;
         // Profile mem_map_limit: a map that would take the process past the application pool fails with ResultLimitReached, as on Horizon (the pool less the used memory GetInfo reports).
@@ -987,7 +868,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             int64_t room = (int64_t)APP_POOL - (int64_t)(g_heap_cur + DM_GAME_MEM_USED + big_bss_bytes()) - atomic_load(&g_alias_mapped);
             if (need && need > room) {
                 pthread_mutex_unlock(&g_map_lock);
-                static _Atomic int nref; if (atomic_fetch_add(&nref, 1) < 8) LOG("[mem] MapPhysicalMemory +%#zx refused: %.2f GB mapped, the application pool is full (ResultLimitReached, the SDK frees cached pages and retries)",
+                static _Atomic int nref; if (atomic_fetch_add(&nref, 1) < 8) LOGQ(mem, "[mem] MapPhysicalMemory +%#zx refused: %.2f GB mapped, the application pool is full (ResultLimitReached, the SDK frees cached pages and retries)",
                                                                        size, atomic_load(&g_alias_mapped) / 1073741824.0);
                 regs[0] = 0x10801; return 0;
             }
@@ -1004,9 +885,11 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         }
         int64_t unmap_d = 0; int unmapped_bits = 0;   // Unmap: the bitmap change, made before the pages are released
         if (changed && mhi > mlo) {
+#if PLAT_ANDROID || defined(DM_TEST_ALIAS_HISTORY)
+            unsigned history = alias_history_begin(mlo, mhi, commit);
+#endif
             if (commit) {
-                dm_gfx_guest_open((void *)mlo, mhi - mlo);
-                if (mprotect((void *)mlo, mhi - mlo, PROT_READ | PROT_WRITE)) {
+                if (dm_gfx_guest_open((void *)mlo, mhi - mlo)) {
                     int err = errno; maps_red("MapPhysicalMemory mprotect", mlo, mhi - mlo, err);
                     die("SVC %#x mprotect %p+%#zx errno=%d", num, (void *)a, size, err);
                 }
@@ -1019,20 +902,23 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
                         g_alias_exposed[h >> 6] &= ~(UINT64_C(1) << (h & 63));
                 }
             }
+#if PLAT_ANDROID || defined(DM_TEST_ALIAS_HISTORY)
+            alias_history_end(history);
+#endif
         }
         if (commit && changed) alias_initialize(off, size);
         if (g_flag.svc) LOG("%sPhysicalMemory %p+%#zx", commit ? "Map" : "Unmap", (void *)a, size);
         // how deep the alias region is used (one line per 256 MB crossed): for sizing the reservation and alias region (iOS caps a single reservation at 6 GB)
         if (num == 0x2C) { static _Atomic uint64_t hw; uint64_t end = off + size, old = atomic_load(&hw);
             while (end > old && !atomic_compare_exchange_weak(&hw, &old, end)) {}
-            if (end > old && end >> 28 != old >> 28) LOG("[mem] alias region mapped up to +%.2f GB (alias region %.2f GB)", end / 1073741824.0, g_alias_cap / 1073741824.0); }
+            if (end > old && end >> 28 != old >> 28) LOGQ(mem, "[mem] alias region mapped up to +%.2f GB (alias region %.2f GB)", end / 1073741824.0, g_alias_cap / 1073741824.0); }
         // Total actually mapped in the alias region (one line per 256 MB crossed, up or down): how much physical memory the game uses and whether it keeps growing. Counted with a page bitmap, only pages whose state really changed --
         // the SDK maps pages that are already mapped and unmaps ranges larger than what it mapped (Engage unmaps 0x1000000 and then 0x103f000 at the same address), so counting requested sizes went negative
         { int64_t d = unmapped_bits ? unmap_d : alias_pages(off, size, commit) * 4096, before = atomic_fetch_add(&g_alias_mapped, d), after = before + d;
           pthread_mutex_unlock(&g_map_lock);
           if (before >> 28 != after >> 28) { uint64_t rt = reported_total(); char t[48] = "";
               if (rt != APP_POOL) snprintf(t, sizeof t, ", reported total %.2f GB", rt / 1073741824.0);
-              LOG("[mem] alias region mapped %.2f GB (application pool %.2f GB%s)", after / 1073741824.0, APP_POOL / 1073741824.0, t); } }
+              LOGQ(mem, "[mem] alias region mapped %.2f GB (application pool %.2f GB%s)", after / 1073741824.0, APP_POOL / 1073741824.0, t); } }
         regs[0] = 0; return 0;
     }
     case 0x26: {  // Break(reason, ptr, size): SDK fatal abort
@@ -1067,7 +953,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             uint64_t rt = reported_total();
             if (rt < APP_POOL && used + REP_LIFT_MARGIN > rt) {
                 atomic_store(&g_rep_total, APP_POOL);
-                LOG("[mem] reported total lifted %.2f -> %.2f GB: Used %.2f GB; trigger GetInfo id %llu", rt / 1073741824.0, APP_POOL / 1073741824.0,
+                LOGQ(mem, "[mem] reported total lifted %.2f -> %.2f GB: Used %.2f GB; trigger GetInfo id %llu", rt / 1073741824.0, APP_POOL / 1073741824.0,
                     used / 1073741824.0, (unsigned long long)id);
             }
             v = id == I_TotalMem || id == I_TotalNonSys ? reported_total() : used;
@@ -1075,10 +961,16 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         }
         // the system resource the NPDM declares (profile sys_resource; 32 MB without the key). The SDK's IsVirtualAddressMemoryEnabled is "total != 0": Big Brain Academy's nninitStartup
         // asks StandardAllocator for 60 GB of virtual address memory when it is, and sets a heap only when it is not (its NPDM declares none)
-        case I_SysResTotal: v = DM_GAME_SYS_RESOURCE; break; case I_SysResUsed: v = DM_GAME_SYS_RESOURCE ? 0x400000 : 0; break;
+        case I_SysResTotal: v = DM_GAME_SYS_RESOURCE; break;
         case I_DebuggerAttached: v = 0; break;
         case I_RandomEntropy: { uint64_t dm_entropy64(void); v = dm_entropy64(); break; }   // a deterministic stream when DM_DETCLOCK is on (hle_os.c)
+#ifdef DM_GENERIC_HOST
+        case I_SysResUsed: v = DM_GAME_SYS_RESOURCE < 0x400000 ? DM_GAME_SYS_RESOURCE : 0x400000; break;
+        case I_ProgramId: v = DM_GAME_PROGRAM_ID; break;
+#else
+        case I_SysResUsed: v = DM_GAME_SYS_RESOURCE ? 0x400000 : 0; break;
         case I_ProgramId: { static uint64_t pid; if (!pid) { const char *e = getenv("DM_PROGRAM_ID"); pid = e ? strtoull(e, NULL, 16) : DM_GAME_PROGRAM_ID; } v = pid; break; }   // default from the game profile's program_id; DM_PROGRAM_ID=hex overrides
+#endif
         case I_IsApplication: v = 1; break;
         // nn::os::GetFreeThreadCount (SDK 11+): the thread resource limit less the threads alive, as the kernel answers it (Atmosphère kern_svc_info.cpp). pm gives an application a limit of
         // 96 threads (pm_spec.cpp BaseApplicationThreads; a boost raises it to 256). Monster Train 2's Unity 2022.3 player creates a thread only when this is at least 1: the 0 it got here

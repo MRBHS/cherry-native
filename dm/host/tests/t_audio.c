@@ -78,8 +78,67 @@ static int test_output_lifetime(void) {
     printf("AudioOut fields and lifetime (%s): %d guarded open / close / unmap / resume cycles, no consumer left\n", real_audio() ? "real output" : "silent sink", CYCLES);
     return 0;
 }
+// The app's volume: DM_AUDIO_VOLUME gives the start value until a live change, and it multiplies the output's own volume in the device callback, buffers released as before.
+// Runs first: the first callback of any test takes the start value
+static int test_app_volume(void) {
+    enum { FRAMES = 16 };
+    setenv("DM_AUDIO_VOLUME", "50", 1);
+    uint32_t bits = app_vol_bits(); float g; memcpy(&g, &bits, 4);
+    unsetenv("DM_AUDIO_VOLUME");
+    if (g != 0.5f) { printf("FAIL app volume: DM_AUDIO_VOLUME=50 gave %.3f\n", g); return 1; }
+    int16_t in[FRAMES * 2], out[FRAMES * 2];
+    for (int i = 0; i < FRAMES * 2; i++) in[i] = (i & 1) ? -10000 : 10000;
+    const float app[4] = {-1.f, 0.5f, 0.25f, 0.f}, own[4] = {1.f, 1.f, 0.5f, 1.f};
+    const int16_t want[4] = {5000, 5000, 1250, 0};   // the first case keeps the start value: no live change yet
+    for (int t = 0; t < 4; t++) {
+        gbuf b = {in, sizeof in, sizeof in};
+        aout a = {.ch = 2};
+        atomic_init(&a.state, STATE_STARTED); atomic_init(&a.vol, 0x3f800000u);
+        a.q[0] = &b; atomic_init(&a.q_tail, 1);
+        int key = 1; objmap_put(&key, &a);
+        h_au_SetVol(&key, own[t]);
+        if (t) dm_audio_set_volume(app[t]);
+        memset(out, 0x5a, sizeof out);
+        AudioBufferList bl = {.mNumberBuffers = 1, .mBuffers = {{2, sizeof out, out}}};
+        au_render(&a, NULL, NULL, 0, FRAMES, &bl);
+        float back = h_au_GetVol(&key);
+        objmap_del(&key);
+        if (back != own[t]) { printf("FAIL app volume case %d: GetAudioOutVolume %.3f, set %.3f\n", t, back, own[t]); return 1; }
+        for (int i = 0; i < FRAMES * 2; i++)
+            if (out[i] != ((i & 1) ? -want[t] : want[t])) { printf("FAIL app volume case %d sample %d: expected %d got %d\n", t, i, (i & 1) ? -want[t] : want[t], out[i]); return 1; }
+        if (atomic_load(&a.q_head) != 1 || atomic_load(&a.rel_tail) != 1 || atomic_load(&a.under_n)) { printf("FAIL app volume case %d: buffer not released\n", t); return 1; }
+    }
+    const float in_g[3] = {-1.f, 2.5f, 0.f / 0.f}, out_g[3] = {0.f, 1.f, 0.f};
+    for (int t = 0; t < 3; t++) {
+        dm_audio_set_volume(in_g[t]); bits = app_vol_bits(); memcpy(&g, &bits, 4);
+        if (g != out_g[t]) { printf("FAIL app volume: %.3f kept as %.3f, expected %.3f\n", in_g[t], g, out_g[t]); return 1; }
+    }
+    dm_audio_set_volume(1.f);
+    puts("app volume: start value, gain times the output's volume, mute and range verified");
+    return 0;
+}
+// FlushAudioOutBuffers: on a stopped output the buffers appended since the stop come back in order and it answers true; on a playing one the queue stays and it answers false
+static int test_flush(void) {
+    uint32_t out[16] = {0}; uint8_t prm[16]; gbuf b[3]; static int16_t pcm[3][48000 * 2];
+    h_au_InitParam(prm);
+    if (h_au_OpenDef0(out, prm)) return 1;
+    for (int i = 0; i < 3; i++) h_au_SetBuf(&b[i], pcm[i], sizeof pcm[i], sizeof pcm[i]);
+    if (!h_au_Append(out, &b[0]) || !h_au_Append(out, &b[1])) return 1;
+    if (h_au_Flush(out) || h_au_BufCount(out) != 2 || h_au_Released(out)) { puts("FAIL flush before the first start: the queue changed or it answered true"); return 1; }
+    h_au_Start(out);
+    if (!h_au_Flush(out)) { puts("FAIL flush while playing: answered false"); return 1; }
+    if (h_au_Released(out) != &b[0] || h_au_Released(out) != &b[1] || h_au_Released(out) || h_au_BufCount(out)) { puts("FAIL flush while playing: buffers not released in order"); return 1; }
+    if (h_au_State(out) != STATE_STARTED) { puts("FAIL flush while playing: the output stopped"); return 1; }
+    if (!h_au_Append(out, &b[2]) || !h_au_Flush(out) || h_au_Released(out) != &b[2]) { puts("FAIL flush of a buffer appended after a flush"); return 1; }
+    if (!h_au_Flush(out) || h_au_Released(out) || h_au_State(out) != STATE_STARTED) { puts("FAIL flush of a playing output with nothing queued"); return 1; }
+    h_au_Stop(out);
+    if (!h_au_Append(out, &b[0]) || h_au_Flush(out) || h_au_BufCount(out) != 1) { puts("FAIL flush right after stop: the queue changed or it answered true"); return 1; }
+    h_au_Close(out);
+    puts("FlushAudioOutBuffers: a playing output hands back its queue in order and keeps playing; a stopped one keeps it");
+    return 0;
+}
 int main(void) {
-    if (test_surround_output() || test_output_lifetime()) return 1;
+    if (test_app_volume() || test_flush() || test_surround_output() || test_output_lifetime()) return 1;
     char out[64], ev[64]; uint8_t prm[16]; gbuf b[3]; static int16_t pcm[3][4800 * 2];
     h_au_InitParam(prm);
     if (h_au_Open(out, ev, NULL, prm)) return 1;

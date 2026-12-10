@@ -408,7 +408,7 @@ public final class BottomScreen {
             return;
         }
         panel.setActive(on(d));
-        BackgroundFlow.field(a.getDisplay(), d);
+        BackgroundFlow.field(dev.nxnative.android.Compat.display(a), d);
         Launch l = launch;
         if (l != null && l.page) panel.showLaunch(l.titleId, l.name, l.icon, "Starting the game");
         else if (!started && pageExplain != null) panel.showExplain(pageExplain);
@@ -463,7 +463,7 @@ public final class BottomScreen {
     static Display secondDisplay(Activity a) {
         DisplayManager m = (DisplayManager) a.getSystemService(Context.DISPLAY_SERVICE);
         if (m == null) return null;
-        int own = a.getDisplay() != null ? a.getDisplay().getDisplayId() : Display.DEFAULT_DISPLAY;
+        int own = dev.nxnative.android.Compat.display(a) != null ? dev.nxnative.android.Compat.display(a).getDisplayId() : Display.DEFAULT_DISPLAY;
         return dev.peanuts.Screens.deviceScreen(a, m, own);
     }
 

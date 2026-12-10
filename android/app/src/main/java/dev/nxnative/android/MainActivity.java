@@ -1170,7 +1170,7 @@ public final class MainActivity extends Activity {
     }
 
     private void onResumeViews() {
-        if (accessCard != null) accessCard.setVisibility(Environment.isExternalStorageManager() || !listNeedsAccess() ? View.GONE : View.VISIBLE);
+        if (accessCard != null) accessCard.setVisibility(dev.nxnative.android.Compat.allFiles() || !listNeedsAccess() ? View.GONE : View.VISIBLE);
         bananas.setRunning(true);
         refreshSettings();
         workTick();
@@ -1831,7 +1831,7 @@ public final class MainActivity extends Activity {
     String gone(Game g) {
         File gd = new File(g.gameDir);
         if (PickedNup.is(this, g.gameDir)) return PickedNup.problem(this, gd);
-        boolean readable = Environment.isExternalStorageManager() || CopyPlan.inApp(AppStorage.root(this), g.gameDir);
+        boolean readable = dev.nxnative.android.Compat.allFiles() || CopyPlan.inApp(AppStorage.root(this), g.gameDir);
         return GameFile.gone(gd.exists(), readable) ? Tx.s(R.string.err_path_is_not_there, gd.getPath()) : null;
     }
 
@@ -2024,6 +2024,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openAccessSettings() {
+        if (dev.nxnative.android.Compat.askStorage(this)) return;   // Android 10: the storage permission
         try {
             startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
         } catch (Exception e) {
@@ -2049,7 +2050,7 @@ public final class MainActivity extends Activity {
     }
 
     boolean needAccess() {
-        if (Environment.isExternalStorageManager()) return false;
+        if (dev.nxnative.android.Compat.allFiles()) return false;
         new PadFocus.Builder(this).setTitle(Tx.s(R.string.home_allow_file_access)).setMessage(Tx.s(R.string.home_the_app_needs_all_files))
                 .setPositiveButton(Tx.s(R.string.common_open_settings), (d, w) -> openAccessSettings()).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
         return true;
@@ -2064,7 +2065,7 @@ public final class MainActivity extends Activity {
 
     /** Add game: the dump is a folder (base/, updates/) or one .nup file (NUP.md); the user says which, then the system picker opens for it */
     public void addGame() {   // DEF-B B3: also Home's empty library button (Library). 296: Switch 1 too (dev.peanuts.ui.AddSwitch1)
-        if (!Environment.isExternalStorageManager()) { addWithoutAccess(); return; }
+        if (!dev.nxnative.android.Compat.allFiles()) { addWithoutAccess(); return; }
         new PadFocus.Builder(this).setTitle(Tx.s(R.string.home_add_game_your_dump_is))
                 .setItems(new String[] {Tx.s(R.string.home_a_folder_with_base_and), Tx.s(R.string.home_a_nup_file_or_an),
                         Tx.s(R.string.ui296_add_s1_file), Tx.s(R.string.ui296_add_s1_folder)}, (d, w) -> {
@@ -2110,7 +2111,7 @@ public final class MainActivity extends Activity {
         if (!nup && needAccess()) return;
         relinkFor = g;
         if (!nup) pickFolder(PICK_GAME, Tx.s(R.string.home_pick_dump_folder_again, g.name));
-        else if (Environment.isExternalStorageManager()) pickNup();
+        else if (dev.nxnative.android.Compat.allFiles()) pickNup();
         else pickNupHere();
     }
 

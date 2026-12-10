@@ -68,3 +68,10 @@ uint32_t *vka_spv_precise_depth(const uint32_t *words, size_t count, size_t *out
 // the calls replaced); NULL with err empty when there is none, NULL with the reason in err when it cannot be rewritten
 uint32_t *vka_spv_quad_shfl(const uint32_t *w, size_t nw, size_t *out_nw, int *sites, char *err, size_t errn);
 // PEANUTS end
+// The library's NonUniform marks taken out (vk_android_spv.py mark_nonuniform / nonuniform_arrays), for a device without shaderSampledImageArrayNonUniformIndexing (a
+// Vulkan 1.1 Legacy device, or a driver that does not report it): every NonUniform decoration, the ShaderNonUniform and sampled / storage image array NonUniform
+// indexing capabilities, and SPV_EXT_descriptor_indexing when no other capability of it is left. In place (the module only shrinks): returns the new word count
+size_t vka_spv_drop_nonuniform(uint32_t *w, size_t nw);
+// Ported from Asterwake 1.0.13 (GPL-3.0): physical storage buffer pointers made without 64-bit integers, for a device without shaderInt64 (vka_spvpatch.c vka_spv_i64_ptr).
+// A malloc'd copy (*out_nw words, *sites the pointers made); NULL with err empty when the module declares no Int64, NULL with the reason in err otherwise
+uint32_t *vka_spv_i64_ptr(const uint32_t *w, size_t nw, size_t *out_nw, int *sites, char *err, size_t errn);

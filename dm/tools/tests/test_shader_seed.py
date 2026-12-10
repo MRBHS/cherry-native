@@ -27,7 +27,7 @@ def nvn2(stage_byte, seed, extra=0):
 def entry(stage_byte, seed, extra=0):
     ctl, code = nvn2(stage_byte, seed, extra)
     S.KEY_SKIP = (0, 0)
-    cut = ctl[:D.CTL_LEN]
+    cut = ctl[:D.NVN2_CTL_LEN]
     return S.skey(cut, code), ('where', 'vs', ctl, code, ())
 
 
@@ -77,7 +77,7 @@ class Seed(unittest.TestCase):
         reqs, bad, pairs = L.read_requests(req, self.game)
         self.assertEqual(bad, [])
         self.assertEqual(list(reqs), self.keys[:5])   # read_requests orders by the .ctl times: the list's order
-        self.assertEqual(len((req / f'{self.keys[2]}.ctl').read_bytes()), D.CTL_LEN)   # the host's cut
+        self.assertEqual(len((req / f'{self.keys[2]}.ctl').read_bytes()), D.NVN2_CTL_LEN)   # the host's cut
         self.assertEqual((req / f'{self.keys[2]}.code').read_bytes(), self.ents[self.keys[2]][3])
         self.assertEqual(pairs, [(self.keys[0], self.keys[1]), (self.keys[2], self.keys[3])])
         self.assertEqual((req / 'pairs.tsv').read_text(), f'{self.keys[0]}\t{self.keys[1]}\n{self.keys[2]}\t{self.keys[3]}\n')
@@ -101,6 +101,16 @@ class Seed(unittest.TestCase):
         self.ents[self.keys[1]] = ('where', 'vs', self.ents[self.keys[1]][2], b'\x07' * 64, ())   # code that does not hash to the key
         self.assertEqual(self.run_seed(limit=2), (1, 1, 0, 0))
         self.assertTrue((self.root / 'req' / f'{self.keys[0]}.ctl').is_file()); self.assertFalse((self.root / 'req' / f'{self.keys[1]}.ctl').exists())
+
+    def test_maxwell_seed_uses_the_host_prefix(self):
+        ctl, code = bytearray(0x88c), bytearray(0x80)
+        struct.pack_into('<II', ctl, 0, 0x98761234, 1)
+        struct.pack_into('<I', ctl, 0x20, len(ctl))
+        struct.pack_into('<I', ctl, 0x704, len(code))
+        struct.pack_into('<I', code, 0, 0x12345678)
+        struct.pack_into('<I', code, 0x30, 5 << 10)
+        key = S.skey(ctl, code)
+        self.assertEqual(D.record(key, ('where', 'ps', ctl, code, ())), (ctl[:0x880], code))
 
     def test_stop_leaves_whole_requests(self):
         def scan(files, zd, want, rom, main, jobs):

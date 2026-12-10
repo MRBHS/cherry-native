@@ -4,7 +4,8 @@
 #include <ctype.h>
 #include <time.h>
 typedef struct { const char *name; void *fn; } hle_ent;
-#define L(n) PLAT_TABLE(swhle) static const hle_ent hle_lib_##n = { #n, (void *)n };
+// The entry names start hle_ent_ as hle.h's do, so that dm/sanitizers/ignorelist.txt leaves their globals without ASan redzones: the section is walked as an array
+#define L(n) PLAT_TABLE(swhle) static const hle_ent hle_ent_lib_##n = { #n, (void *)n };
 L(memcpy) L(memset) L(memmove) L(memcmp) L(memchr) L(strlen) L(strnlen) L(strcmp) L(strncmp)
 L(strcpy) L(strncpy) L(strcat) L(strncat) L(strchr) L(strrchr) L(strstr) L(strspn) L(strcspn)
 L(strpbrk) L(strcasecmp) L(strncasecmp) L(atoi) L(atof) L(strtol) L(strtoul) L(strtoll) L(strtoull)
@@ -13,5 +14,5 @@ L(sin) L(powf) L(atanf) L(tanf) L(asinf) L(log10) L(pow) L(logf) L(ldexpf) L(log
 L(ldexp) L(frexp) L(atan2) L(modff) L(exp2f) L(exp2) L(log2f) L(log2) L(lroundf)
 L(timegm) L(gmtime_r) L(strftime)
 // The SDK's C library has no time zone (UTC on a Switch, hle_time.c), so its local-time functions map to the host's UTC ones (struct tm has the same layout on both sides)
-#define LA(n, f) PLAT_TABLE(swhle) static const hle_ent hle_lib_##n = { #n, (void *)f };
+#define LA(n, f) PLAT_TABLE(swhle) static const hle_ent hle_ent_lib_##n = { #n, (void *)f };
 LA(mktime, timegm) LA(localtime_r, gmtime_r)

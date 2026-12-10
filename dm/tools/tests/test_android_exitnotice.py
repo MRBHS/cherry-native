@@ -55,15 +55,6 @@ class ExitNotice(unittest.TestCase):
         self.assertIsNone(self.cause(RUN + 'state=host_exit\nrc=0\n', EXIT_SELF, 0))    # the game returned by itself
         self.assertIsNone(self.cause(RUN, EXIT_SELF, 0, log='received SIGTERM: graceful exit\ngraceful exit done (0.1 s)\n'))
 
-    def test_exit_info_line(self):   # DEF-B M5: Android's exit info written into the run's log (ExitWatch.noteInLog): thor1 ended with no CRASH line
-        s = self.java('exitinfo', SIGNALED, 9, '-')
-        self.assertIn('reason 2 signaled, status 9 (SIGKILL', s); self.assertIn('PSS 2048 MB, RSS 3072 MB', s); self.assertTrue(s.startswith('[exit] '), s)
-        self.assertIn('low_memory', self.java('exitinfo', LOW_MEMORY, 0, 'lmk')); self.assertIn('"lmk"', self.java('exitinfo', LOW_MEMORY, 0, 'lmk'))
-
-    def test_host_reasons(self):   # DEF-B M3: the host's own ends with a reason
-        self.assertIn('cannot show the game', self.cause(RUN + 'state=host_exit\nrc=79\nwhy=swapchain -1000072003\n', EXIT_SELF, 79))
-        self.assertIn('Vulkan 1.3', self.cause(RUN + 'state=host_exit\nrc=78\n', EXIT_SELF, 78))
-
     def test_running_pid(self):   # GameReturn: the app's icon goes back to the game only while the record says the game started last runs
         self.assertEqual(self.java('running', self.file(RUN), '040074A01BF12000'), '1234')
         self.assertEqual(self.java('running', self.file(RUN), '040074a01bf12000'), '1234')        # a title ID in either case

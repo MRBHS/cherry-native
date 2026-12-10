@@ -394,6 +394,155 @@ def subgroup_used(m):
         any(x[0] & 0xffff == OP_MEMBER_DECORATE and x[3] == DEC_BUILTIN and x[4] in SUBGROUP_BUILTINS for x in m.ins)
 
 
+DEC_NON_UNIFORM, CAP_SHADER_NON_UNIFORM, CAP_SAMPLED_ARRAY_NU = 5300, 5301, 5307
+NU_EXT = 'SPV_EXT_descriptor_indexing'
+
+
+def mark_nonuniform(m, stable_storage=()):
+    """NonUniform on every read of a sampler / sampled-image / combined array (the texture and sampler pools included) whose element the shader picks with a value that
+    can differ between the invocations of one subgroup. The translator never asks for it, so a driver may take the element of one lane for the whole wave (Adreno: one
+    per 64 lanes; Mali the same per warp): a pixel tile then samples another texture than the one the game chose, seen as blocks of wrong texels or flicker on surfaces
+    whose texture is chosen per pixel or per primitive.
+
+    Uniform values, tracked forward through the module (SSA: definitions come before uses, a phi is taken as varying): constants and specialization constants, loads
+    through pointers into push constants, uniform buffers and the storage buffers in stable_storage (read-only for this shader) addressed only by uniform indices, and
+    the pure arithmetic, conversion, composite and GLSL.std.450 results of uniform operands. Anything else (inputs, builtins, function parameters, call results, local
+    variables, atomics, image reads) is varying. Taken conservatively: a uniform index marked NonUniform only costs the driver a loop it runs once.
+
+    A marked read: the varying index, the access chain, the chains and copies derived from it, the loads of the resource, and the OpSampledImage / OpImage / OpCopyObject
+    made from them. ShaderNonUniform and SampledImageArrayNonUniformIndexing are added, with SPV_EXT_descriptor_indexing below SPIR-V 1.5. Arrays of other descriptor
+    kinds are left alone. The runtime takes the decorations out again on a device without shaderSampledImageArrayNonUniformIndexing (vka_spvpatch.c
+    vka_spv_drop_nonuniform). → number of reads marked"""
+    sampled_kinds = (VK_SAMPLER, VK_COMBINED, VK_SAMPLED_IMAGE)
+    arrays = {}   # variable id -> number of array levels in front of its element
+    for r in m.resources():
+        if r['desc'] not in sampled_kinds: continue
+        _, t = m.pointee(m.vars[r['id']][0]); levels = 0
+        while m.op(t) in (OP_TYPE_ARRAY, OP_TYPE_RUNTIME_ARRAY): levels += 1; t = m.types[t][2]
+        if levels: arrays[r['id']] = levels
+    if not arrays: return 0
+    stable_ptr = set(stable_storage)
+    for v, (ptr, sc) in m.vars.items():
+        if sc == SC_PUSH_CONSTANT: stable_ptr.add(v)
+        elif sc == SC_UNIFORM:
+            _, t = m.pointee(ptr); t, _n = m.strip_arrays(t)
+            if DEC_BUFFER_BLOCK not in m.decos.get(t, {}): stable_ptr.add(v)
+    glsl = {x[1] for x in m.ins if x[0] & 0xffff == OP_EXT_INST_IMPORT and string_at(x, 2)[0] == 'GLSL.std.450'}
+    uni = set(m.consts)
+    pure = set(range(77, 84)) | set(range(109, 125)) | set(range(126, 153)) | set(range(154, 206))
+    chains = (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN)
+    sites, derive = [], {}   # derive: pointer or resource value -> values made from it
+    for x in m.ins:
+        op = x[0] & 0xffff
+        if 41 <= op <= 52: uni.add(x[2])   # constants, composites of them, specialization constants
+        elif op in chains:
+            base, idx = x[3], x[4:]
+            if base in stable_ptr and all(i in uni for i in idx): stable_ptr.add(x[2])
+            derive.setdefault(base, []).append(x[2])
+            lv = arrays.get(base)
+            if lv and any(i not in uni for i in idx[:lv]): sites.append((x[2], [i for i in idx[:lv] if i not in uni]))
+        elif op == OP_LOAD and len(x) >= 4:
+            if x[3] in stable_ptr: uni.add(x[2])
+            derive.setdefault(x[3], []).append(x[2])
+        elif op in (OP_SAMPLED_IMAGE, OP_IMAGE):
+            derive.setdefault(x[3], []).append(x[2])
+            if op == OP_SAMPLED_IMAGE: derive.setdefault(x[4], []).append(x[2])
+        elif op == OP_EXT_INST:
+            if x[3] in glsl and all(i in uni for i in x[5:]): uni.add(x[2])
+        elif op in pure and len(x) >= 4:
+            if op == OP_COPY_OBJECT: derive.setdefault(x[3], []).append(x[2])
+            ids = x[3:4] if op in (OP_COMPOSITE_EXTRACT, 79) else x[3:]   # literals after the composite (extract) are not ids; a shuffle's two vectors are 3 and 4
+            if op == 79: ids = x[3:5]
+            if op == OP_COMPOSITE_INSERT: ids = x[3:5]
+            if all(i in uni for i in ids): uni.add(x[2])
+    if not sites: return 0
+    marked, seen = set(), set()
+    for chain, idx in sites:
+        marked.update(idx)
+        todo = [chain]
+        while todo:
+            v = todo.pop()
+            if v in seen: continue
+            seen.add(v); marked.add(v); todo.extend(derive.get(v, ()))
+    marked = sorted(v for v in marked if DEC_NON_UNIFORM not in m.decos.get(v, {}))
+    if not marked: return 0
+    at = max((k for k, y in enumerate(m.ins) if y[0] & 0xffff in (OP_DECORATE, OP_MEMBER_DECORATE)), default=None)
+    if at is None: at = next(k for k, y in enumerate(m.ins) if 19 <= y[0] & 0xffff <= 39 or y[0] & 0xffff in (OP_CONSTANT, OP_VARIABLE)) - 1
+    m.ins[at + 1:at + 1] = [[3 << 16 | OP_DECORATE, v, DEC_NON_UNIFORM] for v in marked]
+    capat = max(k for k, y in enumerate(m.ins) if y[0] & 0xffff == OP_CAPABILITY)
+    add = [[2 << 16 | OP_CAPABILITY, c] for c in (CAP_SHADER_NON_UNIFORM, CAP_SAMPLED_ARRAY_NU) if c not in m.caps]
+    if m.header[1] < 0x10500 and NU_EXT not in m.exts:
+        s = lit_string(NU_EXT); add.append([(1 + len(s)) << 16 | OP_EXTENSION, *s])
+    m.ins[capat + 1:capat + 1] = add
+    m.index()
+    return len(sites)
+
+
+def unit_scale_calls(m):
+    """For a compute shader: each call of the translator's render-scale helpers (texel fetch scale, size unscale) made a copy of its first argument, and the helpers
+    no longer called taken out. A helper starts by reading its scale from the support buffer and returning the argument as it is when that scale is 1.0; a dispatch's
+    support buffer always holds 1.0 (vka_bind.c), the resolution scale only writes the draw stages' copies (vka_draw.c rs_support), so in compute every call returns
+    its argument. The calls cost the driver's compiler, not the GPU: a shader with thousands of scaled fetches makes thousands of inlined branches, compile time and
+    compiler memory the phone pays at load. Recognised by the helper's first block only: a float loaded through support_buffer (or its absolute value) compared equal to
+    1.0, branching to a block that is just the return of the first parameter, whose type is the function's. → calls replaced"""
+    sb = next((v for v in m.vars if m.names.get(v) == 'support_buffer'), None)
+    if sb is None: return 0
+    one = {i for i, (t, v) in m.consts.items() if v == [0x3F800000] and m.op(t) == OP_TYPE_FLOAT}
+    if not one: return 0
+    glsl = {x[1] for x in m.ins if x[0] & 0xffff == OP_EXT_INST_IMPORT and string_at(x, 2)[0] == 'GLSL.std.450'}
+    root, defs, helpers = {}, {}, set()
+    i, n = 0, len(m.ins)
+    while i < n:
+        x = m.ins[i]; op = x[0] & 0xffff
+        if op in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN): root[x[2]] = root.get(x[3], x[3])
+        if op != OP_FUNCTION or x[2] == m.entry_function(): i += 1; continue
+        fn, rty, a = x[2], x[1], i
+        e = next(k for k in range(i, n) if m.ins[k][0] & 0xffff == OP_FUNCTION_END)
+        body = m.ins[i + 1:e]
+        params = [y for y in body if y[0] & 0xffff == OP_FUNCTION_PARAMETER]
+        labels = {y[1]: k for k, y in enumerate(body) if y[0] & 0xffff == OP_LABEL}
+        if params and params[0][1] == rty and labels:
+            first = next(k for k, y in enumerate(body) if y[0] & 0xffff == OP_LABEL)
+            cond_of = {}
+            for y in body[first + 1:]:
+                o = y[0] & 0xffff
+                if o in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN): root[y[2]] = root.get(y[3], y[3])
+                if len(y) > 3 and o not in (OP_STORE, OP_BRANCH_CONDITIONAL, OP_SELECTION_MERGE): defs[y[2]] = y
+                if o == OP_BRANCH_CONDITIONAL: cond_of = {y[1]: y[2]}; break
+                if o in (OP_BRANCH, OP_RETURN, OP_RETURN_VALUE, OP_SWITCH, OP_KILL): break
+            def scale_load(v):   # a float read through support_buffer, possibly through FAbs
+                y = defs.get(v)
+                if y and y[0] & 0xffff == OP_EXT_INST and y[3] in glsl and y[4] == 4: y = defs.get(y[5])   # FAbs
+                return bool(y) and y[0] & 0xffff == OP_LOAD and root.get(y[3], y[3]) == sb and m.op(y[1]) == OP_TYPE_FLOAT
+            for c, t in cond_of.items():
+                y = defs.get(c)
+                if not y or y[0] & 0xffff != OP_FORD_EQUAL: continue
+                a_, b_ = y[3], y[4]
+                if not ((a_ in one and scale_load(b_)) or (b_ in one and scale_load(a_))): continue
+                k = labels.get(t)
+                if k is not None and k + 1 < len(body) and body[k + 1][0] & 0xffff == OP_RETURN_VALUE and body[k + 1][1] == params[0][2]: helpers.add(fn)
+        i = e + 1
+    if not helpers: return 0
+    calls = 0
+    for k, x in enumerate(m.ins):
+        if x[0] & 0xffff == OP_FUNCTION_CALL and x[3] in helpers and len(x) >= 5:
+            m.ins[k] = [4 << 16 | OP_COPY_OBJECT, x[1], x[2], x[4]]; calls += 1
+    called = {x[3] for x in m.ins if x[0] & 0xffff == OP_FUNCTION_CALL}
+    gone, out, skip = set(), [], False
+    for x in m.ins:   # the helpers nothing calls now, with every id they defined
+        op = x[0] & 0xffff
+        if op == OP_FUNCTION and x[2] in helpers and x[2] not in called: skip = True
+        if skip:
+            if len(x) > 2 and op not in (OP_STORE, OP_BRANCH, OP_BRANCH_CONDITIONAL, OP_SELECTION_MERGE, OP_LOOP_MERGE, OP_RETURN_VALUE): gone.add(x[2] if op != OP_LABEL else x[1])
+            if op == OP_LABEL: gone.add(x[1])
+            if op == OP_FUNCTION_END: skip = False
+            continue
+        out.append(x)
+    m.ins = [x for x in out if not (x[0] & 0xffff in (OP_NAME, OP_DECORATE, 6) and x[1] in gone)]   # 6: OpMemberName
+    m.index()
+    return calls
+
+
 def strip_unused_caps(m):
     """Capabilities the translator declares in every module whatever it uses (its host answers say the device has them), dropped where nothing needs them, so a module asks the device
     only for what it uses: Float64 without a 64-bit float type (the phone has no shaderFloat64; a shader that used doubles was already lowered, Program.cs softfloat64), fragment shader
@@ -728,7 +877,7 @@ def buffer_textures_split(m):
 DEC_NON_UNIFORM, CAP_SHADER_NON_UNIFORM, CAP_SAMPLED_IMAGE_ARRAY_NU, CAP_STORAGE_IMAGE_ARRAY_NU = 5300, 5301, 5307, 5309
 
 
-def nonuniform_arrays(m):
+def nonuniform_arrays(m, storage_only=False):
     """A texture, image or sampler taken from a descriptor array at an index that is not a constant is marked NonUniform (the access chain, its load and what the load becomes:
     OpCopyObject, OpImage, OpSampledImage), with the capabilities and, before SPIR-V 1.5, SPV_EXT_descriptor_indexing. The translator marks them only when its host says it
     indexes non-uniformly (Ryujinx MarkNonUniform, QueryHostSupportsShaderNonUniformIndexing), which Program.cs leaves at the Metal default, no. Vulkan reads an unmarked index
@@ -740,6 +889,7 @@ def nonuniform_arrays(m):
         if sc != SC_UNIFORM_CONSTANT: continue
         t = m.pointee(ptr)[1]
         el, _ = m.strip_arrays(t)
+        if storage_only and not (m.op(el) == OP_TYPE_IMAGE and m.types[el][7] == 2): continue   # sampled arrays: mark_nonuniform, which leaves uniform indices alone
         if m.op(t) in (OP_TYPE_ARRAY, OP_TYPE_RUNTIME_ARRAY) and m.op(el) in descs: arrays.add(vid)
     marked = set()
     for x in m.ins:

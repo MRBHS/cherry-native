@@ -1,0 +1,28 @@
+; Masked colour clear (vka_exec.c color_masked): the push constant's colour (offset 32, after rot.vert's 24 bytes) as output 0. GLSL equivalent:
+;   layout(push_constant) uniform P { layout(offset = 32) uvec4 c; }; layout(location = 0) out uvec4 o; void main() { o = c; }
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main" %o
+               OpExecutionMode %main OriginUpperLeft
+               OpDecorate %o Location 0
+               OpDecorate %P Block
+               OpMemberDecorate %P 0 Offset 32
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %comp = OpTypeInt 32 0
+       %vec4 = OpTypeVector %comp 4
+      %ptr_o = OpTypePointer Output %vec4
+          %o = OpVariable %ptr_o Output
+          %P = OpTypeStruct %vec4
+      %ptr_P = OpTypePointer PushConstant %P
+         %pc = OpVariable %ptr_P PushConstant
+        %int = OpTypeInt 32 1
+      %int_0 = OpConstant %int 0
+     %ptr_c4 = OpTypePointer PushConstant %vec4
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+          %a = OpAccessChain %ptr_c4 %pc %int_0
+          %v = OpLoad %vec4 %a
+               OpStore %o %v
+               OpReturn
+               OpFunctionEnd

@@ -35,7 +35,7 @@ maac *maac_new(int *rate, int *ch, const uint8_t *asc_in, int an) {
     maac *m = calloc(1, sizeof *m); if (!m) { AMediaCodec_stop(c); AMediaCodec_delete(c); return NULL; }
     m->c = c; m->ch = m->och = *ch; m->rate = *rate; m->enc = 2;
     char *name = NULL; AMediaCodec_getName(c, &name);
-    LOG("[movie] AAC: %s, %d channels %d Hz, AudioSpecificConfig %d bytes (object type %d)", name ? name : "AMediaCodec", *ch, *rate, an, asc[0] >> 3);
+    LOGQ(codec, "[movie] AAC: %s, %d channels %d Hz, AudioSpecificConfig %d bytes (object type %d)", name ? name : "AMediaCodec", *ch, *rate, an, asc[0] >> 3);
     if (name) AMediaCodec_releaseName(c, name);
     return m;
 }
@@ -61,7 +61,7 @@ static void drain(maac *m, int64_t wait_us) {
             if (AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &v) && v > 0 && v <= RS_MAXCH) m->och = v;
             if (AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_PCM_ENCODING, &v)) m->enc = v == 4 ? 4 : 2;
             if (AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_SAMPLE_RATE, &v) && v != m->rate && !m->red++) LOG("[RED] movie: the AAC decoder outputs %d Hz for a %d Hz track (SBR); played as it comes", v, m->rate);
-            if (m->och != m->ch) LOG("[movie] AAC: the decoder outputs %d channels for a %d-channel track: mapped", m->och, m->ch);
+            if (m->och != m->ch) LOGQ(codec, "[movie] AAC: the decoder outputs %d channels for a %d-channel track: mapped", m->och, m->ch);
             AMediaFormat_delete(f); continue;
         }
         if (i == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) continue;

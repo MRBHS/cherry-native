@@ -7,7 +7,14 @@
 #include <unistd.h>
 void hlecount_flush(void); void dm_rec_finish(void);
 static void shutdown_late(void *unused) { (void)unused; LOG("[RED] graceful exit not done in 1.5 seconds, exiting at once"); _exit(0); }
-static void on_sigterm(void *unused) { (void)unused; dm_host_shutdown("SIGTERM"); }
+static void on_sigterm(void *unused) {
+    (void)unused;
+#ifdef __ANDROID__
+    extern void vka_pso_clean_exit(void) __attribute__((weak));
+    if (vka_pso_clean_exit) vka_pso_clean_exit();
+#endif
+    dm_host_shutdown("SIGTERM");
+}
 void dm_host_shutdown(const char *why) {
     static _Atomic int once; if (atomic_exchange(&once, 1)) return;
     uint64_t t0 = now_ns(); LOG("received %s: graceful exit", why);

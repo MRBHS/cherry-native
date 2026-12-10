@@ -94,6 +94,17 @@ int main(void) {
     check(!atomic_load(&g_coupled) && access(mark, F_OK) != 0 && pn_as_ratio() >= P_LO && pn_as_ratio() <= 1.0, what);
     rmdir(dir);
 
+    // a step that varies (the elapsed-time frame step): 45 frames a second of 1/45 s are the full pace
+    pn_as_reset(); g_t0 = mono_ns(); g_shown = 0;
+    for (int f = 0; f < 500; f++) {
+        uint64_t want = (uint64_t)((mono_ns() - g_t0) / 1e9 * 45);
+        while (g_shown < want) { pn_as_frame_step(mono_ns(), 1000000000ull / 45); g_shown++; }
+        int16_t buf[2048] = {0}; pn_audio_follow(0, buf, 240, 1024);
+        struct timespec ts = {0, 5000000}; nanosleep(&ts, 0);
+    }
+    snprintf(what, sizeof what, "45 fps with the game stepping 1/45 s a frame: pace %.3f, not a slow game", g_qs);
+    check(fabs(g_qs - 1) < 0.02, what);
+
     printf("%s\n", g_fail ? "FAILED" : "all passed");
     return g_fail != 0;
 }

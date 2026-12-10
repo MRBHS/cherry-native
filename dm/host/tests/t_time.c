@@ -1,11 +1,49 @@
 // Clock snapshot arithmetic (hle_time.c, from PR #36): CalculateSpanBetween and CalculateStandardUserSystemClockDifferenceByUser looked up by their mangled names in the real swforce
 // registrations, run on both host snapshot entries and on edited copies; the C library's local-time functions, UTC as on a Switch, against nn::time's local conversion (issue #2784)
+#include "../hle.h"
+#include <sched.h>
+#include <sys/wait.h>
+#ifndef CLOCK_BOOTTIME
+#define CLOCK_BOOTTIME ((clockid_t)100)
+#endif
+static int64_t test_boot, test_wall, test_mono = 37;
+static _Atomic unsigned boot_reads, wall_reads;
+static uint64_t test_clock_ns(clockid_t clock) {
+    if (clock == CLOCK_BOOTTIME) { ++boot_reads; return test_boot * 1000000000ull; }
+    if (clock != CLOCK_MONOTONIC) abort();
+    return test_mono * 1000000000ull + 123;
+}
+static int test_clock_gettime(clockid_t clock, struct timespec *ts) {
+    if (clock == CLOCK_REALTIME) { ++wall_reads; *ts = (struct timespec){test_wall, 456}; }
+    else if (clock == CLOCK_MONOTONIC) *ts = (struct timespec){test_mono, 123};
+    else abort();
+    return 0;
+}
+// Hold a checkpoint inside fsync while the guest exercises its clock hooks.
+static _Atomic int hold_sync, at_sync;
+static int sync_notice = -1;
+static int test_fsync(int fd) {
+    int n = atomic_fetch_add(&at_sync, 1) + 1;
+    if (sync_notice >= 0 && n == 4) {
+        // Both recovery renames are visible. The second directory sync is still pending.
+        if (write(sync_notice, "x", 1) != 1) abort();
+        for (;;) pause();
+    }
+    while (atomic_load(&hold_sync)) sched_yield();
+    return fsync(fd);
+}
+#define fsync test_fsync
+#define plat_clock_ns test_clock_ns
+#define clock_gettime test_clock_gettime
 #include "../hle_time.c"
+#undef fsync
+#undef clock_gettime
+#undef plat_clock_ns
 #include "../hle_net.c"   // DM_ONLINE: nifm proxy setting and nsd name resolution
 #include <mach-o/getsect.h>
 
 void dm_guest_sleep_ns(int64_t ns) { (void)ns; }   // hle_net.c (socket Poll) links these
-uint64_t guest_ns(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC); }
+uint64_t guest_ns(void) { return test_clock_ns(CLOCK_MONOTONIC); }
 static int checks, fails;
 extern const struct mach_header_64 _mh_execute_header;
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL: %s\n", msg); } } while (0)
@@ -50,7 +88,211 @@ void *guest_sym(const char *name) {
 }
 static void put64(uint8_t *s, int off, int64_t v) { memcpy(s + off, &v, 8); }
 static int64_t get64(const uint8_t *s, int off) { int64_t v; memcpy(&v, s + off, 8); return v; }
+
+static _Atomic int start_readers;
+static void *first_point(void *out) {
+    while (!atomic_load(&start_readers)) sched_yield();
+    h_time_SteadyNow(out);
+    return NULL;
+}
+
+static void finish_checkpoint(void) {
+    atomic_store(&hold_sync, 0);
+    for (;;) {
+        pthread_mutex_lock(&steady_mu);
+        int busy = writing;
+        pthread_mutex_unlock(&steady_mu);
+        if (!busy) return;
+        sched_yield();
+    }
+}
+
+enum ClockReaders { SERIAL, CONCURRENT, INTERRUPT_WRITE };
+typedef struct { uint8_t initial[24], first[0xd0], last[0xd0]; int checks, fails; } ClockRun;
+// Each child starts with cold clock caches. Only the anchor survives the process.
+static ClockRun clock_run(const char *id, int64_t boot, int64_t wall, int64_t sleep, int64_t wall_step,
+                          int legacy, enum ClockReaders readers) {
+    int pipefd[2], status;
+    ClockRun run = {0};
+    if (pipe(pipefd) < 0) abort();
+    pid_t pid = fork();
+    if (pid < 0) abort();
+    if (!pid) {
+        close(pipefd[0]);
+        alarm(10);
+        atomic_store(&hold_sync, 1);
+        checks = fails = 0;
+        test_boot = boot; test_wall = wall;
+        setenv("NX_BOOT_ID", id, 1);
+        if (legacy) setenv("DM_STEADY_LEGACY", "1", 1); else unsetenv("DM_STEADY_LEGACY");
+        Result (*point)(uint8_t *) = hook("_ZN2nn4time19StandardSteadyClock19GetCurrentTimePointEPNS0_20SteadyClockTimePointE");
+        Result (*free_point)(uint8_t *) = hook("_ZN2nn4time38GetStandardSteadyClockCurrentTimePointEPNS0_20SteadyClockTimePointE");
+        uint8_t initial[24];
+        if (readers == CONCURRENT) {
+            pthread_t threads[8]; uint8_t points[8][24];
+            for (int i = 0; i < 8; ++i) if (pthread_create(&threads[i], NULL, first_point, points[i])) abort();
+            atomic_store(&start_readers, 1);
+            for (int i = 0; i < 8; ++i) pthread_join(threads[i], NULL);
+            for (int i = 1; i < 8; ++i) CHECK(!memcmp(points[0], points[i], 24), "concurrent first reads agree");
+            memcpy(initial, points[0], sizeof initial);
+        }
+        unsigned before_boot = boot_reads, before_wall = wall_reads;
+        h_time_Snapshot(run.first);
+        if (readers == CONCURRENT) CHECK(!memcmp(initial, run.first + 0x90, sizeof initial), "concurrent initialization and subsequent snapshot agree");
+        CHECK(boot_reads == before_boot + !legacy && wall_reads == before_wall + 1, "one clock pair per snapshot including its context");
+        uint8_t tp[24];
+        CHECK(point && point(tp) == RES_OK && !memcmp(tp, run.first + 0x90, 24), "member point matches snapshot");
+        if (readers != SERIAL) {
+            while (!atomic_load(&at_sync)) sched_yield();
+            CHECK(point(tp) == RES_OK && !memcmp(tp, run.first + 0x90, 24), "guest clock returns while checkpoint fsync is stalled");
+        }
+        memcpy(run.initial, tp, sizeof run.initial);
+        if (readers != INTERRUPT_WRITE) finish_checkpoint();
+        h_time_Snapshot(run.first);
+        CHECK(!memcmp(run.first + 16, run.first + 0x98, 16), "user context follows the published steady source");
+        int64_t net = -1;
+        CHECK(h_time_NetNow(&net) == RES_FAIL && net == -1 && !memcmp(run.first, run.first + 0x20, 0x20) &&
+              get64(run.first, 0x40) == get64(run.first, 0x48), "offline snapshot carries the user clock in its network fields");
+        setenv("DM_STEADY_LEGACY", legacy ? "0" : "1", 1);  // takes effect at restart
+        test_boot += sleep; test_wall += sleep + wall_step;
+        h_time_Snapshot(run.last);
+        if (readers != INTERRUPT_WRITE) finish_checkpoint();
+        h_time_Snapshot(run.last);
+        CHECK(free_point && free_point(tp) == RES_OK && !memcmp(tp, run.last + 0x90, 24), "free point matches snapshot");
+        int64_t frame[2];
+        CHECK(h_time_MonoTimespec(frame) == 0 && frame[0] == test_mono && frame[1] == 123, "frame timespec uses awake time");
+        run.checks = checks; run.fails = fails;
+        _exit(write(pipefd[1], &run, sizeof run) == sizeof run ? 0 : 1);
+    }
+    close(pipefd[1]);
+    ssize_t n = read(pipefd[0], &run, sizeof run);
+    close(pipefd[0]);
+    if (waitpid(pid, &status, 0) != pid) abort();
+    CHECK(n == sizeof run && WIFEXITED(status) && !WEXITSTATUS(status), "clock process completed");
+    checks += run.checks; fails += run.fails;
+    return run;
+}
+
+static void check_pending_reservation(const ClockRun *committed) {
+    int notice[2], status;
+    if (pipe(notice)) abort();
+    pid_t writer = fork();
+    if (writer < 0) abort();
+    if (!writer) {
+        close(notice[0]);
+        sync_notice = notice[1];
+        alarm(10);
+        setenv("NX_BOOT_ID", "boot-f", 1);
+        test_boot = 200; test_wall = 278;
+        uint8_t point[24];
+        h_time_SteadyNow(point);
+        for (;;) pause();
+    }
+    close(notice[1]);
+    char byte;
+    if (read(notice[0], &byte, 1) != 1) abort();
+    close(notice[0]);
+    ClockRun reader = clock_run("boot-f", 200, 278, 0, 0, 0, SERIAL);
+    CHECK(!same_source(committed->first, reader.first, 0x90) &&
+          get64(reader.first, 0x90) == get64(committed->first, 0x90) + 198,
+          "a cold reader cannot spend a reservation whose second directory sync is stalled");
+    if (kill(writer, SIGKILL) || waitpid(writer, &status, 0) != writer || !WIFSIGNALED(status)) abort();
+}
+
+static void check_steady_clock(void) {
+    char dir[] = "/tmp/t_time.XXXXXX", path[128];
+    if (!mkdtemp(dir)) abort();
+    snprintf(path, sizeof path, "%s/steady-clock", dir);
+    setenv("NX_STEADY_DIR", dir, 1);
+    unsetenv("DM_TIME"); unsetenv("DM_TIME_OFFSET"); unsetenv("DM_FIXED_TIME"); unsetenv("DM_ONLINE");
+    ClockRun a = clock_run("boot-a", 100, 1000, 3600, 0, 0, CONCURRENT);
+    CHECK(get64(a.first, 0x90) == 100 && get64(a.last, 0x90) == 3700, "missing anchor and an hour of deep sleep");
+    CHECK(get64(a.first, 0x40) == 1000 && get64(a.last, 0x40) == 4600 &&
+          get64(a.first, 0) == get64(a.last, 0), "sleep advances user and steady together");
+
+    ClockRun b = clock_run("boot-b", 7, 4900, 15, -500, 0, CONCURRENT);
+    int64_t span;
+    CHECK(get64(b.first, 0x90) == 4000 && get64(b.last, 0x90) == 4015, "reboot bridges wall time, a wall adjustment during play leaves steady running");
+    CHECK(h_time_SpanBetween(&span, a.last, b.first) == 1 && span == 300000000000LL, "CalculateSpanBetween across boots");
+
+    setenv("DM_TIME_OFFSET", "5000", 1);
+    ClockRun same = clock_run("boot-b", 25, 2000, 56, 0, 0, SERIAL);
+    CHECK(get64(same.first, 0x90) == 4018 && get64(same.first, 0x40) == 7000, "relaunch reuses offset despite wall rollback and user override");
+    unsetenv("DM_TIME_OFFSET");
+    FILE *f = fopen(path, "rb"); SteadyAnchor saved;
+    if (!f || fread(&saved, sizeof saved, 1, f) != 1 || fclose(f)) abort();
+    CHECK(saved.wall == 2056 && saved.steady == get64(same.last, 0x90), "checkpoint uses raw wall time despite the user offset");
+    ClockRun c = clock_run("boot-c", 3, 2000, 59, 0, 0, SERIAL);
+    CHECK(get64(c.first, 0x90) == saved.through && same_source(c.first, same.last, 0x90),
+          "unchanged or earlier wall time across reboot covers every reserved second");
+    ClockRun d = clock_run("boot-d", 9, 100, 20, 0, 0, SERIAL);
+    CHECK(get64(d.first, 0x90) == get64(c.last, 0x90) + 59 && same_source(d.first, c.last, 0x90),
+          "backward wall across a reboot covers the prior minute");
+    ClockRun legacy = clock_run("boot-d", 50, 200, 70, 0, 1, SERIAL);
+    CHECK(get64(legacy.first, 0x90) == 37 && get64(legacy.last, 0x90) == 37 &&
+          !same_source(d.last, legacy.first, 0x90), "legacy awake time has its own source");
+    setenv("DM_FIXED_TIME", "444", 1);
+    ClockRun fixed = clock_run("boot-d", 130, 300, 10, 0, 0, SERIAL);
+    CHECK(get64(fixed.first, 0x90) == get64(d.first, 0x90) + 121 && get64(fixed.last, 0x40) == 444,
+          "legacy left the anchor intact and fixed time affects only user time");
+    unsetenv("DM_FIXED_TIME");
+    setenv("TZ", "UTC", 1); setenv("DM_TIME", "2000-01-01T00:00:00", 1);
+    ClockRun custom = clock_run("boot-d", 150, 350, 60, 0, 0, SERIAL);
+    CHECK(get64(custom.first, 0x40) == 946684800 && get64(custom.last, 0x40) == 946684800 &&
+          get64(custom.last, 0x90) - get64(custom.first, 0x90) == 60, "custom user clock still follows awake time");
+    unsetenv("DM_TIME");
+
+    char backup[128];
+    snprintf(backup, sizeof backup, "%s/steady-clock.bak", dir);
+    if (truncate(path, 8)) abort();
+    a = clock_run("boot-e", 4, 100, 0, 0, 0, SERIAL);
+    CHECK(!memcmp(a.initial + 8, custom.last + 0x98, 16), "reboot can return the backed-up ceiling before the repair syncs");
+    CHECK(same_source(custom.last, a.first, 0x90) && get64(a.first, 0x90) >= get64(custom.last, 0x90),
+          "truncated primary recovers the source and reboot floor from the backup");
+    if (truncate(backup, 8)) abort();
+    b = clock_run("boot-f", 2, 80, 0, 0, 0, SERIAL);
+    CHECK(same_source(a.last, b.first, 0x90) && get64(b.first, 0x90) >= get64(a.last, 0x90),
+          "truncated backup recovers from the primary");
+
+    if (truncate(path, 8)) abort();
+    int held = open(dir, O_RDONLY | O_DIRECTORY);
+    if (held < 0 || flock(held, LOCK_EX | LOCK_NB)) abort();
+    ClockRun busy = clock_run("boot-f", 2, 80, 150, 0, 0, SERIAL);
+    CHECK(!memcmp(busy.first + 0x90, b.first + 0x90, 24), "cold read uses the committed point while the directory is locked");
+    CHECK(!same_source(busy.first, busy.last, 0x90) && get64(busy.last, 0x90) == get64(busy.first, 0x90) + 150,
+          "past the durable reservation a contended clock keeps ticking under a private source");
+    close(held);
+    ClockRun interrupted = clock_run("boot-f", 2, 80, 200, 0, 0, INTERRUPT_WRITE);
+    CHECK(same_source(b.first, interrupted.first, 0x90) && !same_source(interrupted.first, interrupted.last, 0x90),
+          "process death during fsync cannot publish an uncovered point under the shared source");
+    check_pending_reservation(&b);
+    c = clock_run("boot-g", 1, 70, 0, 0, 0, SERIAL);
+    CHECK(!same_source(interrupted.last, c.first, 0x90) && !same_source(busy.last, c.first, 0x90), "reboot cannot reuse an uncheckpointed source");
+    f = fopen(path, "r+b");
+    if (!f || fputc('!', f) == EOF || fclose(f) || truncate(backup, 8)) abort();
+    a = clock_run("boot-h", 8, 60, -4, 0, 0, SERIAL);
+    CHECK(!same_source(c.last, a.first, 0x90) && get64(a.first, 0x90) == 8,
+          "two damaged records start a new clock at boot time");
+    CHECK(get64(a.last, 0x90) == 8, "a lower clock sample preserves the in-process high-water mark");
+    char ready[128];
+    snprintf(ready, sizeof ready, "%s/steady-clock.ready", dir);
+    if (unlink(backup) || unlink(ready)) abort();
+    SteadyAnchor v1 = { .boot_id = "older-boot", .steady = 1300, .wall = 700, .through = 1359, .version = 1 };
+    v1.checksum = anchor_checksum(&v1);
+    f = fopen(path, "wb");
+    if (!f || fwrite(&v1, offsetof(SteadyAnchor, source), 1, f) != 1 || fclose(f)) abort();
+    b = clock_run("boot-i", 3, 600, 0, 0, 0, SERIAL);
+    CHECK(get64(b.first, 0x90) == v1.through && memcmp(b.initial + 8, "dmhost-steady-01", 16) &&
+          !memcmp(b.initial + 8, b.first + 0x98, 16), "version 1 keeps its reboot floor and migrates the untracked source ID");
+    if (unlink(path) || unlink(backup) || unlink(ready) || rmdir(dir)) abort();
+    a = clock_run("boot-i", 30, 600, 10, 0, 0, SERIAL);
+    CHECK(get64(a.last, 0x90) == 40 && same_source(a.first, a.last, 0x90), "unavailable storage still counts sleep");
+    b = clock_run("boot-j", 1, 500, 0, 0, 0, SERIAL);
+    CHECK(!same_source(a.last, b.first, 0x90), "unavailable storage gives a cold process a distinct source");
+    unsetenv("NX_STEADY_DIR");
+}
 int main(void) {
+    check_steady_clock();
     Result (*snap)(uint8_t *) = hook("_ZN2nn4time13ClockSnapshot29CreateWithStandardSystemClockEPS1_");
     Result (*adj_snap)(uint8_t *) = hook("_ZN2nn4time13ClockSnapshot31CreateWithAdjustableSystemClockEPS1_");
     unsigned (*span)(int64_t *, const uint8_t *, const uint8_t *) = hook("_ZN2nn4time20CalculateSpanBetweenEPNS_8TimeSpanERKNS0_13ClockSnapshotES5_");

@@ -2,9 +2,6 @@
 // before use, check the write generation of the covered pages and re-upload if newer than at upload time. NVN semantics: a texture descriptor points to pool memory, and the GPU reads the current content every time
 // (measured: the game writes streamed assets into texture storage that is still being sampled, without re-registering).
 // Signal handler constraint: the page-fault path uses only atomic operations and mprotect, no allocation, no locks.
-#include <sys/syscall.h>
-#include <unistd.h>
-#include <time.h>
 #include "nvn_dirty.h"
 #include "../../host/dm.h"
 #include <stdatomic.h>
@@ -42,7 +39,7 @@ enum { BLK_SHIFT = 10, BLK = 1 << BLK_SHIFT, NBLK = 256, MAX_RANGE = BLK * NBLK 
 // it was in no pool) could not see a write made in between: the old pool's pages were made writable when it was destroyed, and the game wrote the next pool's data into them
 // without a fault. A stamp older than born therefore counts as written (nvn_dirty_since_span, nvn_dirty_bounds_since). Atomic: a reader through a kept handle may read it while
 // the slot is registered again; it then sees either value, and the next check, after the release store of live, sees the new one
-typedef struct { uintptr_t base, end, mem; _Atomic uint8_t *state; _Atomic uint64_t *gen; uint8_t *ever; _Atomic uint8_t *bnd; size_t cap; _Atomic int live, red; _Atomic uint64_t born; } range_t;   // red: a write protection in it failed (logged once)
+typedef struct { uintptr_t base, end, mem; _Atomic uint8_t *state; _Atomic uint64_t *gen; uint8_t *ever; size_t cap; _Atomic int live, red; _Atomic uint64_t born; } range_t;   // red: a write protection in it failed (logged once)
 static _Atomic(range_t *) g_blk[NBLK];
 static inline range_t *rg(int i) { return &atomic_load_explicit(&g_blk[i >> BLK_SHIFT], memory_order_acquire)[i & (BLK - 1)]; }
 static _Atomic int g_nr;
@@ -61,6 +58,10 @@ static _Atomic int g_live, g_live_peak;   // number of registered pools and peak
 void nvn_dirty_stat(int *live, int *peak, int *cap) { *live = atomic_load(&g_live); *peak = atomic_load(&g_live_peak); *cap = MAX_RANGE; }
 static _Atomic int g_overflow_logged;
 static pthread_mutex_t g_slot_mu = PTHREAD_MUTEX_INITIALIZER;   // Pool creation, retirement and protection serialize descriptor lifetime; the page-fault path does not touch this mutex
+#if defined(__ANDROID__)
+static uintptr_t g_untracked_lo, g_untracked_hi;   // a give-back of an untracked range, under g_slot_mu
+static pthread_cond_t g_untracked_cv = PTHREAD_COND_INITIALIZER;
+#endif
 static _Atomic uint64_t g_mp_calls, g_mp_pages, g_mp_ticks;   // This module's mprotect: call count, pages covered, time spent (mach timebase, safe in the page-fault path too)
 // Failed mprotect calls: counted, with the last one's errno, address, length and protection (nvn_dirty_mp_fail, nvn_dirty_debug). A page's state follows what mprotect did, not
 // what was asked: a protection that failed leaves the page NONE (writable) and GEN_UNPROT, an unprotection that failed leaves it PROT. Until 2026-11-09 a failure was only counted
@@ -172,44 +173,13 @@ static void release_pages(range_t *r, uintptr_t p, uintptr_t q, _Atomic uint64_t
 // the host, Java could not start a thread. A whole run is one protection call's stretch (one texture's pages, nvn_dirty_protect), so releasing it splits nothing; the
 // cap bounds what a write next to many textures stamps. The textures over the run upload again at their next use, as the pages the game is overwriting would anyway
 static uintptr_t g_frun = 256;
-// EVOLVED: 286 item 7 — DM_TEX_WP_RUN=0|1 (read at the first registration; default 1): the run reaches the bounds of the protection the faulting page is in (one texture's
-// pages, as nvn_dirty_protect protected them: a mark at its first page and at the page after its last, bnd), not g_frun pages each way: a write into a 12 MiB texture
-// releases it at its first fault instead of one fault every 2 MiB. Signal-safe as before: atomic loads of arrays the range owns, no lock, no allocation (nvn_wprun.h).
-// The textures over the run are stamped written, the whole texture with it (its next use uploads it again). A hard bound of 64 MiB each way holds with no marks. 0: the 285 run
-#include "nvn_wprun.h"
-static int g_wprun = 0;   // (287 item 3: default 0, more faults than 285 on the phone)
-static _Atomic uint64_t g_wp_pages, g_wp_avoid;
 static void fault_run(range_t *r, uintptr_t *p, uintptr_t *q) {
-    size_t np = (r->end - r->base) >> g_shift;
-    wpr_run(r->state, g_wprun ? r->bnd : NULL, np, *p, g_wprun, g_frun, (uintptr_t)(64u << 20) >> g_shift, p, q);
+    size_t np = (r->end - r->base) >> g_shift; uintptr_t s = *p, e = *q;
+    while (s > 0 && *p - s < g_frun && atomic_load(&r->state[s - 1]) == PG_PROT) s--;
+    while (e + 1 < np && e - *q < g_frun && atomic_load(&r->state[e + 1]) == PG_PROT) e++;
+    *p = s; *q = e;
 }
-// EVOLVED: 285 item 15 — the write faults of tracked texture storage per window (g_faults is the run's total): count, time in the handler, the worst frame's burst and
-// the threads (up to 8 by TID). Signal-safe: atomics, clock_gettime and the gettid system call only
-static _Atomic uint64_t g_wp_n, g_wp_ns, g_wp_frame, g_wp_fworst; static _Atomic int g_wp_tid[8]; static _Atomic uint64_t g_wp_tn[8];
-void nvn_dirty_wp_frame(void) { uint64_t f = atomic_exchange(&g_wp_frame, 0); uint64_t w = atomic_load(&g_wp_fworst); while (f > w && !atomic_compare_exchange_weak(&g_wp_fworst, &w, f)) {} }
-void nvn_dirty_wp_take2(uint64_t *pages, uint64_t *avoided, int *on) { *pages = atomic_exchange(&g_wp_pages, 0); *avoided = atomic_exchange(&g_wp_avoid, 0); *on = g_wprun; }   // (286 item 7)
-void nvn_dirty_wp_take(uint64_t *n, uint64_t *ns, uint64_t *fworst, int *tid, uint64_t *tn) {
-    *n = atomic_exchange(&g_wp_n, 0); *ns = atomic_exchange(&g_wp_ns, 0); *fworst = atomic_exchange(&g_wp_fworst, 0);
-    for (int i = 0; i < 8; i++) { tid[i] = atomic_load(&g_wp_tid[i]); tn[i] = atomic_exchange(&g_wp_tn[i], 0); }
-}
-static int on_fault_(void *addr, int is_write, void *uc);
-extern int vka_diag_level __attribute__((weak));   // (288 part F: the handler's own time and threads at level 1)
 static int on_fault(void *addr, int is_write, void *uc) {
-    if (!(&vka_diag_level && vka_diag_level)) return on_fault_(addr, is_write, uc);
-    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
-    int ours = on_fault_(addr, is_write, uc);
-    if (ours) { clock_gettime(CLOCK_MONOTONIC, &t1); atomic_fetch_add(&g_wp_n, 1); atomic_fetch_add(&g_wp_frame, 1);
-        atomic_fetch_add(&g_wp_ns, (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000000ll + (t1.tv_nsec - t0.tv_nsec)));
-#ifdef SYS_gettid
-        int me = (int)syscall(SYS_gettid);
-#else
-        int me = 1;   // (no thread ID on this host: one bucket)
-#endif
-        for (int i = 0; i < 8; i++) { int v = atomic_load(&g_wp_tid[i]); if (v == me) { atomic_fetch_add(&g_wp_tn[i], 1); break; }
-            if (!v) { int z = 0; if (atomic_compare_exchange_strong(&g_wp_tid[i], &z, me) || atomic_load(&g_wp_tid[i]) == me) { atomic_fetch_add(&g_wp_tn[i], 1); break; } } } }
-    return ours;
-}
-static int on_fault_(void *addr, int is_write, void *uc) {
     (void)uc;
     if (!is_write) return 0;
     uintptr_t a = (uintptr_t)addr; int ours = 0, n = atomic_load(&g_nr);
@@ -219,7 +189,6 @@ static int on_fault_(void *addr, int is_write, void *uc) {
             if (atomic_load(&r->state[f]) == PG_PROT) {   // (a page this range never protected releases nothing around it)
                 if (g_bmask) block_bounds(r, &p, &q);
                 fault_run(r, &p, &q);
-                atomic_fetch_add(&g_wp_pages, q - p + 1); if (g_wprun) atomic_fetch_add(&g_wp_avoid, wpr_avoided(q - p + 1, g_frun));   // (286 item 7)
                 release_pages(r, p, q, &g_faults);   // (the faulting page among them, in one mprotect with its run)
             }
             ours |= release_page(r, f, &g_faults); } }   // its state now: NONE (released above or by another thread) claims it; still PROT tries the page alone
@@ -293,13 +262,17 @@ static void dirty_env(void) {
     e = getenv("DM_DIRTY_BLOCK_AT"); g_block_at = e ? strtoull(e, NULL, 0) : 8192;
     if (!g_block_at) g_bmask = g_bwant;
     e = getenv("DM_DIRTY_FAULT_RUN_KB"); { size_t kb2 = e ? strtoul(e, NULL, 0) : 1024; g_frun = (kb2 << 10) >> g_shift; }
-    e = getenv("DM_TEX_WP_RUN"); g_wprun = e && *e && atoi(e) != 0;   // (286 item 7)
 }
 void nvn_dirty_add_range(const void *mem, size_t size) {
     static pthread_once_t env_once = PTHREAD_ONCE_INIT;
     pthread_once(&env_once, dirty_env);   // before the range is published (the release store of live), so a fault in it sees the block settings
     atomic_fetch_add(&g_adds_total, 1);
     pthread_mutex_lock(&g_slot_mu);
+    uintptr_t base = (uintptr_t)mem & ~(g_pg - 1), end = ((uintptr_t)mem + size + g_pg - 1) & ~(g_pg - 1);
+#if defined(__ANDROID__)
+    while (g_untracked_hi && base < g_untracked_hi && g_untracked_lo < end)
+        pthread_cond_wait(&g_untracked_cv, &g_slot_mu);
+#endif
     int n = atomic_load(&g_nr);
     int slot = -1;
     for (int i = 0; i < n; i++) if (!live_at(i)) { slot = i; break; }
@@ -318,20 +291,19 @@ void nvn_dirty_add_range(const void *mem, size_t size) {
     atomic_fetch_add(&g_range_epoch, 1);   // odd while the registry changes: find_span's cached selections are dropped
     { int lv = atomic_fetch_add(&g_live, 1) + 1, pk = atomic_load(&g_live_peak); while (lv > pk && !atomic_compare_exchange_weak(&g_live_peak, &pk, lv)) {} }
     range_t *r = rg(slot);
-    uintptr_t base = (uintptr_t)mem & ~(g_pg - 1), end = ((uintptr_t)mem + size + g_pg - 1) & ~(g_pg - 1);
     size_t np = (end - base) >> g_shift;
     _Atomic uint8_t *state = r->state;
     _Atomic uint64_t *gen = r->gen;
-    uint8_t *ever = r->ever; _Atomic uint8_t *bnd = r->bnd;
+    uint8_t *ever = r->ever;
     if (r->cap < np) {
-        state = calloc(np, 1); gen = calloc(np, sizeof *gen); ever = calloc(np, 1); bnd = calloc(np, 1);
-        if (!state || !gen || !ever || !bnd) die("dirty-page table allocation failed (%zu pages)", np);
+        state = calloc(np, 1); gen = calloc(np, sizeof *gen); ever = calloc(np, 1);
+        if (!state || !gen || !ever) die("dirty-page table allocation failed (%zu pages)", np);
         // The old array is not freed: the signal handler may still have a very brief stale reader; leak = 9 bytes per page.
         r->cap = np;
     } else {
-        memset((void *)state, 0, np); memset((void *)gen, 0, np * sizeof *gen); memset(ever, 0, np); memset((void *)bnd, 0, np);
+        memset((void *)state, 0, np); memset((void *)gen, 0, np * sizeof *gen); memset(ever, 0, np);
     }
-    r->base = base; r->end = end; r->mem = (uintptr_t)mem; r->state = state; r->gen = gen; r->ever = ever; r->bnd = bnd; atomic_store(&r->red, 0);
+    r->base = base; r->end = end; r->mem = (uintptr_t)mem; r->state = state; r->gen = gen; r->ever = ever; atomic_store(&r->red, 0);
     atomic_store_explicit(&r->born, atomic_fetch_add(&g_now, 1) + 1, memory_order_relaxed); atomic_fetch_add(&g_now, 1);   // published by the release store of live below; stamps taken from now on are past it
     if (slot == n) atomic_store(&g_nr, n + 1);
     atomic_store_explicit(&r->live, 1, memory_order_release);
@@ -360,7 +332,6 @@ void nvn_dirty_protect(const void *addr, size_t len) {
     if (!r) { pthread_mutex_unlock(&g_slot_mu); return; }
     uintptr_t a = (uintptr_t)addr, p = (a - r->base) >> g_shift, q = (a + len - 1 - r->base) >> g_shift;
     if (g_bmask) block_bounds(r, &p, &q);
-    { size_t np = (r->end - r->base) >> g_shift; atomic_store(&r->bnd[p], 1); if (q + 1 < np) atomic_store(&r->bnd[q + 1], 1); }   // (286 item 7: this protection's bounds, for the fault's run)
     // Consecutive pages are merged into one mprotect (per-page calls reach thousands per frame on the first upload of large textures; character select page startup frame 5: 4888 calls).
     // Pages already PROT / BUSY break the consecutive run: do not protect again, and do not touch pages another thread is changing.
     // A BUSY page is waited out (the run so far is protected first, so none of ours is BUSY meanwhile) and looked at again: an unprotect in progress leaves the page writable
@@ -374,7 +345,7 @@ void nvn_dirty_protect(const void *addr, size_t len) {
     for (uintptr_t i = p; i <= q + 1; i++) {
         uint8_t st = PG_NONE;
         int took = i <= q && atomic_compare_exchange_strong(&r->state[i], &st, PG_BUSY);
-        if (took && !r->ever[i]) { r->ever[i] = 1; if (!fresh) { fresh = 1; if (++g_ever == g_block_at && g_bwant && g_bmask != g_bwant) { g_bmask = g_bwant; LOG("dirty-page tracking: %llu regions protected so far, from now on in blocks of %zu KiB", (unsigned long long)g_ever, (size_t)((g_bwant + 1) >> 10)); } } }
+        if (took && !r->ever[i]) { r->ever[i] = 1; if (!fresh) { fresh = 1; if (++g_ever == g_block_at && g_bwant && g_bmask != g_bwant) { g_bmask = g_bwant; LOGQ(mem, "dirty-page tracking: %llu regions protected so far, from now on in blocks of %zu KiB", (unsigned long long)g_ever, (size_t)((g_bwant + 1) >> 10)); } } }
         else fresh = 0;
         if (took && !open) { run = i; open = 1; }
         if (!took && open) {
@@ -423,7 +394,7 @@ size_t nvn_dirty_block_at_least(size_t bytes) {
     size_t cur = g_bmask ? (size_t)g_bmask + 1 : 0;
     if (g_pg && bytes > cur && bytes > g_pg && !(bytes & (bytes - 1))) {
         g_bwant = bytes - 1; atomic_store(&g_bmask, (uintptr_t)(bytes - 1)); cur = bytes;
-        LOG("dirty-page tracking: in blocks of %zu KiB from now on (%llu regions protected so far)", bytes >> 10, (unsigned long long)g_ever);
+        LOGQ(mem, "dirty-page tracking: in blocks of %zu KiB from now on (%llu regions protected so far)", bytes >> 10, (unsigned long long)g_ever);
     }
     pthread_mutex_unlock(&g_slot_mu);
     return cur;
@@ -431,6 +402,34 @@ size_t nvn_dirty_block_at_least(size_t bytes) {
 size_t nvn_dirty_block_bytes(void) { uintptr_t m = atomic_load(&g_bmask); return m ? (size_t)m + 1 : 0; }
 void nvn_dirty_hold(const void *addr, size_t len) { pthread_mutex_lock(&g_slot_mu); if (g_pg) prep_write((void *)addr, len); }
 void nvn_dirty_unhold(void) { pthread_mutex_unlock(&g_slot_mu); }
+#if defined(__ANDROID__)
+// Detached segments normally have no live tracked range. Pin that fact for the one give-back
+// worker, allowing unrelated textures to track writes while it copies. For a shared fringe
+// use the same full tracker hold as a placement.
+int nvn_dirty_give_hold(const void *addr, size_t len) {
+    uintptr_t lo = (uintptr_t)addr, hi = lo + len;
+    pthread_mutex_lock(&g_slot_mu);
+    int n = atomic_load(&g_nr);
+    for (int i = 0; i < n; i++) {
+        const range_t *r = rg(i);
+        if (live_at(i) && r->base < hi && lo < r->end) {
+            prep_write((void *)addr, len);
+            return 0;
+        }
+    }
+    g_untracked_lo = lo; g_untracked_hi = hi;
+    pthread_mutex_unlock(&g_slot_mu);
+    return 1;
+}
+void nvn_dirty_give_unhold(int untracked) {
+    if (untracked) {
+        pthread_mutex_lock(&g_slot_mu);
+        g_untracked_hi = 0;
+        pthread_cond_broadcast(&g_untracked_cv);
+    }
+    pthread_mutex_unlock(&g_slot_mu);
+}
+#endif
 void nvn_dirty_release_all(void) {
     pthread_mutex_lock(&g_slot_mu);
     int n = atomic_load(&g_nr);

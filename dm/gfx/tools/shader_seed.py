@@ -4,7 +4,7 @@
 Usage: shader_seed.py --game <title ID> --root <layer folder> --first <shader_first.tsv> --romfs <spec> [--main <spec>] [--limit N] [--dry-run] [--jobs J]
 
 --first: rows `key<TAB>stage` ('#' comments), most wanted first. For each key not requested yet, <root>/req/<key>.code and then <key>.ctl are written (the control section cut to the
-host's 0xd8 bytes, the code unchanged; a .ctl is renamed into place last, so a request is whole when its .ctl exists), only when skey(ctl, code) of shader_split.py is the key.
+host's snapshot length, the code unchanged; a .ctl is renamed into place last, so a request is whole when its .ctl exists), only when skey(ctl, code) of shader_split.py is the key.
 The .ctl files' times run in the list's order, a few minutes in the past, so a build takes the list in its order (shader_layer.py read_requests sorts by that time) and every
 request the game writes later is younger. The profile's pairs (shader_pairs.tsv) of two requested keys are appended to req/pairs.tsv, each once.
 --romfs / --main: what shader_split.py takes (a folder, `game.nup:update/<v>/romfs`, `game.nup`, comma lists, the base game first). The records come from the RomFS files the profile's
@@ -25,7 +25,7 @@ os.environ['DM_SPLIT_SELECTED'] = '0'   # the records are kept whole (shader_spl
 import shader_split as S   # noqa: E402
 import shader_layer as L   # noqa: E402
 
-CTL_LEN = 0xd8        # the host's PROG_CTL_LEN_HOST (vka_shader.c layer_request): the control bytes a request keeps
+NVN2_CTL_LEN = 0xd8   # hle_nvn.c pk_capture: NVN2_CAPTURE_SIZE (NVN1 keeps ctl_len bytes)
 AGE_S = 300           # the newest seed's age: past L.GRACE_S, so no run takes it for a request still being written
 STEP_S = 0.001        # between two seeds' times: the list's order
 NOT_ROMFS = S.NOT_ROMFS
@@ -106,7 +106,7 @@ def scan_files(files, zdicts, want, romfs_l, main_l, jobs):
 def record(key, entry):
     """(control, code) as the host writes a request, or why the record is no request of that key: None when it is not the key's"""
     st, ctl, code = entry[1], bytes(entry[2]), bytes(entry[3])
-    cut = ctl[:CTL_LEN]
+    cut = ctl[:NVN2_CTL_LEN if S.nvn2_ctl(ctl) else S.ctl_len(ctl)]
     if S.skey(cut, code) != key: return None
     if not S.glslc_stage(cut, code): return None
     return cut, code
@@ -198,6 +198,7 @@ def main(argv=None):
     ap.add_argument('--jobs', type=int, default=int(os.environ.get('J', '2')), help='scan workers (default J, else 2; 1 scans in this process)')
     try: a = ap.parse_args(argv)
     except SystemExit as e: return 2 if e.code else 0
+    L.play_cores()
     try:
         if a.limit is not None and a.limit < 1: raise Bad('--limit must be at least 1')
         if a.jobs < 1: raise Bad('--jobs must be at least 1')

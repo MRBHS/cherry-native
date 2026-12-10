@@ -711,7 +711,7 @@ public final class StatsView extends FrameLayout {
 
         PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
         int th = pm != null ? pm.getCurrentThermalStatus() : -1;
-        if (pm != null) { float h = pm.getThermalHeadroom(10); if (!Float.isNaN(h)) headroom = h; }   // NaN when asked again within about a second (the overlay asks too): the last one
+        if (pm != null) { float h = dev.nxnative.android.Compat.headroom(pm, 10); if (!Float.isNaN(h)) headroom = h; }   // NaN when asked again within about a second (the overlay asks too): the last one
         // Android's thermal signals only. Overlay's dot also counts a CPU cap below 85 % as throttling, but on the AYN Thor the main cluster sits at 64 % of its
         // top clock in the default performance mode with thermal status 0 (seen 2026-11-21): a cap is a mode as often as heat, so the CPU tile shows it instead
         thermal = GameStats.throttle(th, headroom, Float.NaN);

@@ -21,6 +21,9 @@ uint64_t nvn_tex_level_offset(const nvn_texdesc *d, unsigned level);
 // 1 and *k (>= 1) when every level j of c is level k + j of p, its storage starting off bytes into p's: the same format, texel size, offset from c's start, block height,
 // block depth and GOB width, and no more bytes than p's level holds. Single-layer, single-sample, block-linear 2D textures only; else 0
 int nvn_tex_level_of(const nvn_texdesc *p, const nvn_texdesc *c, uint64_t off, unsigned *k);
+// Two dense 2D (or 2D-array) textures whose storage maps each uncompressed texel to one compressed block, at every mip and layer.
+int nvn_tex_block_alias(const void *rt_mem, const nvn_texdesc *rt, const nvn_texlayout *rl,
+                        const void *bc_mem, const nvn_texdesc *bc, const nvn_texlayout *bl);
 // Where level k starts in a texture of c's shape 2^k times larger (c's levels and k more): a candidate for nvn_tex_level_of lies that many bytes before c's storage. 0: none
 uint64_t nvn_tex_parent_off(const nvn_texdesc *c, unsigned k);
 uint32_t nvn_tex_level_gobs(const nvn_texdesc *d, unsigned level);   // GOB columns level `level` is laid out with (its width in GOBs; padded to whole 64 KB tiles in a sparse texture's tiled levels, to the packaged width alignment in a packaged layout's)

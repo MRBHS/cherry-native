@@ -55,7 +55,7 @@ static void cam(uint64_t *r, int reg) {
     float out = (float)(in * (A / K169));
     unsigned n = atomic_load_explicit(&g_nview, memory_order_relaxed);
     if (n < 16 && atomic_fetch_add_explicit(&g_nview, 1, memory_order_relaxed) < 16)
-        LOG("mkw wide: camera view aspect %.4f -> %.4f (%s)", in, out, A > K169 ? "Hor+" : "Vert+");
+        LOGQ(misc, "mkw wide: camera view aspect %.4f -> %.4f (%s)", in, out, A > K169 ? "Hor+" : "Vert+");
     *s0 = out;
     uint64_t proj = r[reg];
     if (A < K169 && proj && !(proj & 3)) {
@@ -80,7 +80,7 @@ static int is_16x9(const float *m) {
 }
 
 static void ui_log(int kind, const char *what) {
-    if (!atomic_exchange_explicit(&g_ui_logged[kind], 1, memory_order_relaxed)) LOG("mkw wide: 2D layer (%s): %s row scaled into the middle 16:9", what, aspect() > K169 ? "x" : "y");
+    if (!atomic_exchange_explicit(&g_ui_logged[kind], 1, memory_order_relaxed)) LOGQ(misc, "mkw wide: 2D layer (%s): %s row scaled into the middle 16:9", what, aspect() > K169 ? "x" : "y");
 }
 
 // A pane over the whole 1920x1080 canvas: mtx = its global matrix, size = its size, mtx - 0x20 when they belong together

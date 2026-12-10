@@ -11,7 +11,8 @@ uint64_t g_t0_ns;
 uint64_t now_ns(void) { return 0; }
 int dm_sdk_major(void) { return 3; }
 int dm_sdk_ounce(void) { return 0; }
-int dm_game_imports(const char *prefix) { (void)prefix; return 0; }
+static int nfp_init_imported = 1;   // the game imports nn::nfp::Initialize (h_nfp_LibState asks)
+int dm_game_imports(const char *prefix) { return !strcmp(prefix, "_ZN2nn3nfp10InitializeEv") ? nfp_init_imported : 0; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
 void dm_backtrace(uint64_t fp) { (void)fp; }
 void hle_bind_system_event(void *ev, int autoclear) { (void)ev; (void)autoclear; }
@@ -44,6 +45,10 @@ int main(void) {
     int (*nfp_lib)(void) = forced(&hle_force_h_nfp_LibState, "_ZN2nn3nfp8GetStateEv");
     if (fails) return 1;
     // The amiibo library's own state: Breath of the Wild and Tears of the Kingdom initialize it and attach their availability event only when it is not 1 (#613).
+    // A game that does not import Initialize is told 1, so it does not start a client of its own for nfp:user (Kirby Air Riders)
+    nfp_init_imported = 0; atomic_store(&g_nfp_through, -1);
+    CHECK(nfp_lib() == 1, "NFP reads initialized for a game that cannot initialize it through the host");
+    nfp_init_imported = 1; atomic_store(&g_nfp_through, -1);
     CHECK(nfp_lib() == 0, "NFP begins uninitialized");
     CHECK(state() == 0, "NFC begins uninitialized");
     CHECK(enabled() == 0, "NFC has no physical reader before initialization");

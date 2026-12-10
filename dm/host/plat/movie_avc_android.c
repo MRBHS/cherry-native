@@ -89,7 +89,7 @@ static int open_codec(mavc *a) {
     char *name = NULL; AMediaCodec_getName(a->c, &name); snprintf(a->name, sizeof a->name, "%s", name ? name : "AMediaCodec"); if (name) AMediaCodec_releaseName(a->c, name);
     a->cw = w; a->chh = h;
     a->L = (nx_yuv_layout){NXYUV_NV12, w, h, 0, 0, w, h}; a->bt709 = h >= 720; a->full = 0;
-    LOG("[movie] AVC: %s decoding %d×%d, profile %d", a->name, w, h, a->nsps > 1 ? a->sps[1] : 0);
+    LOGQ(codec, "[movie] AVC: %s decoding %d×%d, profile %d", a->name, w, h, a->nsps > 1 ? a->sps[1] : 0);
     a->dirty = 0; return 1;
 }
 static void out_format(mavc *a) {
@@ -108,7 +108,7 @@ static void out_format(mavc *a) {
     a->full = AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_COLOR_RANGE, &v) && v == 1;      // COLOR_RANGE_FULL
     AMediaFormat_delete(f);
     if (a->L.kind == NXYUV_NONE && !a->red_fmt++) LOG("[RED] movie: %s outputs colour format %#x, which the host cannot read: no pictures", a->name, cf);
-    LOG("[movie] AVC output: %d×%d (crop %d,%d %d×%d), stride %d, slice height %d, colour format %#x, %s %s range", w, h, l, t, a->L.cw, a->L.ch, stride, slice, cf,
+    LOGQ(codec, "[movie] AVC output: %d×%d (crop %d,%d %d×%d), stride %d, slice height %d, colour format %#x, %s %s range", w, h, l, t, a->L.cw, a->L.ch, stride, slice, cf,
         a->bt709 ? "BT.709" : "BT.601", a->full ? "full" : "limited");
 }
 static void keep_picture(mavc *a, const uint8_t *p, size_t n, int64_t pts) {

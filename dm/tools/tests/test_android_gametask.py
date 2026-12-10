@@ -38,8 +38,40 @@ class Wiring(unittest.TestCase):
         p = (SRC / 'SidePanel.java').read_text(encoding='utf-8')
         self.assertIn('((GameActivity) act).stop()', p)
 
+    def test_stop_shows_home_by_name(self):
+        # A game Home started ends on Home's screen, started by name before the game's task goes: the task order does not say so where a second screen takes the
+        # focus at the game's start (the Thor: its lower screen brings the game's task forward as Recents does, which puts the phone's home screen between the
+        # two tasks; aw39 to aw41 ended a game there). A frontend's game ends on Home too
+        g = (SRC / 'GameActivity.java').read_text(encoding='utf-8')
+        end = g[g.index('    void end() {'):g.index('    void stop() {')]
+        self.assertLess(end.index('backToHome();'), end.index('finishAndRemoveTask();'))
+        home = g[g.index('    void backToHome() {'):]; home = home[:home.index('\n    }\n')]
+        self.assertNotIn('getBooleanExtra("frontend"', home)
+        self.assertIn('new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)', home)
+        # the lower screen's own call stays the one that gives the game's screen the focus back: moveTaskToFront left the lower screen focused with no window (aw42)
+        self.assertIn('.moveToFront()', (SRC / 'ThorLowerScreen.java').read_text(encoding='utf-8'))
+
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
+class ResumedBeforeStart(unittest.TestCase):
+    # onResume returns before Native.lifecycle(3) while the game has not started (the readiness check of a first start after an install comes first). The host then never
+    # learned the screen was resumed, and the first Pause > Continue left the game OutOfFocus for good (input_android.c suspend_apply: InFocus only when resumed):
+    # Ocarina of Time stopped its frames at a loading screen and waited for focus that never came. hostSetup, which every start and attach runs, sends it
+    def test_host_setup_tells_the_host_it_is_resumed(self):
+        t = (SRC / 'GameActivity.java').read_text()
+        on_resume = t[t.index('protected void onResume()'):]
+        self.assertLess(on_resume.index('if (!started) return;'), on_resume.index('Native.lifecycle(3)'), 'onResume no longer returns before lifecycle(3): this test is out of date')
+        setup = t[t.index('private void hostSetup()'):]
+        setup = setup[:setup.index('\n    }\n')]
+        self.assertIn('if (resumedNow) Native.lifecycle(3);', setup)
+        self.assertLess(setup.index('if (resumedNow) Native.lifecycle(3);'), setup.index('Native.motionStart()'))
+
+    def test_continue_gives_focus_only_when_resumed(self):   # the host rule the fix relies on
+        t = (REPO / 'dm/host/android/input_android.c').read_text()
+        self.assertIn('if (g_resumed) dm_focus_set(1);', t)
+        self.assertIn('case 3: g_resumed = 1;', t)
+
+
 class Guard(unittest.TestCase):
     def test_run_guard(self):
         with tempfile.TemporaryDirectory() as d:
