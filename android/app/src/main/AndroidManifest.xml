@@ -30,8 +30,19 @@
         <!-- EVOLVED: 282 item 2 — the game mode configuration (performance and battery modes; no ANGLE): the system's game dashboard and its performance policy -->
         <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
         <service android:name="dev.peanuts.GameHold" android:exported="false" android:process=":game" android:foregroundServiceType="mediaPlayback" />   <!-- PEANUTS: keeps the game's process in the foreground group while the Thor's lid is closed -->
-        <service android:name="dev.peanuts.build.BuildService" android:exported="false" android:foregroundServiceType="dataSync" />   <!-- 302: the build queue's service was never declared, so no build started and Stop reached nothing -->
+        <service android:name="dev.peanuts.build.BuildService" android:exported="false" android:foregroundServiceType="dataSync|specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Runs the queue of games the user asked to prepare, with a progress notification and a Cancel button" />
+        </service>   <!-- 302: the build queue's service was never declared, so no build started and Stop reached nothing -->
         <activity android:name="dev.peanuts.ui.DriverActivity" android:label="GPU driver" android:exported="false" android:theme="@style/Theme.Banana" />   <!-- PEANUTS: Settings › GPU driver (dev.peanuts.ui.DriverActivity) -->
+        <!-- The screens below were only in the Switch 1 app's manifest (s1/android): opening one here (Users > Change picture, Theme, Miis, Changelog) ended the app with ActivityNotFoundException -->
+        <activity android:name="dev.peanuts.CompanionScreen" android:exported="false" android:process=":game" android:taskAffinity="dev.peanuts.companion" android:launchMode="singleInstance" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />   <!-- PEANUTS: the companion on the built-in display while Swap screens moved the game (dev.peanuts.Screens, #131) -->
+        <activity android:name="dev.peanuts.mii.MiiActivity" android:label="Peanuts Miis" android:exported="false" android:theme="@style/Theme.Banana" />   <!-- PEANUTS: the player's own Miis (Settings › Miis) -->
+        <activity android:name="dev.peanuts.users.PictureActivity" android:label="Picture" android:exported="false" android:theme="@style/Theme.Banana" />   <!-- PEANUTS: a user's profile picture -->
+        <activity android:name="dev.peanuts.users.WhoPlaysActivity" android:label="Who's playing?" android:exported="false" android:theme="@style/Theme.Banana" android:taskAffinity="" android:excludeFromRecents="true" />   <!-- PEANUTS: Who's playing? when the app opens, and before a game a shortcut or a frontend starts (a task of its own then, so Home never shows in between) -->
+        <activity android:name="dev.peanuts.mii.MiiEditor" android:label="Mii editor" android:exported="false" android:theme="@style/Theme.Banana" />   <!-- PEANUTS: the Mii editor, opened for a result -->
+        <activity android:name="dev.peanuts.CatalogActivity" android:label="Dual-screen companions" android:exported="false" android:theme="@style/Theme.Banana" />   <!-- PEANUTS: the companion catalog (Settings › Library › Companions) -->
+        <activity android:name="dev.peanuts.ui.ThemePage" android:label="Theme" android:exported="false" android:theme="@style/Theme.Banana" />   <!-- PEANUTS: Settings › App › Look › Theme (dev.peanuts.ui.ThemePage) -->
+        <activity android:name="dev.peanuts.ui.UpdatePage" android:label="Update" android:exported="false" android:launchMode="singleTop" android:theme="@style/Theme.Banana" />   <!-- PEANUTS: the app's update (dev.peanuts.ui.UpdatePage) -->
         <!-- PEANUTS: the adb control interface's one door (peanuts/docs/CONTROL.md). Exported, and guarded by android.permission.DUMP: Android checks it against
              whoever starts the activity; adb's shell holds it, an ordinary app cannot. A real activity, not an alias, so the guard is this component's own.
              It draws nothing and finishes at once -->
@@ -143,5 +154,9 @@
             android:exported="false"
             android:grantUriPermissions="true" />
         <!-- PEANUTS end -->
+        <!-- The theme picked on ThemePage, put on each process before its first screen (dev.peanuts.ui.ThemeStart); they serve nothing -->
+        <provider android:name="dev.peanuts.ui.ThemeStart" android:authorities="${applicationId}.theme" android:exported="false" android:initOrder="100" />
+        <provider android:name="dev.peanuts.ui.ThemeStart$Game" android:authorities="${applicationId}.theme.game" android:exported="false" android:initOrder="100" android:process=":game" />
+        <provider android:name="dev.peanuts.ui.ThemeStart$Readiness" android:authorities="${applicationId}.theme.readiness" android:exported="false" android:initOrder="100" android:process=":readiness" />
     </application>
 </manifest>
