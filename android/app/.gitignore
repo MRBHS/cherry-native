@@ -5,3 +5,6 @@ out/
 local.properties
 *.iml
 .idea/
+# dev/peanuts/build is a source package, not a build dir
+!src/main/java/dev/peanuts/build/
+!src/jvmtest/java/dev/peanuts/build/
