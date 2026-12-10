@@ -16,9 +16,13 @@ app_category	public.app-category.adventure-games
 pad_layout	full
 
 # ---- Versions ----
+# 1.0.0 (the base game without an update): SDK 15.3.1. Its sdk gets the node area and alignment cuts from the SDK-wide rules (dm/tools/sdk_patches.py MATCH_CUTS). Its frame
+# step is its own too (patches.py frame_step_100; 1.4.3's sites do not exist in this build). The shader tables are the union of both versions: they share 11,016 shaders,
+# 1.0.0 alone has 17,363 and 1.4.3 alone 17,653 (shader_map.tsv tags those with their version)
+build	v0	1.0.0	main=082ce09b06e33a123cb1e2770f5f9147	subsdk0=a6bb7c6ffa9673769fa74ed3d7b05419	sdk=b9046c31eb5d31271be970fe732d38df
 build	v720896	1.4.3	main=277178b7dba1b6d4949a84778d4abc58	subsdk0=f39f4c431234c72eb520cfdd1001bbcf	sdk=574284b40c06cf1821a44857939083be
 package	v720896
-shader_versions	v720896
+shader_versions	v0 v720896
 
 # ---- Files ----
 modules	main subsdk0 sdk

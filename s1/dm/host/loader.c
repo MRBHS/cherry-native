@@ -322,7 +322,8 @@ void dm_fps_state_apply(void) {
     float f = (float)t; memcpy(dm_fps_state, &f, sizeof f);
     // PEANUTS: These exact builds have reviewed elapsed-time clocks on Android.
     if (PLAT_ANDROID && t && (!strcmp(dm_main_build(), "4b159f0f7a360669738390ee8657b4f0") ||
-                             !strcmp(dm_main_build(), "277178b7dba1b6d4949a84778d4abc58"))) {
+                             !strcmp(dm_main_build(), "277178b7dba1b6d4949a84778d4abc58") ||
+                             !strcmp(dm_main_build(), "082ce09b06e33a123cb1e2770f5f9147"))) {   // Tears of the Kingdom 1.4.3 and 1.0.0
         __atomic_store_n((uint32_t *)(dm_fps_state + 0x3c), 1, __ATOMIC_RELAXED);
     }
     // Render scale of the 3D views (the stubs at Tears of the Kingdom's main+0xd5cc0, Breath of the Wild's main+0x1266880): 1.0 keeps the game's own size and dynamic resolution;

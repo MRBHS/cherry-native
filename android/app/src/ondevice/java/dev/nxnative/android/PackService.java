@@ -916,7 +916,7 @@ public final class PackService extends Service {
                         : ShaderLibs.absentOptional(new File(PackNative.repo(), "dm/games/" + j.titleId()), new File(split, "shader_map.tsv"), j.version());
                 if (absent != null) {
                     if (selected == null) selected = new java.util.ArrayList<>(new java.util.TreeSet<>(ShaderLibs.mapKeys(new File(PackNative.repo(), "dm/games/" + j.titleId() + "/shader_map.tsv"))));
-                    selected.removeAll(absent);
+                    selected.removeAll(new java.util.HashSet<>(absent));   // a list searched through a list: 45 s for the 17,653 of Tears of the Kingdom
                     // vk_android_build.py adds the pixel shaders paired with the selected vertex shaders from the whole profile: it is told which ones this dump lacks
                     File excluded = new File(od, "absent-shaders.tsv");
                     Files.write(excluded.toPath(), absent, StandardCharsets.UTF_8);

@@ -5129,7 +5129,8 @@ def profile_differs(t, pairsout, psopairsout, version=None):
     for name, text in (('shader_map.tsv', t['map']), ('shader_facts.tsv', t['facts']), ('shader_pairs.tsv', t['pairs'] if pairsout else None), ('pso_pairs.tsv', t['pso'] if psopairsout else None)):
         p = GAME.table(name)
         if text is None or not os.path.isfile(p): continue
-        with open(p, encoding='utf-8', newline='') as f: want = absent_tables(name, f.read(), absent)
+        # PEANUTS: split_tables writes every row of shader_facts_manual.tsv, also one whose shader this build lacks (Tears of the Kingdom 1.0.0: the Ultrahand mask's is 1.4.3's)
+        with open(p, encoding='utf-8', newline='') as f: want = absent_tables(name, f.read(), absent - manual_keys() if name == 'shader_facts.tsv' else absent)
         if version and name in ('shader_pairs.tsv', 'pso_pairs.tsv'):   # PEANUTS: another build can pair two keys that are both present here
             optional_pairs = GAME.table(name.removesuffix('.tsv') + '_optional.tsv')
             if os.path.isfile(optional_pairs):
@@ -5157,6 +5158,12 @@ def tables_data(text):   # a table's lines less its comment lines ('#')
 def optional_keys():
     """The keys of the profile's shader_map.tsv that only some of its registered builds have (shader_optional.tsv; scripts/pack_android.py optional_keys)"""
     p = GAME.table('shader_optional.tsv')
+    if not os.path.isfile(p): return set()
+    with open(p, encoding='utf-8') as f: return {ln.split('\t')[0] for ln in f.read().splitlines() if ln and not ln.startswith('#')}
+
+def manual_keys():
+    """PEANUTS: the keys of the profile's hand-written facts (shader_facts_manual.tsv)"""
+    p = GAME.table('shader_facts_manual.tsv')
     if not os.path.isfile(p): return set()
     with open(p, encoding='utf-8') as f: return {ln.split('\t')[0] for ln in f.read().splitlines() if ln and not ln.startswith('#')}
 
