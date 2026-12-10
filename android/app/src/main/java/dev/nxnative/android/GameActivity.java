@@ -891,7 +891,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String gv = prof == null ? null : prof.guestVulkanBuild();
         if (gv != null) {
             String bid = null; for (String l : env) if (l.startsWith("PN_BUILD_ID=")) bid = l.substring(12).toLowerCase(java.util.Locale.ROOT);
-            if (bid == null || bid.startsWith(gv)) env.add("DM_GUEST_VULKAN=" + id);
+            if (bid == null || prof.guestVulkanRuns(bid)) env.add("DM_GUEST_VULKAN=" + id);
             else android.util.Log.w("nxlaunch", "guest Vulkan: build " + bid + " is not the profile's " + gv + ": not enabled");
         }
         // Resolution, Upscaling quality and Graphics quality (a render_cfg row: Profile.renderCfg), kept as the setting this run starts with: the loader sizes the render target
@@ -1769,7 +1769,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             r.seek(from);
             r.readFully(b);
             String text = new String(b, StandardCharsets.UTF_8);
-            if (text.contains("[nvn] frame ") || text.contains("[longframe]") || text.contains("window frame rate")) drawing = true;   // the host logs these once frames are presented
+            if (text.contains("[nvn] frame ") || text.contains("[longframe]") || text.contains("window frame rate")
+                    || text.contains("[vk] fps: ") || text.contains("guest vkQueuePresentKHR #")) drawing = true;   // the host logs these once frames are presented (the last two: a game that draws with its own Vulkan, vka_guest.c)
             if (drawing && !gameplaySet) { gameplaySet = true; gameState(false); }   // EVOLVED: 282 item 2
             if (text.contains("CRASH sig=") || text.contains("FATAL")) failed = true;
             overlay.setVisibility(logOverlayVisible() ? View.VISIBLE : View.GONE);
