@@ -2303,8 +2303,14 @@ static void pp_prepare(void) {
     if (made_to < g_pp_total) VLOG("preparing shaders: stopped at %u of %u programs (Play anyway): the rest is prepared at the next start", made_to, g_pp_total);
     pthread_mutex_lock(&g_save_mu); pcl_save(1); pthread_mutex_unlock(&g_save_mu);
     // The modules of every program were made for it: dropped, once the prewarm threads (which use modules too) are done and while no library is kept by module
-    while (atomic_load(&g_pw_running) > 0) usleep(20000);
-    pthread_mutex_lock(&g_mu); int kept = g_lib[L_PRE].n || g_lib[L_FS].n || g_lib[L_PREFS].n; pthread_mutex_unlock(&g_mu);
+    // 342: the wait for the prewarm threads is shown as their keys (the launcher's screen stood at "1 of 1, 100%" for 72 s while 552 keys were made: EA SPORTS FC 27)
+    if (atomic_load(&g_pw_running) > 0 && g_pw_limit && !atomic_load(&g_pp_skip)) {
+        atomic_store(&g_pw_start_total, (int)g_pw_limit);
+        while (atomic_load(&g_pw_running) > 0 && !atomic_load(&g_pp_skip)) { uint32_t k = atomic_load(&g_pw_next); atomic_store(&g_pw_processed, k < g_pw_limit ? k : g_pw_limit); usleep(200000); }
+    }
+    int pw_live = atomic_load(&g_pp_skip) && atomic_load(&g_pw_running) > 0;   // 342: Skip: the game starts now, the prewarm goes on beside it and keeps the modules
+    while (!pw_live && atomic_load(&g_pw_running) > 0) usleep(20000);
+    pthread_mutex_lock(&g_mu); int kept = pw_live || g_lib[L_PRE].n || g_lib[L_FS].n || g_lib[L_PREFS].n; pthread_mutex_unlock(&g_mu);
     size_t dropped = kept ? 0 : vka_shader_drop_modules();
     VLOG("preparing shaders: done, %u programs in %.1f s (%llu with their shader parts made, %llu without: a shader the library lacks or the driver refused; %.0f ms of compiles over %d threads); "
          "%zu shader modules made for it dropped", g_pp_total, (now_ns() - t0) / 1e9, (unsigned long long)atomic_load(&g_pp_made), (unsigned long long)atomic_load(&g_pp_none),
