@@ -2018,7 +2018,7 @@ static void hold_give_back(void) {
          a0, rss_anon_mb(), (t1 - t0) / 1e6, (now_ns() - t1) / 1e6);
 }
 static void hold_plan(void);
-static _Atomic int g_pre_skip;   // 342: Skip on the screen before the first submission (nxhost_pso_prepare_status's prewarm count): no hold then
+static _Atomic int g_pre_skip; static int pw_running(void);   // 342: Skip on the screen before the first submission (nxhost_pso_prepare_status's prewarm count): no hold then
 // The hold starts once, at the first submission, and only while prewarm threads run: checked and set under g_prep_mu, which prep_end also takes, so the last thread's
 // end either comes after the hold is on (and ends it) or before the check (and there is no hold)
 static void prep_arm(void) {
@@ -2071,7 +2071,7 @@ __attribute__((visibility("default"))) void nxhost_pso_prepare_status(char *buf,
     buf[0] = 0;
     // 342: before the first submission decides on the hold, the prewarm threads already run (Asterwake 1.0.13 arms the hold there, not at pw_start): the screen shows
     // their keys from the start, else a long prewarm left only "starting..." on screen (Ocarina of Time: 5596 keys, 26 s compiles on PanVK)
-    if (!atomic_load(&g_prep) && !g_prep_decided && g_pw_threads > 0 && g_pw_target && !atomic_load(&g_pre_skip)) {
+    if (!atomic_load(&g_prep) && pw_running() && g_pw_target && !atomic_load(&g_pre_skip)) {   // 343: also after the first submission when no hold came (the game draws black meanwhile)
         uint32_t done = atomic_load(&g_pw_checked);
         if (done < g_pw_target && (now_ns() - g_pw_t0) / 1e6 >= VKA_ENV("DM_VK_PREPARE_SHOW_MS", 1000)) snprintf(buf, n, "%u %u -1 0 0", (unsigned)done, (unsigned)g_pw_target);
         return;
@@ -2089,7 +2089,7 @@ __attribute__((visibility("default"))) void nxhost_pso_prepare_status(char *buf,
     snprintf(buf, n, "%u %u %d %d %d", (unsigned)done, (unsigned)tot, eta, step, atomic_load(&g_pred_stop) ? atomic_load(&g_pred_busy) : 0);
 }
 __attribute__((visibility("default"))) void nxhost_pso_prepare_skip(void) {
-    if (!atomic_load(&g_prep) && !g_prep_decided) atomic_store(&g_pre_skip, 1);   // 342: Skip before the hold: none is armed at the first submission
+    if (!atomic_load(&g_prep)) atomic_store(&g_pre_skip, 1);   // 343: Skip without a hold closes the prewarm count   // 342: Skip before the hold: none is armed at the first submission
     if (atomic_load(&g_pred_stop)) atomic_store(&g_pred_force, 1);   // (a second Skip while the hold's builds are finished, "Start now": the game goes on at once)
     prep_end("the player skipped the rest");
 }

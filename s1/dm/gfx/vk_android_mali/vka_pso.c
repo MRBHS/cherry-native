@@ -410,8 +410,11 @@ void vka_pso_prepare_launch(void) {
 // PEANUTS: the launcher's Play anyway on the Preparing shaders screen: what is prepared so far is kept, the rest is prepared at the next start
 void nxhost_prewarm_skip(void) { atomic_store(&g_pp_skip, 1); }
 
+static int64_t pw_bg_progress(void);   // 343 (below g_pw_next)
 int64_t nxhost_prewarm_progress(void) {
     int total = atomic_load(&g_pw_start_total);
+    // 343: no preparing step running, but the prewarm threads are: their keys, until they end or Skip (the game draws black until its pipelines are made)
+    if (total <= 0) { int64_t bg = pw_bg_progress(); if (bg > 0) return bg; }
     return total <= 0 ? total : ((int64_t)total << 32) | (atomic_load(&g_sw_wait) ? atomic_load(&g_sw_hot_done) : atomic_load(&g_pw_processed));   // PEANUTS: g_sw_wait (Smoother next start)
 }
 
@@ -1265,6 +1268,11 @@ static uint8_t *g_pw_load; static size_t g_pw_load_len; static uint32_t g_pw_loa
 // PEANUTS: share the ordered list and track progress across the workers.
 static size_t *g_pw_offsets; static uint32_t g_pw_limit, g_pw_mesh_count;   // one ordered list shared by the workers
 static _Atomic uint32_t g_pw_next, g_pw_next_mesh, g_pw_tix, g_pw_done, g_pw_made, g_pw_had, g_pw_bad; static uint64_t g_pw_t0; static uint32_t g_pw_seed_n;
+static int64_t pw_bg_progress(void) {   // 343: the prewarm threads' keys while they run (nxhost_prewarm_progress), 0 once they end or after Skip
+    if (atomic_load(&g_pw_running) <= 0 || !g_pw_limit || atomic_load(&g_pp_skip)) return 0;
+    uint32_t k = atomic_load(&g_pw_next);
+    return ((int64_t)g_pw_limit << 32) | (k < g_pw_limit ? k : g_pw_limit);
+}
 static size_t pw_size(const pwrec *r) { return vka_pw_size(r); }
 static int pw_set_add(uint64_t h) {   // 1 = new
     if (!h) h = 1;
