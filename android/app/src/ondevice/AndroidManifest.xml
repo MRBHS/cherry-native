@@ -4,17 +4,20 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Android 14+: the type's own permission -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Android 13+: the progress notification; asked for when the user starts a job (the job runs without it, the notification is then only in the task manager) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application>
         <!-- The job runs in a process of its own: a crash in a tool never takes the launcher or a running game with it, and the job goes on when the app is swiped away.
-             dataSync: Android 14+ allows it 6 hours a day (onTimeout pauses the job cleanly); shortService is too short -->
+             specialUse (Android 14+, PackService.FG_TYPE) has no daily limit; dataSync, for Android 13, is cut off after 6 hours a day on newer ones -->
         <service
             android:name=".PackService"
             android:exported="false"
             android:process=":pack"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="dataSync|specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Prepares the game files the user picked, on the phone, with a progress notification and a Stop button; a large game takes more than an hour" />
+        </service>
         <!-- Builds the shaders a running game asked for and its library lacks (LayerService): the same process as the Prepare job, so the packer's Python is loaded once.
              dataSync: the sampled-keep check runs in the foreground (with no game in front, a plain started service is stopped and its process frozen mid-check) -->
         <service
