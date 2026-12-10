@@ -974,7 +974,7 @@ public final class PackService extends Service {
                 // (pack_android.py --optional-shaders); the game builds its shaders while it plays (android/SHADERS.md "Prepare without shaders")
                 if (j.codeOnly()) {
                     argv = java.util.Arrays.copyOf(argv, argv.length + 1);
-                    argv[argv.length - 1] = "--optional-shaders";
+                    argv[argv.length - 1] = Chains.s1(j.titleId()) ? "--no-shaders" : "--optional-shaders";   // the Switch 1 packer (s1/scripts) has no --optional-shaders and stopped at it
                 }
                 break;
             }
