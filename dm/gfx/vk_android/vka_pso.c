@@ -2071,14 +2071,18 @@ __attribute__((visibility("default"))) void nxhost_pso_prepare_status(char *buf,
     buf[0] = 0;
     // 342: before the first submission decides on the hold, the prewarm threads already run (Asterwake 1.0.13 arms the hold there, not at pw_start): the screen shows
     // their keys from the start, else a long prewarm left only "starting..." on screen (Ocarina of Time: 5596 keys, 26 s compiles on PanVK)
-    if (!atomic_load(&g_prep) && pw_running() && g_pw_target && !atomic_load(&g_pre_skip)) {   // 343: also after the first submission when no hold came (the game draws black meanwhile)
+    if (!atomic_load(&g_prep) && !g_prep_decided && pw_running() && g_pw_target && !atomic_load(&g_pre_skip)) {   // 345: only before the first submission (after it the hold's own count, or no screen over a running game)
         uint32_t done = atomic_load(&g_pw_checked);
         if (done < g_pw_target && (now_ns() - g_pw_t0) / 1e6 >= VKA_ENV("DM_VK_PREPARE_SHOW_MS", 1000)) snprintf(buf, n, "%u %u -1 0 0", (unsigned)done, (unsigned)g_pw_target);
         return;
     }
-    if (!atomic_load(&g_prep) || !atomic_load(&g_hold_planned)) return;
+    if (!atomic_load(&g_prep)) return;
     double s = (now_ns() - g_prep_t0) / 1e9;
-    if (s * 1000.0 < VKA_ENV("DM_VK_PREPARE_SHOW_MS", 1000)) return;
+    if (!atomic_load(&g_hold_planned) || s * 1000.0 < VKA_ENV("DM_VK_PREPARE_SHOW_MS", 1000)) {   // 345: the hold's first second: the prewarm count goes on (an empty answer closes the screen for good)
+        uint32_t done = atomic_load(&g_pw_checked);
+        if (g_pw_target && done < g_pw_target && (now_ns() - g_pw_t0) / 1e6 >= VKA_ENV("DM_VK_PREPARE_SHOW_MS", 1000)) snprintf(buf, n, "%u %u -1 0 0", (unsigned)done, (unsigned)g_pw_target);
+        return;
+    }
     uint32_t tot = g_pw_target + atomic_load(&g_hc_total) + atomic_load(&g_pred_total), done = atomic_load(&g_pw_checked) + atomic_load(&g_hc_checked) + atomic_load(&g_pred_checked);
     if (done > tot) done = tot;
     unsigned hc = atomic_load(&g_hc_total), pt = atomic_load(&g_pred_total), h0 = atomic_load(&g_pred_heavy0);

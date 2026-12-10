@@ -14,11 +14,12 @@ final class PrepareScreen {
     static int[] parse(String s) {
         if (s == null) return null;
         String[] p = s.trim().split("\\s+");
-        if (p.length != 3) return null;
+        if (p.length != 3 && p.length != 5) return null;   // 345: the S2 host answers "<taken> <total> <eta> <step> <busy>" since the Asterwake 1.0.13 merge: 5 fields never showed the screen
         try {
             int done = Integer.parseInt(p[0]), total = Integer.parseInt(p[1]), eta = Integer.parseInt(p[2]);
+            int step = p.length == 5 ? Integer.parseInt(p[3]) : 0, busy = p.length == 5 ? Integer.parseInt(p[4]) : 0;
             if (total <= 0 || done < 0) return null;
-            return new int[] {Math.min(done, total), total, eta < 0 ? -1 : eta};
+            return new int[] {Math.min(done, total), total, eta < 0 ? -1 : eta, Math.max(0, Math.min(step, 3)), Math.max(0, busy)};
         } catch (NumberFormatException e) {
             return null;
         }

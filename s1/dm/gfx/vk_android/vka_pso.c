@@ -315,7 +315,7 @@ static void pc_open_once(void) {
     sw_load();   // PEANUTS: Smoother next start: the pipelines the runs before used (learning on)
     pthread_t th;
     if (!pthread_create(&th, NULL, saver_main, NULL)) { pthread_detach(th); g_sv_up = 1; }
-    pw_start(g_pw_startup && !n && g_pc && g_pc_path[0]);   // PEANUTS: wait only for a cold cache that can be saved
+    pw_start(g_pw_startup && g_pc && g_pc_path[0]);   // 345: the start waits for the list with a warm cache too (its keys are cache hits then): a list made beside the game left it drawing black behind a counter that covered it   // PEANUTS: wait only for a cold cache that can be saved
     atomic_store_explicit(&g_sw_open, 1, memory_order_release);   // PEANUTS: the list is read and ordered (vka_pso_watch, vka_pso_watch_learn)
     cw_start();   // PEANUTS
 }
@@ -416,7 +416,8 @@ void vka_pso_prepare_launch(void) {
     const char *enabled = getenv("DM_VK_PREWARM");
     int seed = dm_vk_prewarm_seed_len && VKA_ENV("DM_VK_PREWARM_SEED", 1);
     int sw = sw_on();   // PEANUTS: Smoother next start (learning on): a start without the profile's seed, and one on a driver that does not prewarm, waits too
-    if ((seed || sw) && (!enabled || atoi(enabled) > 0) && !getenv("DM_GLSLC_CAPTURE")   // PEANUTS: sw
+    (void)seed;   // 345: any prewarm list holds the start (the screen counts it, Skip ends it), not only the profile's seed or Smoother next start
+    if ((!enabled || atoi(enabled) > 0) && !getenv("DM_GLSLC_CAPTURE")   // PEANUTS: sw
         && vka_init() && (!V.qcom_old || enabled || sw)) {   // PEANUTS: sw
         g_pw_startup = 1;
         pc_open();    // the workers use the same once too, so join only after it returns
@@ -438,11 +439,9 @@ void vka_pso_prepare_launch(void) {
 // PEANUTS: the launcher's Play anyway on the Preparing shaders screen: what is prepared so far is kept, the rest is prepared at the next start
 void nxhost_prewarm_skip(void) { atomic_store(&g_pp_skip, 1); }
 
-static int64_t pw_bg_progress(void);   // 343 (below g_pw_next)
 int64_t nxhost_prewarm_progress(void) {
     int total = atomic_load(&g_pw_start_total);
     // 343: no preparing step running, but the prewarm threads are: their keys, until they end or Skip (the game draws black until its pipelines are made)
-    if (total <= 0) { int64_t bg = pw_bg_progress(); if (bg > 0) return bg; }
     return total <= 0 ? total : ((int64_t)total << 32) | (atomic_load(&g_sw_wait) ? atomic_load(&g_sw_hot_done) : atomic_load(&g_pw_processed));   // PEANUTS: g_sw_wait (Smoother next start)
 }
 
@@ -1167,11 +1166,7 @@ static uint8_t *g_pw_load; static size_t g_pw_load_len; static uint32_t g_pw_loa
 // PEANUTS: share the ordered list and track progress across the workers.
 static size_t *g_pw_offsets; static uint32_t g_pw_limit, g_pw_mesh_count;   // one ordered list shared by the workers
 static _Atomic uint32_t g_pw_next, g_pw_next_mesh, g_pw_tix, g_pw_done, g_pw_made, g_pw_had, g_pw_bad; static uint64_t g_pw_t0; static uint32_t g_pw_seed_n;
-static int64_t pw_bg_progress(void) {   // 343: the prewarm threads' keys while they run (nxhost_prewarm_progress), 0 once they end or after Skip
-    if (atomic_load(&g_pw_running) <= 0 || !g_pw_limit || atomic_load(&g_pp_skip)) return 0;
-    uint32_t k = atomic_load(&g_pw_next);
-    return ((int64_t)g_pw_limit << 32) | (k < g_pw_limit ? k : g_pw_limit);
-}
+static _Atomic int g_pw_halt;   // 345: a thread stopped the prewarm under the memory floor: the others leave their memory wait too (they waited there for good, the start never ended)
 static size_t pw_size(const pwrec *r) { return vka_pw_size(r); }
 static int pw_set_add(uint64_t h) {   // 1 = new
     if (!h) h = 1;
@@ -1588,7 +1583,7 @@ static void *pw_main(void *a) {
     for (;; sw_step(&sw_cur)) {   // PEANUTS: report each processed key while the start waits for them (sw_step, g_pw_counting)
         pause_point();
         if (g_sw_only && mem_mb) { uint64_t av = mem_avail_mb(); if (av && av < mem_mb) { static _Atomic int once; if (!atomic_exchange(&once, 1)) VLOG("Smoother next start: the prewarm stopped at %llu MB available (DM_VK_PREWARM_MEM_MB=%u): this driver holds memory for each pipeline", (unsigned long long)av, mem_mb); break; } }   // PEANUTS: on a driver that does not prewarm, every thread stops (before the wait below, which would wait for a thread that stopped)
-        if (me > 0 && mem_mb && !g_sw_only) { uint64_t t0 = 0, av; while ((av = mem_avail_mb()) && av < mem_mb && nm < limit && atomic_load(&g_pw_next) < limit - nm) { if (!t0) t0 = now_ns(); usleep(250000); pause_point(); }   // PEANUTS: !g_sw_only
+        if (me > 0 && mem_mb && !g_sw_only) { uint64_t t0 = 0, av; while ((av = mem_avail_mb()) && av < mem_mb && nm < limit && atomic_load(&g_pw_next) < limit - nm && !atomic_load(&g_pw_halt) && !atomic_load(&g_pp_skip)) { /* 345: g_pw_halt, g_pp_skip */ if (!t0) t0 = now_ns(); usleep(250000); pause_point(); }   // PEANUTS: !g_sw_only
                                 if (t0) atomic_fetch_add(&g_pw_memwait_ns, now_ns() - t0); }
         if (g_sw_tf_n && !atomic_load(&g_pp_skip)) { uint32_t t = atomic_fetch_add(&g_sw_tf_next, 1); if (t < g_sw_tf_n) { sw_tf_make(t); continue; } }   // PEANUTS: Smoother next start's capture pipelines first (sw_tf_make)
         // Every thread, the first included, stops for good under the prepare floor (DM_VK_PSO_PREP_MIN_AVAIL_MB, 0 off): the first thread going on alone at a few hundred
@@ -1596,7 +1591,8 @@ static void *pw_main(void *a) {
         static int64_t pw_floor = -1; if (pw_floor < 0) pw_floor = VKA_ENV("DM_VK_PSO_PREP_MIN_AVAIL_MB", VKPG_MIN_AVAIL_MB);
         if (pw_floor > 0) { uint64_t av = mem_avail_mb();
             if (av && av < (uint64_t)pw_floor) { static _Atomic int said; if (!atomic_exchange(&said, 1)) VLOG("prewarm: stopped with MemAvailable %llu MiB, under %llu MiB (DM_VK_PSO_PREP_MIN_AVAIL_MB): the rest is made when drawn or at the next start", (unsigned long long)av, (unsigned long long)pw_floor);
-                                         break; } }
+                                         atomic_store(&g_pw_halt, 1); break; } }
+        if (atomic_load(&g_pw_halt)) break;   // 345: another thread stopped it
         uint32_t i = me == 0 ? atomic_fetch_add(&g_pw_next_mesh, 1) : nm;   // the mesh thread: the next mesh record while there is one
         if (i >= nm) { uint32_t q = atomic_fetch_add(&g_pw_next, 1); i = nm + q; }
         if (i >= limit || atomic_load(&g_pp_skip)) break;   // PEANUTS: match the startup progress total; Play anyway
