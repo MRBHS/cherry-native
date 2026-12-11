@@ -1097,6 +1097,7 @@ public final class GameSheet {
         File importDest = buildGameDir != null ? buildGameDir : PeanutsPrefs.homeFor(a, title.base == null ? null : title.base.file);
         File packVolume = buildGameDir != null ? new File(buildGameDir, "pack") : a.getExternalFilesDir(null);
         String warn = SpaceEstimate.warning(copyBytes, packBasis, needsImport, importDest, packVolume);
+        spaceWarn = warn;   // Cherry: Prepare asks first when the estimate does not fit (startBuild)
         long need = SpaceEstimate.totalNeeded(copyBytes, packBasis, needsImport);
         long free = SpaceEstimate.freeBytes(packVolume);
         boolean known = free > 0 && free != Long.MAX_VALUE;   // (MAX_VALUE: the volume is not known)
@@ -1414,8 +1415,19 @@ public final class GameSheet {
      * Build, or Build anyway: for an UNSUPPORTED version (P1) this always asks first (Prepare never relaxes the check on its own any more, so without this
      * question the build would just stop and ask again from its stopped card)
      */
+    /** The storage estimate's warning as the sheet last showed it (SpaceEstimate.warning), null when it fits or is not known */
+    private String spaceWarn;
+
     private void startBuild() {
         if (title == null || probing != null) return;   // probing: the picked update is still being read, and its version decides the request
+        // Cherry: a build that does not fit ran out of space part way (players' reports: ~45 GB for a 33 GB game); Prepare now asks first, and still lets it go on
+        // (the estimate is a rough multiplier, SpaceEstimate)
+        String sw = spaceWarn;
+        if (sw != null) {
+            PUi.confirmDanger(a, dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_space_build_q), sw + " " + dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_space_build_note),
+                    dev.nxnative.android.Tx.s(dev.nxnative.android.R.string.ui_space_build_anyway), () -> { spaceWarn = null; startBuild(); });
+            return;
+        }
         if (chosenVersionState() == LibraryScanner.VersionState.UNSUPPORTED) {
             PUi.confirmDanger(a, "Build anyway?", "Version " + versionText(chosenUpdate != null ? chosenUpdate.version : LibraryScanner.baseVersion(title))
                             + " is untested. This app version supports " + supportedShortText() + ". The build goes on without that check, so the game may not start, "

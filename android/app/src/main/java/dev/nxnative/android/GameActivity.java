@@ -196,6 +196,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // Auto with a gamepad connected, or Off: the handle goes with the controls (Back or a gamepad's Home button opens the menu, and the panel from it)
         InGamePanel.attach(this, root, panel);   // 296 (Peanuts 0.1.11): the game menu at the left (dev.peanuts.ingame.GameMenu) and the rail's quick menu at the right
         controls.onSwitch = v -> updateHandle(v);
+        controls.setGame(id);   // Wave 4 (Peanuts 0.2.0): the game's own layout and feel where it has them (GameLayouts)
         controls.setMode(TouchControls.mode(this, id));
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> handle.setTranslationY((b - t) * 0.3f - 70 * dp));
         // Paused (pause(): the in-game panel's Pause, or the screen coming back with pause-on-return on): the game is suspended until a tap, or A / Start on a gamepad.
@@ -930,6 +931,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         env.add(CrtFilter.line(this, id));   // PEANUTS: the CRT filter (Settings › Display, Game settings, the in-game panel; CrtFilter)
         if (Prefs.drsGame(id)) { int[] drs = Prefs.DRS[Prefs.drs(this, id)]; env.add("DM_DRS=" + drs[0] + "," + drs[1]); }   // dynamic resolution range (Prefs.DRS)
         if (!Chains.s1(id)) env.add("DM_PANEL_MAX_HZ=" + Prefs.panelMaxHz(this));   // 307: Peanuts (the S1 host's own launcher) never sends it   // EVOLVED: 273 — the panel's top rate: the host steps 40 fps in ticks of 1/120 s only on a multiple of 120 Hz
+        if (Chains.s1(id) && prof != null) {   // Wave 3: the Switch 1 profile's rows as data (Peanuts 0.2.0: hle_fpslock.c, loader.c, hle_uemalloc.c read them from the environment)
+            if (!prof.fpsLocks.isEmpty()) env.add("DM_FPS_LOCK_ROWS=" + prof.fpsLocks);   // the engine frame-limit rows (applied only at a cap: DM_FPS_TARGET)
+            if (!prof.drsFloors.isEmpty()) env.add("DM_DRS_FLOOR_ROWS=" + prof.drsFloors);   // the dynamic-resolution floor rows (applied only with DM_DYNAMIC_RESOLUTION=1)
+            if (!prof.ueMalloc.isEmpty()) env.add("DM_UE_MALLOC=" + prof.ueMalloc);   // the Unreal allocator rows (the host matches the main build)
+            if (prof.elapsedFrameStep) env.add("DM_FPS_ELAPSED_STEP=1");   // fps_step_elapsed: the game clock steps by elapsed time at a cap (loader.c; was a build list in the code)
+        }
         int cap = Prefs.fpsCap(this, id);   // the game's own frame rate cap (its in-game panel, its Game settings), else the main screen's (unset: the profile's fps_target)
         if (gameOwnedAtStart) {
             env.add("DM_FPSLOCKER="); env.add("DM_FPSLOCKER_OWNED=1"); env.add("DM_FPSLOCKER_INTERVAL=0"); env.add("DM_FPS_TARGET=0"); env.add("DM_FPS_LIMIT=0");
@@ -956,6 +963,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // PEANUTS: and a game that starts at its default limit (FrameRateCaps.defaultLimit), which its profile's own limit (none for opt-in present pacing) is not
             if (Prefs.chosenFpsCap(this, id) || FrameRateCaps.ownedBefore(prof)) { int pace = Prefs.paceCap(this, id); env.add("DM_FPS_LIMIT=" + limitRate(pace)); }   // PEANUTS: limitRate, at most the display's highest rate
         } else if (cap >= 0) env.add("DM_FPS_TARGET=" + cap);
+        if (Prefs.thermalCap(this, id)) env.add("DM_THERMAL_CAP=1");   // Game settings › Hold 30 fps when hot (off by default, a profile's thermal_cap too): rates above 30 hold 30 while the phone is hot (hle_nvn.c thermal_capped)
         if (Prefs.frameSkip(id) && !Prefs.decouple(this, id)) env.add("DM_FPS_DECOUPLE=0");   // Full game speed at low frame rates off for a frame-skip game (the in-game panel changes it live); its presentation stays the game's interval
         if (Chains.s1(id)) {   // 307: a Switch 1 game on Peanuts' timing: its FPSLocker plan counts one guest vsync as 1/60 s, so the vsync event and the present tick stay at 60
             env.removeIf(s -> s.startsWith("DM_VSYNC_HZ=") || s.startsWith("DM_PRESENT_HZ=") || s.startsWith("DM_PRESENT_INTERVAL="));

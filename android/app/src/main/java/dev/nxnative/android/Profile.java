@@ -35,6 +35,9 @@ final class Profile {
     List<OptionGroup> optionGroups = Collections.emptyList();
     boolean thermalCap;
     String threadTuning = "";
+    String fpsLocks = "";    // Wave 3: game.tsv fps_lock rows (s1.gradle fpsLockOf), passed as DM_FPS_LOCK_ROWS (hle_fpslock.c)
+    String drsFloors = "";   // Wave 3: game.tsv drs_floor rows (s1.gradle drsFloorOf), passed as DM_DRS_FLOOR_ROWS
+    String ueMalloc = "";    // Wave 3: game.tsv ue_malloc rows (s1.gradle ueMallocOf), passed as DM_UE_MALLOC (hle_uemalloc.c)
     String localPlay = "";
     String displayModes = "";   // EVOLVED: 272 — game.tsv display_mode rows (build.gradle displayModesOf): "handheld=0/2/1280x720,dock=1/2/1920x1080"; Game settings › Mode (GameDisplay)
     String presets = "";   // game.tsv res_preset rows with their windows' scene_output rows (build.gradle presetsOf): "id|label|window|mode|height|outW|outH|measured", ';' between them; Game settings › Resolution (ResPresets)
@@ -714,6 +717,9 @@ final class Profile {
             p.optionGroups = parseOptionGroups(c.length > 44 ? c[44] : "");
             p.localPlay = c.length > 45 ? c[45] : "";
             p.threadTuning = c.length > 46 ? c[46] : "";
+        p.fpsLocks = c.length > 47 ? c[47] : "";    // Wave 3: fps_lock
+        p.drsFloors = c.length > 48 ? c[48] : "";   // Wave 3: drs_floor
+        p.ueMalloc = c.length > 49 ? c[49] : "";    // Wave 3: ue_malloc
             out.add(p);
         }
         return out;

@@ -45,6 +45,13 @@
         <activity android:name="dev.peanuts.users.WhoPlaysActivity" android:label="Who's playing?" android:exported="false" android:theme="@style/Theme.Banana" android:taskAffinity="" android:excludeFromRecents="true" />   <!-- PEANUTS: Who's playing? when the app opens, and before a game a shortcut or a frontend starts (a task of its own then, so Home never shows in between) -->
         <activity android:name="dev.peanuts.mii.MiiEditor" android:label="Mii editor" android:exported="false" android:theme="@style/Theme.Banana" />   <!-- PEANUTS: the Mii editor, opened for a result -->
         <activity android:name="dev.peanuts.CatalogActivity" android:label="Dual-screen companions" android:exported="false" android:theme="@style/Theme.Banana" />   <!-- PEANUTS: the companion catalog (Settings › Library › Companions) -->
+        <!-- Wave 4 (Peanuts 0.2.0): the Controllers page; Settings › On-screen controller, its Colors page and its layout editor without a game (TouchEditor) -->
+        <activity android:name="dev.peanuts.controllers.ControllersActivity" android:label="Controllers" android:exported="false" android:theme="@style/Theme.Banana"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <activity android:name="dev.nxnative.android.TouchPage" android:label="On-screen controller" android:exported="false" android:theme="@style/Theme.Banana" />
+        <activity android:name="dev.nxnative.android.TouchColors" android:label="Colors" android:exported="false" android:theme="@style/Theme.Banana" />
+        <activity android:name="dev.nxnative.android.TouchEditor" android:label="Edit layout" android:exported="false" android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
         <activity android:name="dev.peanuts.ui.ThemePage" android:label="Theme" android:exported="false" android:theme="@style/Theme.Banana" />   <!-- PEANUTS: Settings › App › Look › Theme (dev.peanuts.ui.ThemePage) -->
         <activity android:name="dev.peanuts.ui.UpdatePage" android:label="Update" android:exported="false" android:launchMode="singleTop" android:theme="@style/Theme.Banana" />   <!-- PEANUTS: the app's update (dev.peanuts.ui.UpdatePage) -->
         <!-- PEANUTS: the adb control interface's one door (peanuts/docs/CONTROL.md). Exported, and guarded by android.permission.DUMP: Android checks it against

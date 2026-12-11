@@ -184,7 +184,9 @@ final class Prefs {
     static void padFirst(Context c, String key) { of(c).edit().putString("pad_first", key == null ? "" : key).commit(); }
 
     /** Button mapping (PadMap, DM_PAD_MAP): Settings' default ("" = none: the host's default), then each game's own (unset = Settings'; "" = none for this game) */
-    static String padMap(Context c) { return of(c).getString("pad_map", !BuildConfig.NX_PEANUTS_ID.isEmpty() ? PEANUTS_PAD_MAP : ""); }   // PEANUTS: a Peanuts build, whatever its -PnxAppId
+    static String padMap(Context c) { return of(c).getString("pad_map", appPadMap()); }
+    /** The app's own default Button mapping (Wave 4: the controllers page measures its set-up against it) */
+    static String appPadMap() { return !BuildConfig.NX_PEANUTS_ID.isEmpty() ? PEANUTS_PAD_MAP : ""; }   // PEANUTS: a Peanuts build, whatever its -PnxAppId
     /** PEANUTS: the Peanuts app's default Button mapping: the face buttons by name (A=A, B=B, X=X, Y=Y), i.e. A/B and X/Y swapped from the positional default; the editor changes it */
     static final String PEANUTS_PAD_MAP = "BUTTON_A=A,BUTTON_B=B,BUTTON_X=X,BUTTON_Y=Y";
     static void padMapDefault(Context c, String spec) { of(c).edit().putString("pad_map", spec == null ? "" : spec).commit(); }
@@ -354,7 +356,7 @@ final class Prefs {
     static boolean zelda(String id) { return "0400486024DEC000".equals(id); }
     static final int[] ZELDA_CAPS = {0, 20, 30, 60};
     static int[] paceChoices(String id) { return zelda(id) ? ZELDA_CAPS : PACE_CAPS; }
-    static String paceLabel(String id, int v) { return zelda(id) && v == 0 ? "Original" : paceLabel(v); }
+    static String paceLabel(String id, int v) { return v == FrameRateCaps.GAME_OWNED ? Tx.s(R.string.game_fps_game_owned) : zelda(id) && v == 0 ? "Original" : paceLabel(v); }   // Game owned as Peanuts shows it: paceCap reads it as 60, which the game does not run at
     static int paceCap(Context c, String titleId) {
         migrateFpsCap(c, titleId);
         int pl = profileLimit(titleId);
@@ -471,7 +473,7 @@ final class Prefs {
                       dlss ? GameUpscaler.ownDlssMode(c, titleId) : GameUpscaler.ownMode(c, titleId), r));
         if (steps(titleId)) out.add(state(Recommend.HOLD60, Recommend.onOff(hold60(c, titleId)), own(c, "hold60", titleId), r));
         boolean lim = limited(titleId);
-        out.add(state(Recommend.FPS_CAP, Recommend.capName(lim ? paceCap(c, titleId) : fpsCap(c, titleId), lim), ownFpsCap(c, titleId), r));
+        out.add(state(Recommend.FPS_CAP, Recommend.capName(lim ? paceMenuValue(c, titleId) : fpsCap(c, titleId), lim), ownFpsCap(c, titleId), r));
         if (drsGame(titleId)) out.add(state(Recommend.DRS, Recommend.DRS_VALUES[drs(c, titleId)], ownDrs(c, titleId), r));
         if (p.vegetationDetail) out.add(state(Recommend.VEGETATION, Recommend.onOff(fullVegetation(c, titleId)), own(c, "full_vegetation", titleId), r));
         out.add(state(Recommend.KEEP_GPU, Recommend.onOff(keepGpuUp(c, titleId)), own(c, "vk_adpf_span_any", titleId), r));   // DEF-B B2
@@ -790,6 +792,9 @@ final class Prefs {
      * Off by default: the GPU stays at a higher clock in menus for every game, so the phone runs warmer (docs/reference/frame-rate.md "The GPU stays at a low clock after a menu")
      */
     static boolean keepGpuUp(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_adpf_span_any", titleId), Recommend.bool(rec(c, titleId, Recommend.KEEP_GPU), false)); }   // DEF-B B2: the profile's recommend keep_gpu
+    /** Game settings › Hold 30 fps when hot (DM_THERMAL_CAP): off unless the player turns it on, a profile's thermal_cap included */
+    static boolean thermalCap(Context c, String titleId) { return of(c).getBoolean(gameKey("thermal_cap", titleId), false); }
+    static void thermalCap(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("thermal_cap", titleId), on).commit(); }
     static void keepGpuUp(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_adpf_span_any", titleId), on).commit(); }
     /** Game settings › Fast FP16 shader math (TU_DEBUG=fp16, FD_MESA_DEBUG=fp16: Mesa reads them, the host reads no DM_ switch): native 16-bit half-precision ALU instructions on Turnip. Off by default */
     static boolean fp16(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_fp16", titleId), false); }

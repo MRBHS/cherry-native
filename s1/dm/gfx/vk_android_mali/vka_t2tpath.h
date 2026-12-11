@@ -1,6 +1,7 @@
 // How a texture-to-texture copy is done on Vulkan (vka_exec.c copy_t2t)
 #ifndef VKA_T2TPATH_H
 #define VKA_T2TPATH_H
+#include <stdint.h>
 enum {
     T2T_COPY = 1,     // vkCmdCopyImage: same size, no mirror, same block size and sample count
     T2T_BLIT,         // vkCmdBlitImage: scaled or mirrored, between formats of one kind
@@ -26,5 +27,22 @@ static inline int t2t_path(int exact, int skind, int dkind, int compressed, int 
     if (skind && skind < 3) return T2T_NONE;
     if (!blit_dst) return dkind == 3 ? T2T_DEPTH_DRAW : dkind < 3 ? T2T_COLOR_DRAW : T2T_NONE;
     return T2T_BLIT;
+}
+// PEANUTS(upstream-candidate): clamp plain vkCmdCopyImage extents to both source and destination mip dimensions.
+// NVN clips CopyTextureToTexture to the subresource extents; passing an oversized region to vkCmdCopyImage is undefined
+// in Vulkan and overflows out of the destination image on Adreno. Returns 1 when a positive region remains, 0 otherwise.
+static inline int t2t_clamp_extent(int sx, int sy, int dx, int dy, int w, int h,
+                                   uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh,
+                                   uint32_t *out_w, uint32_t *out_h) {
+    if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || w <= 0 || h <= 0) return 0;
+    int64_t rw = w, rh = h;
+    if (rw > (int64_t)sw - sx) rw = (int64_t)sw - sx;
+    if (rw > (int64_t)dw - dx) rw = (int64_t)dw - dx;
+    if (rh > (int64_t)sh - sy) rh = (int64_t)sh - sy;
+    if (rh > (int64_t)dh - dy) rh = (int64_t)dh - dy;
+    if (rw <= 0 || rh <= 0) return 0;
+    *out_w = (uint32_t)rw;
+    *out_h = (uint32_t)rh;
+    return 1;
 }
 #endif

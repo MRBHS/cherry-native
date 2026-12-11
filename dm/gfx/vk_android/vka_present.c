@@ -949,7 +949,10 @@ static int present_one(const pq_item *it) {
     // attachment views yet: blitted once, and the next swapchain has them. A view that failed on a swapchain made for FSR is not asked for again: each present would make a
     // new swapchain (a queue idle) and fail the same way
     int one = one_pass_wanted(), scaler = fsr_wanted() || one >= 0;
-    int fsr = blit > 0 && scaler && (dw > cw || dh > ch) && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+    // Cherry: FSR 1 (not a one-pass scaler) also at 1:1 when sharpening is on (DM_VK_FSR_SHARP >= 0): a game that scales its own scene to the window reached the screen
+    // with no sharpening at all and looked softer than its handheld picture, which FSR scales; EASU at 1:1 places it, RCAS sharpens it
+    int sharp11 = one < 0 && fsr_wanted() && dw == cw && dh == ch && VKA_ENVF("DM_VK_FSR_SHARP", 0.25) >= 0;
+    int fsr = blit > 0 && scaler && (dw > cw || dh > ch || sharp11) && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
               && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
     if (!fsr && scaler && im) { static int told; if (!told++) VLOGQ(present, "%s wanted but not used: blit %d, picture %dx%d -> %dx%d, usage %#x, linear filter %d", one >= 0 ? g_ps_names[one] : "FSR", blit, cw, ch, dw, dh,
                                                            (unsigned)im->usage, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0); }

@@ -185,8 +185,9 @@ static VkResult create(const VkInstanceCreateInfo *in, const VkAllocationCallbac
 //  - a swapchain (GSwap) whose images are plain images of the host's (proxies). Each present copies the proxy into an image of the real Android
 //    swapchain and presents that. The real swapchain is made again on a new window; while there is none, acquire and present wait (the game is
 //    in the background, and the launcher has paused it) in 16 ms slices that never hold the window, so surfaceDestroyed is not held up.
-// The real swapchain has as many images as the guest asked for (Hades indexes its per-frame arrays with the image index), so in the normal case the
-// guest's index is the real one; after a window change a present may copy into another real image than its index (acquired by the host itself).
+// The guest has exactly the images it asked for (a guest may index its per-frame arrays with the image index) and gets them in turn; the real
+// swapchain has as many where Android allows it, more where it does not (Android 15 and later: at least 4). Each present goes to the real image
+// its acquire took; after a window change a present may copy into another real image (acquired by the host itself).
 // The swap extent is in the same pre-transform buffer coordinates as the VI source crop (not the display size).
 enum { GMAX = 8 };
 typedef struct GSurf { struct GSurf *next; VkInstance inst; VkSurfaceKHR real; uint64_t epoch; } GSurf;
@@ -274,12 +275,15 @@ static int swap_window(GSwap *s) {
     VkSwapchainCreateInfoKHR ci = s->ci;
     ci.surface = s->surf->real; ci.oldSwapchain = VK_NULL_HANDLE; ci.minImageCount = s->want_min;
     ci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    uint32_t least = 1;   // the fewest images worth asking Android for
     if (last_physical) {   // Android lists IDENTITY / rotations and OPAQUE / INHERIT; a Switch game may ask for a transform or alpha the Android surface lacks
         VkSurfaceCapabilitiesKHR caps;
         if (real_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(last_physical, ci.surface, &caps) == VK_SUCCESS) {
             if (!(caps.supportedTransforms & ci.preTransform)) ci.preTransform = caps.currentTransform;
             if (!(caps.supportedCompositeAlpha & ci.compositeAlpha))
                 ci.compositeAlpha = caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+            // The surface's minimum is above the guest's ask (Android 15 and later: 4): asking for fewer is outside the spec and gives no fewer images
+            if (caps.minImageCount > s->asked) { least = caps.minImageCount; if (ci.minImageCount < least) ci.minImageCount = least; }
             if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) VRED("guest swapchain: the Android surface lists no transfer destination use (0x%x)", caps.supportedUsageFlags);
             static int told; if (told++ < 4) VLOG("guest surface caps: current %ux%u transform 0x%x (supported 0x%x), alpha 0x%x, images %u..%u", caps.currentExtent.width, caps.currentExtent.height,
                  caps.currentTransform, caps.supportedTransforms, caps.supportedCompositeAlpha, caps.minImageCount, caps.maxImageCount);
@@ -291,7 +295,7 @@ static int swap_window(GSwap *s) {
     for (int tries = 0; r == VK_SUCCESS && tries < 4; tries++) {
         n = 0; real_vkGetSwapchainImagesKHR(s->dev, s->real, &n, NULL);
         VLOG("guest swapchain: %u images for minImageCount %u (game asked %u)", n, ci.minImageCount, s->asked);
-        if (n <= s->asked || ci.minImageCount <= 1) break;
+        if (n <= s->asked || ci.minImageCount <= least) break;
         uint32_t want = ci.minImageCount > n - s->asked ? ci.minImageCount - (n - s->asked) : 1;
         real_vkDestroySwapchainKHR(s->dev, s->real, NULL); s->real = VK_NULL_HANDLE;
         ci.minImageCount = want;
@@ -310,7 +314,8 @@ static int swap_window(GSwap *s) {
     vka_guest_end_wsi();
     if (r != VK_SUCCESS) { if (s->real) swap_drop_real(s); s->real = VK_NULL_HANDLE; return 0; }
     s->want_min = ci.minImageCount; s->epoch = e;
-    if (s->nreal != s->n) VRED("guest swapchain: %u Android images for the guest's %u", s->nreal, s->n);
+    if (s->nreal < s->n) VRED("guest swapchain: %u Android images for the guest's %u", s->nreal, s->n);
+    else if (s->nreal > s->n) VLOG("guest swapchain: %u Android images for the guest's %u (the guest gets its own in turn)", s->nreal, s->n);
     return 1;
 }
 

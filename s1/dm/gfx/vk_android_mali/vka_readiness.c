@@ -39,7 +39,7 @@ static const char *const k_exts[] = {
     VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, "VK_ANDROID_external_memory_android_hardware_buffer",
 };
 
-// Formats whose sparse residency decides how large sparse texture arrays are made (vka_tex.c: a format without it gets a dense image, capped by DM_VK_SPARSE_DENSE_MB)
+// Formats whose sparse residency decides how large sparse texture arrays are made (vka_tex.c: a format without it gets a dense image, capped by DM_VK_SPARSE_RES dense_mb=)
 static const struct { const char *name; VkFormat f; } k_sparse_fmt[] = {
     {"rgba8", VK_FORMAT_R8G8B8A8_UNORM}, {"rgba16f", VK_FORMAT_R16G16B16A16_SFLOAT}, {"bc1", VK_FORMAT_BC1_RGBA_UNORM_BLOCK}, {"bc6h", VK_FORMAT_BC6H_UFLOAT_BLOCK},
     {"bc7", VK_FORMAT_BC7_UNORM_BLOCK}, {"astc4x4", VK_FORMAT_ASTC_4x4_UNORM_BLOCK}, {"astc8x8", VK_FORMAT_ASTC_8x8_UNORM_BLOCK},
@@ -95,7 +95,7 @@ static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, 
     PFN_vkGetPhysicalDeviceProperties2 props = (PFN_vkGetPhysicalDeviceProperties2)gipa(inst, "vkGetPhysicalDeviceProperties2");
     if (advertised && props) { VkPhysicalDeviceProperties2 p = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pp}; props(pd, &p); }
     char why[160] = "placed probe disabled";
-    if ((advertised || try_placed) && (!advertised || placed.memoryMapPlaced))
+    if (!advertised || placed.memoryMapPlaced)
         ok = peanuts_placed_probe(&probe, dev, type, bda.bufferDeviceAddress, pp.minPlacedMemoryMapAlignment, why, sizeof why);
     put(o, "memory.placedUsable=%d\nmemory.placedProbe=%s\n", ok, why);
     // PEANUTS end

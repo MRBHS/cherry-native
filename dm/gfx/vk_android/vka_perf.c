@@ -202,6 +202,25 @@ static int pace_thermal(float *headroom) {   // the thermal status (-1: not avai
     *headroom = mgr && hr ? hr(mgr, 0) : __builtin_nanf("");
     return mgr && st ? st(mgr) : -1;
 }
+// Cherry (Peanuts 0.2.0's dm_thermal_now, s1 vka_perf.c): the thermal state on iOS's scale (0 nominal, 1 fair, 2 serious, 3 critical) for hle_nvn.c's thermal cap, which
+// holds frame rates above 30 at 30 while serious or worse. Opt-in: only with DM_THERMAL_CAP set and not 0 (Game settings › Hold 30 fps when hot), else -1 (none), so every
+// game runs as before. Its own manager lookup under pthread_once (pace_thermal's is the pace thread's alone); the status is a binder call, read at most once a second
+static void *th_mgr; static int (*th_st)(void *);
+static void th_look(void) { void *h = dlopen("libandroid.so", RTLD_NOW); void *(*acq)(void) = h ? (void *(*)(void))dlsym(h, "AThermal_acquireManager") : NULL;
+                            if (acq) { th_mgr = acq(); th_st = (int (*)(void *))dlsym(h, "AThermal_getCurrentThermalStatus"); } }
+int dm_thermal_now(void) {
+    static _Atomic int on = -1, cached = -1; static _Atomic uint64_t at;
+    int o = atomic_load_explicit(&on, memory_order_relaxed);
+    if (o < 0) { const char *e = getenv("DM_THERMAL_CAP"); o = e && *e && strcmp(e, "0") != 0; atomic_store_explicit(&on, o, memory_order_relaxed); }
+    if (!o) return -1;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + 1, a = atomic_load_explicit(&at, memory_order_relaxed);
+    if (!a || t - a >= 1000000000ull) {   // two threads may both read it at the turn of a second: harmless
+        static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, th_look);
+        int s = th_mgr && th_st ? th_st(th_mgr) : -1;   // Android: 0 none, 1 light, 2 moderate, 3 severe, 4 critical, 5 emergency, 6 shutdown
+        atomic_store_explicit(&cached, s < 0 ? -1 : s >= 4 ? 3 : s == 3 ? 2 : s >= 1 ? 1 : 0, memory_order_relaxed); atomic_store_explicit(&at, t, memory_order_relaxed);
+    }
+    return atomic_load_explicit(&cached, memory_order_relaxed);
+}
 static void pace_cpu(char *b, size_t n) {   // "now/cap" MHz of each cpufreq policy
     size_t o = 0; b[0] = 0;
     for (int k = 0; k < 16 && o < n; k++) {

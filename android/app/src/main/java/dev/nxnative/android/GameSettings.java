@@ -459,6 +459,9 @@ final class GameSettings {
         // system caps the GPU from those reports, at the cost of a higher GPU clock in menus (heat), so off unless the player turns it on
         speed.add(track(recRows, Recommend.KEEP_GPU, new Ui.Setting(a, "🌡️", Tx.s(R.string.game_keep_gpu_clock_up), null).toggle(a, Prefs.keepGpuUp(a, id), (b, on) -> Prefs.keepGpuUp(a, id, on))
                 .says(Tx.s(R.string.game_keep_gpu_clock_up_on), Tx.s(R.string.game_keep_gpu_clock_up_off))));   // DEF-B B2: the profile's recommend keep_gpu
+        // Peanuts 0.2.0's thermal cap (hle_nvn.c thermal_capped), opt-in for every game (Switch 1 and Switch 2 hosts): rates above 30 hold 30 while Android reports the phone hot, back after 30 s cool
+        speed.add(new Ui.Setting(a, "🔥", Tx.s(R.string.game_thermal_cap), null).toggle(a, Prefs.thermalCap(a, id), (b, on) -> Prefs.thermalCap(a, id, on))
+                .says(Tx.s(R.string.game_thermal_cap_on), Tx.s(R.string.game_thermal_cap_off)));
         // DEF-B B2: Front A's generic options (DM_OPT_*, vka.h ZELDA_OR_OPT), per game, off by default; the Zelda decides them before reading any (its rows are not shown)
         if (!DmOptions.ZELDA.equalsIgnoreCase(id)) for (DmOptions.Opt o : DmOptions.ALL)
             options.add(new Ui.Setting(a, "🧪", Tx.s(o.title), null).toggle(a, DmOptions.on(a, id, o), (b, on) -> DmOptions.set(a, id, o, on)).value(Tx.s(o.note)));
@@ -568,6 +571,7 @@ final class GameSettings {
                 Tx.arr(R.array.arr_pad_open)[Prefs.panelPad(a)], w -> Prefs.panelPad(a, id, w < 0 ? null : w), again))
                 .value(ownLabel(Prefs.ownPanelPad(a, id), Tx.arr(R.array.arr_pad_open)[Prefs.panelPad(a, id)])).chevron(a));
         controls.add(new Ui.Setting(a, "🕹️", Tx.s(R.string.common_button_mapping), v -> PadMapUi.forGame(a, g, again)).value(PadMapUi.label(a, id)).chevron(a));
+        controls.add(new Ui.Setting(a, "🎮", Tx.s(R.string.settings_touch_page), v -> TouchPage.open(a, id, g.name)).value(TouchPage.gameLabel(a, id)).chevron(a));   // Wave 4: this game's own on-screen layout
         controls.add(new Ui.Setting(a, "🎨", Tx.s(R.string.settings_touch_look), v -> touchLook(a, g, again)).value(ownLabel(TouchControls.ownLook(a, id), touchLookValue(a, id))).chevron(a));
         controls.add(new Ui.Setting(a, "🎯", Tx.s(R.string.game_motion_sensitivity), v -> motionSens(a, g, again)).value(ownLabel(Prefs.ownMotionSens(a, id), Prefs.MOTION_NAMES[Prefs.motionSens(a, id)])).note(Tx.s(R.string.game_how_far_the_phone_s)).chevron(a));
         controls.add(new Ui.Setting(a, "🅰️", Tx.s(R.string.game_xbox_button_labels), v -> xbox(a, g, again)).value(Prefs.xboxLabel(Prefs.xboxButtons(a, id))).chevron(a));
@@ -878,7 +882,7 @@ final class GameSettings {
     }
 
     static String capLabel(MainActivity a, String id) {
-        String l = Prefs.limited(id) ? Prefs.paceLabel(id, Prefs.paceCap(a, id)) : MainActivity.capLabel(Prefs.fpsCap(a, id));
+        String l = Prefs.limited(id) ? Prefs.paceLabel(id, Prefs.paceMenuValue(a, id)) : MainActivity.capLabel(Prefs.fpsCap(a, id));   // paceMenuValue: what the start runs (GameActivity fpsModeAtStart), Game owned included
         return l;
     }
 

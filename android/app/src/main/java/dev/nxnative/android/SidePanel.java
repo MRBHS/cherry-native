@@ -439,7 +439,8 @@ final class SidePanel extends FrameLayout {
                     Native.fpsLimitSet(FrameRateCaps.limitRate(v, hz));   // PEANUTS: at most the display's highest rate
                     Profile p = Profile.of(game());
                     if (p != null && p.usesFpsModeTarget()) Native.fpsCapSet(p.fpsModeTarget(FrameRateCaps.onScreen(v, hz)));   // PEANUTS: select the native engine mode with the live cap
-                }
+                } else if (act instanceof GameActivity && (restart || (v == FrameRateCaps.GAME_OWNED) != startedOwned))   // saved, not applied: the FPS code plan is written before the code is sealed (loader.c)
+                    android.widget.Toast.makeText(act, Tx.s(R.string.panel_fps_restart, v == FrameRateCaps.GAME_OWNED ? Tx.s(R.string.game_fps_game_owned) : Prefs.paceLabel(v)), android.widget.Toast.LENGTH_LONG).show();
                 refresh();
             });
         } else {

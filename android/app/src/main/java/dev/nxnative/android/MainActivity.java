@@ -908,6 +908,12 @@ public final class MainActivity extends Activity {
                 .setNegativeButton(Tx.s(R.string.common_cancel), null).show());
         touch.value(touchLabel(TouchControls.mode(this)));
         ctl.addView(touch.view);
+        // Wave 4 (Peanuts 0.2.0): the Controllers page (each controller drawn live, its buttons, sticks and set-up) and the On-screen controller page (the editable layout)
+        ctl.addView(new Ui.Setting(this, "ðŸ•¹ï¸", Tx.s(R.string.settings_controllers_page), v -> dev.peanuts.controllers.ControllersActivity.open(this)).chevron(this).view);
+        ctl.addView(new Ui.Setting(this, "ðŸŽ®", Tx.s(R.string.settings_touch_page), v -> TouchPage.open(this)).chevron(this).view);
+        // Wave 4 (Peanuts 0.2.0): the Controllers page (each controller drawn live, its buttons, sticks and set-up) and the On-screen controller page (the editable layout)
+        ctl.addView(new Ui.Setting(this, "ðŸ•¹ï¸", Tx.s(R.string.settings_controllers_page), v -> dev.peanuts.controllers.ControllersActivity.open(this)).chevron(this).view);
+        ctl.addView(new Ui.Setting(this, "ðŸŽ®", Tx.s(R.string.settings_touch_page), v -> TouchPage.open(this)).chevron(this).view);
         Ui.Setting rot = new Ui.Setting(this, "🔄", Tx.s(R.string.common_screen_rotation), null).chevron(this);
         rot.view.setOnClickListener(v -> new PadFocus.Builder(this).setTitle(Tx.s(R.string.common_screen_rotation))
                 .setSingleChoiceItems(Tx.arr(R.array.arr_rotation), Prefs.rotationAuto(this) ? 1 : 0, (d, w) -> { Prefs.rotationAuto(this, w == 1); rot.value(rotationLabel(w == 1)); d.dismiss(); })

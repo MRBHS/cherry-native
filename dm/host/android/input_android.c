@@ -214,12 +214,20 @@ bool nxhost_input_axes(int device, const int *axes, const float *values, int n) 
 bool nxhost_input_axis(int device, int axis, float value) { return nxhost_input_axes(device, &axis, &value, 1); }
 void nxhost_input_deadzone(float dz) { pthread_mutex_lock(&g_mu); g_dz = dz < 0 ? 0 : dz > 0.9f ? 0.9f : dz; pthread_mutex_unlock(&g_mu); }
 
-void nxhost_input_touch(int action, int id, float x, float y) {
+// Cherry (Peanuts 0.2.0, as the Switch 1 host): the touch with its contact's size (the launcher's Native.touch2), and the on-screen controls' feel (Native.touchTune:
+// pair, diagonal, D-pad slide, how a finger is read, contact size; input_map.c nxin_touch_tune)
+void nxhost_input_touch2(int action, int id, float x, float y, float size) {
     pthread_mutex_lock(&g_mu); touch_once();
     if (g_held) { pthread_mutex_unlock(&g_mu); return; }
-    int r = nxin_touch_event(&g_touch, action, id, x, y);
+    int r = nxin_touch_event2(&g_touch, action, id, x, y, size);
     if (r & 1) publish_touch_pad();
     if (r & 2) publish_fingers();
+    pthread_mutex_unlock(&g_mu);
+}
+void nxhost_input_touch(int action, int id, float x, float y) { nxhost_input_touch2(action, id, x, y, 0); }
+void nxhost_touch_tune(int pair, int diagonal, bool dpad_slide, int method, int contact) {
+    pthread_mutex_lock(&g_mu); touch_once();
+    nxin_touch_tune(&g_touch, pair, diagonal, dpad_slide, method, contact);
     pthread_mutex_unlock(&g_mu);
 }
 void nxhost_touch_layout(float vw, float vh, float px, float py, float pw, float ph) {

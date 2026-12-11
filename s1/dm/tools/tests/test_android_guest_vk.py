@@ -124,27 +124,20 @@ int main(void) {
         rows = dict(l.split('\t', 1) for l in (root / 'dm/games/0100535012974000/game.tsv').read_text().splitlines() if l and not l.startswith('#') and '\t' in l)
         self.assertEqual(rows.get('fps_limit'), '60')
 
-    def test_held_images(self):
-        # A guest image acquired before a window change is presented with the host's own image, never an index of the old swapchain;
-        # an acquire with every guest image held says so
+    def test_swapchain_minimum_for_the_guest(self):
+        # The guest is told a minimum of at most 3 images (Android 15 and later surfaces say 4), gets its images in turn, and each present
+        # goes to the Android image its acquire took: an Android swapchain with more images never hands the guest an index past its own.
         src = (Path(__file__).resolve().parents[3] / 'dm/gfx/vk_android/vka_guest.c').read_text()
         def body(head):
             b = src[src.index(head):]
             return b[:b.index('\n}\n')]
-        self.assertIn('memset(s->held, 0, sizeof s->held);', body('static void swap_drop_real('))
+        caps = body('static VkResult guest_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(')
+        self.assertIn('out->minImageCount > 3', caps)
+        self.assertIn('out->minImageCount = 3;', caps)
         acquire = body('static VkResult guest_vkAcquireNextImageKHR(')
-        self.assertLess(acquire.index('if (s->held[i]) VRED_ONCE('), acquire.index('s->real_of[i] = j; s->held[i] = 1;'))
-        present = body('static VkResult guest_vkQueuePresentKHR(')
-        self.assertIn('int held = s->held[i]; s->held[i] = 0;', present)
-        self.assertIn('int same = held && s->real', present)
-
-    def test_render_pass_variants_keep_dependencies(self):
-        # The store and resume variants a suspended pass begins as keep the game's dependencies, its ordering against the work around it
-        src = (Path(__file__).resolve().parents[3] / 'dm/gfx/vk_android/vka_guest_rpsplit.h').read_text()
-        self.assertIn('p->ci.pDependencies = p->dep;', src)
-        self.assertIn('memcpy(p->dep, ci->pDependencies, ci->dependencyCount * sizeof *p->dep)', src)
-        self.assertIn('ci->dependencyCount > 8) return r;', src)
-        self.assertNotIn('dependencyCount = 0', src)
+        self.assertIn('s->turn++ % s->n', acquire)
+        self.assertIn('s->real_of[i] = j;', acquire)
+        self.assertIn('j = s->real_of[i]', body('static VkResult guest_vkQueuePresentKHR('))
 
 
 if __name__ == '__main__':

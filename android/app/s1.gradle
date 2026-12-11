@@ -118,7 +118,8 @@ def fpsLockerOf = { String game ->
                  'inverse_f32', 'frame_scaled_f32', 'target_scaled_f32', 'time_ratio_f32',
                  'flag_cap_u8', 'target_i32', 'zero_u16', 'time_step_pair_f32', 'constant_i32',
                  'elapsed_fps_f32', 'flag_cap_u32_gt', 'step_ticks_u32', 'target_offset_f32',
-                 'frame_offset_ms_f32', 'vsync_index_u32', 'vsync_floor_u32']
+                 'frame_offset_ms_f32', 'vsync_index_u32', 'vsync_floor_u32',
+                 'zero_u8']   // Peanuts 0.2.0: one byte cleared at any alignment (fpslocker_rows.h fpw_apply_bytes)
     // PEANUTS: reviewed typed rows include dynamic elapsed FPS and full-width state caps.
     (tsvRows(game, 'fpslocker') + tsvRows(game, 'fps_memory')).collect { c ->
         if (c.size() != 6 || !(c[1] ==~ /[0-9a-f]{32}/) || !(c[2] in kinds)
@@ -162,18 +163,18 @@ def presentOnlyOf = { String game -> tsvRows(game, 'fps_limit_present').isEmpty(
 // Hold 60 fps (Prefs.steps, Prefs.hold60: DM_FPS_HOLD60), one step a frame, where the game's own mode drops to two steps (30 fps) after a frame its work overran
 // or a host frame step (fps_target with the rewriter's FRAME_STEP stubs in the profile's patches.py: Ocarina of Time), which Hold 60 fps keeps at one vsync, late time paid back
 // PEANUTS: a FRAME_STEP the profile's patches.py defines (a line "FRAME_STEP = ..."), not the word in its header comment (Link's Awakening had a Hold 60 fps row that did nothing: fps cap audit B4)
-def stepsOf = { String game -> def pp = new File(repo, "dm/games/$game/patches.py"); def ft = tsvRows(game, 'fps_target'); (!tsvRows(game, 'fps_steps').isEmpty() || (!ft.isEmpty() && ft[0].size() > 1 && ft[0][1].trim() != '0' && pp.isFile() && pp.text =~ /(?m)^\s*FRAME_STEP\s*=/)) ? '1' : '' }
+def stepsOf = { String game -> def pp = new File(repo, "dm/games/$game/patches.py"); def pt = new File(repo, "dm/games/$game/patches.tsv"); def ft = tsvRows(game, 'fps_target'); (!tsvRows(game, 'fps_steps').isEmpty() || (!ft.isEmpty() && ft[0].size() > 1 && ft[0][1].trim() != '0' && ((pp.isFile() && pp.text =~ /(?m)^\s*FRAME_STEP\s*=/) || (pt.isFile() && pt.text =~ /(?m)^step_(put|reloc_site)\t/)))) ? '1' : '' }   // Wave 3: patches.tsv step rows too
 // PEANUTS begin: the profile's fps_target (empty without one or at 0): a game without a frame limit starts at it until the player picks a cap (Prefs.fpsCap; fps cap audit B3)
 def fpsTargetOf = { String game -> tsvRows(game, 'fps_target').with { rs -> rs.isEmpty() || rs[0].size() < 2 || !(rs[0][1].trim() ==~ /[1-9][0-9]*/) ? '' : rs[0][1].trim() } }
 // The rates beyond 60, 30, 20 and 15 the host's engine rows hold for the game: "40,45" when every main the app builds has a k_locks row of a rate kind in dm/host/hle_fpslock.c
 // (rate_ok: not the vsync kinds, which hold only divisors of 60; a mode switch does not set a rate). The fps_target list then offers 40 and 45 (FrameRateCaps.targetCaps)
-def lockKinds = [:].withDefault { [] }
-new File(repo, 'dm/host/hle_fpslock.c').eachLine { l -> def m = (l =~ /^\s*\{\s*"([0-9a-f]{32})",\s*"[^"]*",[^,]*,[^,]*,\s*([A-Z0-9_]+)/); if (m.find()) lockKinds[m.group(1)] << m.group(2) }
-def vsyncKinds = ['VSYNCS_I32', 'MIN_VSYNCS_I32', 'STEPS_I32', 'EXTRA_VSYNCS_U8', 'MODE_U32', 'TICKS_U32']   // PEANUTS: TICKS_U32 presents in whole vsyncs (hle_fpslock.c rate_ok)
+def lockKinds = { String game -> def m = [:].withDefault { [] }; tsvRows(game, 'fps_lock').each { c -> if (c.size() > 2) m[c[1].trim()] << c[2].trim() }; m }   // Wave 3: the profile's fps_lock rows
+def vsyncKinds = ['vsyncs_i32', 'min_vsyncs_i32', 'extra_vsyncs_u8', 'mode_u32', 'ticks_u32', 'interval_i32', 'interval_mode_u32']   // PEANUTS: ticks_u32 presents in whole vsyncs (hle_fpslock.c rate_ok)
 def fpsRatesOf = { String game ->
     def only = androidBuildsOf(game)
+    def kinds = lockKinds(game)
     def mains = tsvRows(game, 'build').findAll { c -> only.isEmpty() || only.contains(c[1].trim()) }.collect { c -> c.drop(3).find { it.startsWith('main=') }?.substring(5) }.findAll { it }
-    !mains.isEmpty() && mains.every { b -> lockKinds[b].any { !(it in vsyncKinds) } } ? '40,45' : ''
+    !mains.isEmpty() && mains.every { b -> kinds[b].any { !(it in vsyncKinds) } } ? '40,45' : ''
 }
 // PEANUTS end
 def variantsOf = { String game -> tsvRows(game, 'variant').findAll { it.size() > 1 && it[1].trim() }.collect { it[1].trim() + '=' + (it.size() > 3 && it[3].trim() ? it[3].trim() : it[1].trim()) }.join(',') }   // game.tsv variant rows: "43=4:3,..." (Game settings > Aspect ratio)
@@ -298,8 +299,40 @@ def handheldGames = nxGames.findAll { g -> tsvRows(g, 'op_mode').any { it.size()
 // Whether the game has cheat files (game.tsv cheats rows: pack_android.py place_cheats copies them into the pack): "1", or empty. The launcher then offers Game settings â€º Cheats (Cheats.java)
 def cheatsOf = { String game -> tsvRows(game, 'cheats').isEmpty() ? '' : '1' }
 def timeOfDayOf = { String game -> tsvRows(game, 'time_of_day').any { it.size() > 1 && it[1].trim() == '1' } ? '1' : '' }   // the Game tab's Time of day row only for profiles whose day/night cycle follows the user clock
+// Wave 3 (Peanuts 0.2.0 profile format): the profile's engine frame-limit rows (game.tsv fps_lock: build, kind, place, copies, scale, name), for DM_FPS_LOCK_ROWS: the
+// host's lock rows (hle_fpslock.c, parsed by fpslocker_rows.h fpl_parse), which follow the frame rate cap. A malformed row fails the build
+def fpsLockOf = { String game ->
+    def kinds = ['fps_f32', 'vsyncs_i32', 'ms_f32', 'fps_i32', 'ticks_u32', 'secs_f32', 'mode_u32', 'fps_f64', 'min_vsyncs_i32', 'extra_vsyncs_u8', 'interval_i32', 'interval_mode_u32']
+    tsvRows(game, 'fps_lock').collect { c ->
+        if (c.size() != 7 || !(c[1] ==~ /[0-9a-f]{32}/) || !(c[2] in kinds) || !(c[3] ==~ /@0x[0-9a-f]+|0x[0-9a-f]+(\/0x[0-9a-f]+){1,4}/) || !(c[4] in ['1', '2'])
+                || !(c[5] ==~ /[0-9]{1,10}/) || !(c[6] ==~ /[A-Za-z0-9 ._\/()'+:-]{1,47}/))
+            throw new GradleException("$game: invalid fps_lock row")
+        c[1..6].join(',')
+    }.join(';')
+}
+// The profile's dynamic-resolution floor rows (game.tsv drs_floor: build, place, floor as f32 bits, checks, name), for DM_DRS_FLOOR_ROWS (hle_fpslock.c)
+def drsFloorOf = { String game ->
+    def rs = tsvRows(game, 'drs_floor')
+    if (rs.collect { it.size() > 1 ? it[1] : '' }.unique().size() != rs.size()) throw new GradleException("$game: two drs_floor rows for one build")
+    rs.collect { c ->
+        if (c.size() != 6 || !(c[1] ==~ /[0-9a-f]{32}/) || !(c[2] ==~ /@0x[0-9a-f]+/) || !(c[3] ==~ /0x[0-9a-f]{8}/)
+                || !(c[4] ==~ /@0x[0-9a-f]+=0x([0-9a-f]{8}|[0-9a-f]{16})(\/@0x[0-9a-f]+=0x([0-9a-f]{8}|[0-9a-f]{16})){0,7}/) || !(c[5] ==~ /[A-Za-z0-9 ._()'+:-]{1,47}/))
+            throw new GradleException("$game: invalid drs_floor row")
+        c[1..5].join(',')
+    }.join(';')
+}
+// The profile's Unreal allocator rows (game.tsv ue_malloc), for DM_UE_MALLOC: the host matches the main build (hle_uemalloc.c)
+def ueMallocOf = { String game ->
+    tsvRows(game, 'ue_malloc').collect { c ->
+        c = c.collect { it.trim() }
+        if (c.size() != 7 || !(c[1] ==~ /[0-9a-f]{32}/) || !(c[2] in ['UE5', 'UE4_27', 'UE5_6', 'UE3', 'UE4_20'])
+                || !c[3..5].every { it ==~ /0x[0-9a-f]{1,16}/ } || !(c[6] ==~ /0x[0-9a-f]{1,8}/))
+            throw new GradleException("$game: invalid ue_malloc row")
+        c[1..6].join(',')
+    }.join(';')
+}
 // PEANUTS: include each game's supported options in the launcher profile.
-def nxProfiles = nxGames.collect { g -> [g, nameOf(g).replaceAll(/[\t\n\\"]/, ' '), shaderTotalOf(g), shaderInputsOf(g), buildsOf(g), reqsOf(g), statusOf(g), deltaOf(g), stampOf(g), resolutionOf(g), romfsChecksOf(g), gpuTsOf(g), windowOf(g), decoupleOf(g), drsOf(g), fpsLimitOf(g), dlssOf(g), presentOnlyOf(g), stepsOf(g), tsvRows(g, 'mesh_vegetation_cut').isEmpty() ? '' : '1', optionsOf(g), sceneOf(g), presetsOf(g), skipLayersOf(g), recommendOf(g), variantsOf(g), presetFromOf(g), linkPlayOf(g), aspectsOf(g), timeOfDayOf(g), cheatsOf(g), fpsLimitMaxOf(g), fpsLockerOf(g), fpsLockerPlanOf(g), fpsLimitMinOf(g), fpsModesOf(g), fpsPlan120Of(g), tsvRows(g, 'fps_step_elapsed').isEmpty() ? '' : '1', tsvRows(g, 'fps_owned_default').isEmpty() ? '' : '1', aspectPlanOf(g), tsvRows(g, 'aspect_plan_untested').isEmpty() ? '' : '1', fpsTargetOf(g), fpsRatesOf(g), tsvRows(g, 'thermal_cap').isEmpty() ? '' : '1', optionGroupsOf(g), localPlayOf(g), androidThreadTuningOf(g)].join('\\t') }.join('\\n')   // PEANUTS: fps_owned_default, then aspect_plan and aspect_plan_untested, then fps_target and the engine rows' rates (Profile.fpsTarget, fpsRates), then thermal_cap (Profile.thermalCap), then option groups (Profile.optionGroups), then local_play (Profile.localPlay), then android_thread_tuning (Profile.threadTuning)
+def nxProfiles = nxGames.collect { g -> [g, nameOf(g).replaceAll(/[\t\n\\"]/, ' '), shaderTotalOf(g), shaderInputsOf(g), buildsOf(g), reqsOf(g), statusOf(g), deltaOf(g), stampOf(g), resolutionOf(g), romfsChecksOf(g), gpuTsOf(g), windowOf(g), decoupleOf(g), drsOf(g), fpsLimitOf(g), dlssOf(g), presentOnlyOf(g), stepsOf(g), tsvRows(g, 'mesh_vegetation_cut').isEmpty() ? '' : '1', optionsOf(g), sceneOf(g), presetsOf(g), skipLayersOf(g), recommendOf(g), variantsOf(g), presetFromOf(g), linkPlayOf(g), aspectsOf(g), timeOfDayOf(g), cheatsOf(g), fpsLimitMaxOf(g), fpsLockerOf(g), fpsLockerPlanOf(g), fpsLimitMinOf(g), fpsModesOf(g), fpsPlan120Of(g), tsvRows(g, 'fps_step_elapsed').isEmpty() ? '' : '1', tsvRows(g, 'fps_owned_default').isEmpty() ? '' : '1', aspectPlanOf(g), tsvRows(g, 'aspect_plan_untested').isEmpty() ? '' : '1', fpsTargetOf(g), fpsRatesOf(g), tsvRows(g, 'thermal_cap').isEmpty() ? '' : '1', optionGroupsOf(g), localPlayOf(g), androidThreadTuningOf(g), fpsLockOf(g), drsFloorOf(g), ueMallocOf(g)].join('\\t') }.join('\\n')   // PEANUTS: fps_owned_default, then aspect_plan and aspect_plan_untested, then fps_target and the engine rows' rates (Profile.fpsTarget, fpsRates), then thermal_cap (Profile.thermalCap), then option groups (Profile.optionGroups), then local_play (Profile.localPlay), then android_thread_tuning (Profile.threadTuning); Wave 3: then fps_lock, drs_floor and ue_malloc (Profile.fpsLocks, drsFloors, ueMalloc: columns 47-49)
 def lockOf = { String key -> def f = new File(repo, 'dm/gfx/tools/dmsh_chain.lock'); f.isFile() ? (f.readLines().find { it.startsWith(key + '\t') }?.split('\t')?.getAt(1) ?: 'unknown') : 'unknown' }
 
 def s1Repo = file('../../s1')
@@ -356,9 +389,16 @@ def s1Host = tasks.register('nxS1Host') {
             run([cmake.path, '-G', 'Ninja', "-DCMAKE_MAKE_PROGRAM=${ninja.path}", "-DCMAKE_TOOLCHAIN_FILE=${new File(ndk, 'build/cmake/android.toolchain.cmake').path}",
                  '-DANDROID_ABI=arm64-v8a', "-DANDROID_PLATFORM=android-${s1Mali || s1Legacy ? 29 : 31}", '-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DNX_GENERIC_HOST=ON', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
                  "-DNX_LSFG=${s1Legacy ? 'OFF' : 'ON'}", "-DNX_VK_MALI=${s1Mali ? 'ON' : 'OFF'}", "-DNX_VK_LEGACY=${s1Legacy ? 'ON' : 'OFF'}", file('../s1host').path])
-        run([ninja.path, 'nxhost', 'nxlaunch', 'nximport'])
+        // Wave 3 (Peanuts 0.2.0): the mod libraries, one per dm/mods/<name> (libpn_mod_<name>.so: CTGP's MK8 cups and HUD, DBFZ's aspect), which hle_mod.c opens by name
+        def mods = new File(s1Repo, 'dm/mods').listFiles()?.findAll { it.isDirectory() }?.collect { it.name }?.sort() ?: []
+        run([ninja.path, 'nxhost', 'nxlaunch', 'nximport'] + mods.collect { "pn_mod_$it" })
         def o = new File(s1Jni.get().asFile, 'arm64-v8a'); project.delete(o); o.mkdirs()
         ['peanuts/host/libnxhost_s1.so', 'peanuts/libnxlaunch_s1.so', 'peanuts/nximport/libnximport_s1.so'].each { f -> java.nio.file.Files.copy(new File(b, f).toPath(), new File(o, new File(f).name).toPath()) }
+        mods.each { m ->   // wherever the S1 project puts them (the host's directory)
+            def lib = fileTree(b) { include "**/libpn_mod_${m}.so" }.files.find()
+            if (lib == null) throw new GradleException("S1 host: libpn_mod_${m}.so was not built")
+            java.nio.file.Files.copy(lib.toPath(), new File(o, lib.name).toPath())
+        }
     }
 }
 android.sourceSets.main.jniLibs.srcDir(s1Jni)

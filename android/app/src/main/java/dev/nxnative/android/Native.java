@@ -66,6 +66,9 @@ final class Native {
 
     /** One pointer: MotionEvent.getActionMasked(), the pointer ID, the position divided by the view's width and height. */
     static native void touch(int action, int pointer, float x, float y);
+    // Wave 4 (Peanuts 0.2.0's on-screen controller): the touch with its contact size, and how the controls feel (nxlaunch.c; a host without them keeps its own)
+    static native void touch2(int action, int pointer, float x, float y, float size);
+    static native void touchTune(int pair, int diagonal, boolean dpadSlide, int method, int contact);
 
     /** The view's size in pixels and the game picture's rectangle in it, normalized. */
     static native void touchLayout(float viewW, float viewH, float picX, float picY, float picW, float picH);
